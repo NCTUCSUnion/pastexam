@@ -50,6 +50,10 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # semantic-release 26 needs Node >= 26.13; release.yml runs Node 24
+      - dependency-name: "semantic-release"
+        versions: [">=26.0.0"]
 
   - package-ecosystem: "npm"
     directory: "/frontend"
@@ -67,6 +71,13 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # marked-katex-extension (latest 5.1.13) supports katex <0.19 only
+      - dependency-name: "katex"
+        versions: [">=0.19.0"]
+      # prettier 3.10 reformats the codebase; upgrade it in a commit of its own
+      - dependency-name: "prettier"
+        versions: [">=3.10.0"]
 
   - package-ecosystem: "docker"
     directory: "/backend"
