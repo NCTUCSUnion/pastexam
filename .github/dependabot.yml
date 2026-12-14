@@ -50,10 +50,6 @@ updates:
         update-types:
           - "minor"
           - "patch"
-    ignore:
-      # semantic-release 26 needs Node >= 26.13; release.yml runs Node 24
-      - dependency-name: "semantic-release"
-        versions: [">=26.0.0"]
 
   - package-ecosystem: "npm"
     directory: "/frontend"
