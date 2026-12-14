@@ -17,6 +17,9 @@ jobs:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_KEY }}
+          # SHA256 host key fingerprint of the ECDSA key (the type the action's SSH client prefers);
+          # left empty, the host key is not checked
+          fingerprint: ${{ secrets.DEPLOY_FINGERPRINT }}
           script: |
             set -e
             cd ${{ secrets.DEPLOY_DIRECTORY }}
