@@ -22,6 +22,11 @@ export default defineConfig(({ mode }) => {
       port: 80,
       strictPort: true,
       hmr: { port: 24678, clientPort: 24678 },
+      // Playwright writes reports, traces and auth state into the project while tests run;
+      // watching them makes the dev server reload pages mid-test
+      watch: {
+        ignored: ['**/playwright-report/**', '**/playwright-results/**', '**/playwright/**'],
+      },
     },
     build: {
       cssCodeSplit: true,
