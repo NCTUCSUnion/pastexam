@@ -252,8 +252,8 @@ async def google_callback_endpoint(
     db: AsyncSession = Depends(get_session),
 ):
     """
-    Google redirects the browser here. Signs in the account whose email matches
-    the verified school Google account, or creates one.
+    Google redirects the browser here. Signs in the account bound to this Google
+    account, else binds the OAuth account with the same school email, or creates one.
     """
     stored_state = request.session.pop("google_state", None)
     if not settings.google_login_enabled:
@@ -285,13 +285,25 @@ async def google_callback_endpoint(
         return _login_callback_redirect(error="domain")
 
     now = datetime.now(UTC)
-    user = await _find_user_by_email(db, email)
+    result = await db.execute(select(User).where(User.google_sub == info["sub"]))
+    user = result.scalar_one_or_none()
+
+    if user is None:
+        user = await _find_user_by_email(db, email)
+        if user is not None:
+            # Password accounts only open with their password; an account already
+            # bound to another Google account (e.g. a reissued address) stays closed
+            if user.is_local or user.google_sub is not None:
+                logger.warning("Google sign-in matched an account it may not open")
+                return _login_callback_redirect(error="conflict")
+            user.google_sub = info["sub"]
 
     if user is None:
         local_part = email.split("@", 1)[0]
         user = User(
             oauth_provider=info["provider"],
             oauth_sub=info["sub"],
+            google_sub=info["sub"],
             email=email,
             name=local_part,
             # Like NYCU accounts (student id): discussions show this, not the real name
@@ -311,7 +323,12 @@ async def google_callback_endpoint(
         return _login_callback_redirect(error="suspended")
     else:
         user.last_login = now
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            # The same Google account was bound to another row in the meantime
+            await db.rollback()
+            return _login_callback_redirect(error="conflict")
         await db.refresh(user)
 
     return await _finish_oauth_login(request, user)
