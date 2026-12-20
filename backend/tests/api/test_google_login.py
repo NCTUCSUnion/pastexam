@@ -21,6 +21,7 @@ def school_email(prefix: str = "student") -> str:
 
 async def google_sign_in(client, monkeypatch, **profile):
     """Run /google/login and /google/callback with a faked Google profile."""
+    sub = profile.pop("sub", None) or f"google-{uuid.uuid4().hex[:8]}"
     login = await client.get("/auth/google/login", follow_redirects=False)
     assert login.status_code in {302, 307}
     state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
@@ -30,7 +31,7 @@ async def google_sign_in(client, monkeypatch, **profile):
         assert state_param == stored_state == state
         return {
             "provider": "google",
-            "sub": f"google-{uuid.uuid4().hex[:8]}",
+            "sub": sub,
             "email_verified": True,
             "hd": "nycu.edu.tw",
             "name": "Student Name",
@@ -119,7 +120,8 @@ async def test_google_signs_in_the_existing_nycu_account(
         password_hash=None,
     )
 
-    query = await google_sign_in(client, monkeypatch, email=email)
+    google_sub = f"google-{uuid.uuid4().hex[:8]}"
+    query = await google_sign_in(client, monkeypatch, email=email, sub=google_sub)
 
     assert "code" in query
     assert await exchange_uid(client, query) == existing.id
@@ -135,6 +137,7 @@ async def test_google_signs_in_the_existing_nycu_account(
         )
         assert len(users) == 1
         assert users[0].oauth_provider == "nycu"
+        assert users[0].google_sub == google_sub
         assert users[0].last_login is not None
 
 
@@ -143,14 +146,18 @@ async def test_google_creates_account_that_nycu_login_later_takes_over(
     client, monkeypatch, google_enabled, session_maker
 ):
     email = school_email("newcomer")
+    google_sub = f"google-{uuid.uuid4().hex[:8]}"
     try:
-        query = await google_sign_in(client, monkeypatch, email=email, name="New Comer")
+        query = await google_sign_in(
+            client, monkeypatch, email=email, name="New Comer", sub=google_sub
+        )
         uid = await exchange_uid(client, query)
 
         async with session_maker() as session:
             user = await session.get(User, uid)
             assert user.email == email
             assert user.oauth_provider == "google"
+            assert user.google_sub == google_sub
             assert user.name == email.split("@")[0]
             # The real name from Google is not shown in discussions
             assert user.nickname == email.split("@")[0]
@@ -181,8 +188,51 @@ async def test_google_creates_account_that_nycu_login_later_takes_over(
             user = await session.get(User, uid)
             assert user.oauth_provider == "nycu"
             assert user.oauth_sub == "student-id-123"
+            assert user.google_sub == google_sub
+
+        # The Google account stays bound, so Google sign-in still reaches it
+        query = await google_sign_in(client, monkeypatch, email=email, sub=google_sub)
+        assert await exchange_uid(client, query) == uid
     finally:
         await delete_users(session_maker, email)
+
+
+@pytest.mark.asyncio
+async def test_google_refuses_an_address_bound_to_another_google_account(
+    client, monkeypatch, google_enabled, make_user, session_maker
+):
+    # E.g. the school reissued the address: a new Google account, a new subject
+    email = school_email("reissued")
+    existing = await make_user(
+        email=email,
+        is_local=False,
+        oauth_provider="nycu",
+        oauth_sub=f"nycu-{uuid.uuid4().hex[:8]}",
+        google_sub="google-original",
+        password_hash=None,
+    )
+
+    query = await google_sign_in(client, monkeypatch, email=email, sub="google-new")
+
+    assert query == {"error": ["conflict"]}
+    async with session_maker() as session:
+        user = await session.get(User, existing.id)
+        assert user.google_sub == "google-original"
+
+
+@pytest.mark.asyncio
+async def test_google_does_not_sign_in_to_local_password_accounts(
+    client, monkeypatch, google_enabled, make_user, session_maker
+):
+    email = school_email("local")
+    existing = await make_user(email=email, is_local=True, is_admin=True)
+
+    query = await google_sign_in(client, monkeypatch, email=email)
+
+    assert query == {"error": ["conflict"]}
+    async with session_maker() as session:
+        user = await session.get(User, existing.id)
+        assert user.google_sub is None
 
 
 @pytest.mark.asyncio
