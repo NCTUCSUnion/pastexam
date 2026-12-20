@@ -94,7 +94,7 @@
               <div
                 class="flex flex-column md:flex-row justify-content-between align-items-start md:align-items-center mb-4 gap-3"
               >
-                <div class="flex flex-column md:flex-row gap-3 w-full md:w-auto">
+                <div class="flex flex-column md:flex-row flex-wrap gap-3 w-full md:w-auto">
                   <div class="relative w-full md:w-auto">
                     <i class="pi pi-search search-icon"></i>
                     <InputText
@@ -108,9 +108,18 @@
                     :options="userTypeFilterOptions"
                     optionLabel="name"
                     optionValue="value"
-                    placeholder="篩選類型"
+                    placeholder="篩選角色"
                     showClear
-                    class="w-full md:w-14rem"
+                    class="w-full md:w-10rem"
+                  />
+                  <Select
+                    v-model="filterAccountType"
+                    :options="accountTypeFilterOptions"
+                    optionLabel="name"
+                    optionValue="value"
+                    placeholder="篩選帳號類型"
+                    showClear
+                    class="w-full md:w-12rem"
                   />
                   <Select
                     v-model="filterUserStatus"
@@ -126,7 +135,7 @@
                   icon="pi pi-plus"
                   severity="success"
                   @click="openCreateUserDialog"
-                  class="w-full md:w-auto"
+                  class="w-full md:w-auto shrink-0"
                 />
               </div>
 
@@ -613,6 +622,7 @@ const usersTotal = ref(0)
 const usersLoading = ref(false)
 const userSearchQuery = ref('')
 const filterUserType = ref(null)
+const filterAccountType = ref(null)
 const filterUserStatus = ref('active')
 const userFirst = ref(0)
 const userRows = ref(10)
@@ -699,6 +709,12 @@ const categoryOptions = [
 const userTypeFilterOptions = [
   { name: '管理員', value: true },
   { name: '一般使用者', value: false },
+]
+
+const accountTypeFilterOptions = [
+  { name: '本地帳號', value: 'local' },
+  { name: 'NYCU OAuth 帳號', value: 'nycu' },
+  { name: 'Google OAuth 帳號', value: 'google' },
 ]
 
 const userStatusFilterOptions = [
@@ -878,6 +894,7 @@ const loadUsers = async () => {
     const search = userSearchQuery.value.trim()
     if (search) params.search = search
     if (filterUserType.value !== null) params.is_admin = filterUserType.value
+    if (filterAccountType.value) params.account_type = filterAccountType.value
     params.status = filterUserStatus.value
 
     const response = await getUsers(params)
@@ -922,7 +939,7 @@ watch(userSearchQuery, () => {
   userSearchTimer = setTimeout(reloadUsersFromFirstPage, 300)
 })
 
-watch([filterUserType, filterUserStatus], reloadUsersFromFirstPage)
+watch([filterUserType, filterAccountType, filterUserStatus], reloadUsersFromFirstPage)
 
 onBeforeUnmount(() => clearTimeout(userSearchTimer))
 
