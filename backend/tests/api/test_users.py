@@ -692,3 +692,53 @@ async def test_restore_drops_admin_rights_kept_from_before_suspensions(
         async with session_maker() as session:
             await session.execute(delete(User).where(User.id == legacy_id))
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_list_users_filters_by_account_type(client, session_maker):
+    prefix = f"kind-{uuid.uuid4().hex[:6]}"
+    users = [
+        User(
+            name=f"{prefix}-local", email=f"{prefix}-local@example.com", is_local=True
+        ),
+        User(
+            name=f"{prefix}-nycu",
+            email=f"{prefix}-nycu@nycu.edu.tw",
+            is_local=False,
+            oauth_provider="nycu",
+            oauth_sub=f"{prefix}-nycu",
+        ),
+        # Labelled as an NYCU account in the admin list as well
+        User(
+            name=f"{prefix}-legacy",
+            email=f"{prefix}-legacy@nycu.edu.tw",
+            is_local=False,
+        ),
+        User(
+            name=f"{prefix}-google",
+            email=f"{prefix}-google@nycu.edu.tw",
+            is_local=False,
+            oauth_provider="google",
+            oauth_sub=f"{prefix}-google",
+        ),
+    ]
+    async with session_maker() as session:
+        session.add_all(users)
+        await session.commit()
+    try:
+
+        async def names(account_type):
+            response = await _list(
+                client, search=prefix, account_type=account_type, sort="name"
+            )
+            assert response.status_code == 200
+            return [u["name"] for u in response.json()["items"]]
+
+        assert await names("local") == [f"{prefix}-local"]
+        assert await names("nycu") == [f"{prefix}-legacy", f"{prefix}-nycu"]
+        assert await names("google") == [f"{prefix}-google"]
+        assert (await _list(client, account_type="other")).status_code == 422
+    finally:
+        async with session_maker() as session:
+            await session.execute(delete(User).where(User.name.like(f"{prefix}-%")))
+            await session.commit()
