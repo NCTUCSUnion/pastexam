@@ -4,7 +4,7 @@ import { clickWhenVisible } from '../support/ui'
 const STAT_LABELS = ['總用戶數', '總下載次數', '在線用戶', '考古題總數', '課程總數', '今日活躍']
 
 test.describe('Home page', () => {
-  test('login button initiates OAuth redirect', async ({ page }) => {
+  test('login button opens the login dialog with NYCU OAuth', async ({ page }) => {
     await page.route('**/api/auth/oauth/login', async (route) => {
       await route.fulfill({
         status: 200,
@@ -17,10 +17,44 @@ test.describe('Home page', () => {
 
     const loginButton = page.getByRole('button', { name: 'Login' })
     await expect(loginButton).toBeVisible({ timeout: 15000 })
+    await clickWhenVisible(loginButton)
 
-    await Promise.all([page.waitForURL('**/api/auth/oauth/login'), clickWhenVisible(loginButton)])
+    const loginDialog = page.getByRole('dialog', { name: '登入' })
+    await expect(loginDialog).toBeVisible()
+    // Without Google configured only the NYCU option is offered
+    await expect(loginDialog.getByRole('button', { name: 'Google OAuth' })).toHaveCount(0)
+    const nycuButton = loginDialog.getByRole('button', { name: 'NYCU OAuth' })
+
+    await Promise.all([page.waitForURL('**/api/auth/oauth/login'), clickWhenVisible(nycuButton)])
 
     await expect(page).toHaveURL(/\/api\/auth\/oauth\/login$/)
+  })
+
+  test('login dialog offers Google OAuth when it is configured', async ({ page }) => {
+    await page.route('**/api/auth/providers', async (route) => {
+      await route.fulfill({ json: { google: true } })
+    })
+    await page.route('**/api/auth/google/login', async (route) => {
+      await route.fulfill({
+        status: 200,
+        body: '<html><body>Google Mock</body></html>',
+        headers: { 'content-type': 'text/html' },
+      })
+    })
+
+    await page.goto('/')
+
+    const loginButton = page.getByRole('button', { name: 'Login' })
+    await expect(loginButton).toBeVisible({ timeout: 15000 })
+    await clickWhenVisible(loginButton)
+
+    const loginDialog = page.getByRole('dialog', { name: '登入' })
+    await expect(loginDialog).toBeVisible()
+    await expect(loginDialog.getByRole('button', { name: 'NYCU OAuth' })).toBeVisible()
+    const googleButton = loginDialog.getByRole('button', { name: 'Google OAuth' })
+
+    await Promise.all([page.waitForURL('**/api/auth/google/login'), clickWhenVisible(googleButton)])
+    await expect(page).toHaveURL(/\/api\/auth\/google\/login$/)
   })
 
   test('renders hero section with backend data and interactive navbar', async ({ page }) => {
@@ -44,17 +78,7 @@ test.describe('Home page', () => {
 
     await expect(page.getByRole('heading', { name: '交大資工考古題系統' })).toBeVisible()
 
-    await page.evaluate(() => {
-      const globalWindow = window as typeof window & {
-        __pastexam?: {
-          openLoginModal?: () => void
-        }
-      }
-      const pastexam = globalWindow.__pastexam
-      if (pastexam && typeof pastexam.openLoginModal === 'function') {
-        pastexam.openLoginModal()
-      }
-    })
+    await clickWhenVisible(loginButton)
     const loginDialog = page.getByRole('dialog', { name: '登入' })
     await expect(loginDialog).toBeVisible()
     const closeButton = page.getByRole('button', { name: 'Close' })

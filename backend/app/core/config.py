@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     OAUTH_USERINFO_URL: str
     FRONTEND_URL: str
 
+    # Optional "Sign in with Google" for school Google accounts, a fallback for when
+    # the NYCU login is down. Disabled while GOOGLE_CLIENT_ID is empty.
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    # Defaults to {FRONTEND_URL}/api/auth/google/callback
+    GOOGLE_REDIRECT_URI: str = ""
+    GOOGLE_ALLOWED_DOMAIN: str = "nycu.edu.tw"
+
     RUSTFS_ENDPOINT: str
     RUSTFS_ACCESS_KEY: str
     RUSTFS_SECRET_KEY: str
@@ -54,6 +62,17 @@ class Settings(BaseSettings):
         if len(value) < 32:
             logger.warning("SECRET_KEY is shorter than 32 characters")
         return value
+
+    @property
+    def google_login_enabled(self) -> bool:
+        return bool(self.GOOGLE_CLIENT_ID and self.GOOGLE_CLIENT_SECRET)
+
+    @property
+    def google_redirect_uri(self) -> str:
+        return (
+            self.GOOGLE_REDIRECT_URI
+            or f"{self.FRONTEND_URL.rstrip('/')}/api/auth/google/callback"
+        )
 
     class Config:
         env_file = ".env"
