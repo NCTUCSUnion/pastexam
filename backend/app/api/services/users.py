@@ -57,6 +57,7 @@ async def get_users(
     page_size: int = Query(10, ge=1, le=100),
     search: str | None = Query(None, max_length=100),
     is_admin: bool | None = None,
+    account_type: Literal["local", "nycu", "google"] | None = None,
     status_filter: Annotated[
         Literal["active", "suspended", "all"], Query(alias="status")
     ] = "active",
@@ -90,6 +91,16 @@ async def get_users(
         )
     if is_admin is not None:
         filters.append(User.is_admin == is_admin)
+    # Same grouping as the account type shown in the admin list
+    if account_type == "local":
+        filters.append(User.is_local.is_(True))
+    elif account_type == "google":
+        filters += [User.is_local.is_(False), User.oauth_provider == "google"]
+    elif account_type == "nycu":
+        filters += [
+            User.is_local.is_(False),
+            or_(User.oauth_provider.is_(None), User.oauth_provider != "google"),
+        ]
 
     order_by = _user_order_by(sort)
     total = await db.scalar(select(func.count()).select_from(User).where(*filters))

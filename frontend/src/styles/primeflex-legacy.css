@@ -375,6 +375,12 @@
   .md\:w-auto {
     width: auto !important;
   }
+  .md\:w-10rem {
+    width: 10rem !important;
+  }
+  .md\:w-12rem {
+    width: 12rem !important;
+  }
   .md\:w-14rem {
     width: 14rem !important;
   }

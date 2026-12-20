@@ -188,6 +188,25 @@ describe('AdminView', () => {
     expect(wrapper.vm.usersLoading).toBe(false)
   })
 
+  it('filters users by account type', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+    await wrapper.vm.handleTabChange('1')
+    await flushPromises()
+
+    wrapper.vm.onUserPage({ first: 20, rows: 10 })
+    await flushPromises()
+    wrapper.vm.filterAccountType = 'google'
+    await flushPromises()
+    expect(getUsersMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, account_type: 'google' })
+    )
+
+    wrapper.vm.filterAccountType = null
+    await flushPromises()
+    expect(getUsersMock.mock.lastCall[0]).not.toHaveProperty('account_type')
+  })
+
   it('loads data and handles admin actions', async () => {
     const wrapper = createWrapper()
 
