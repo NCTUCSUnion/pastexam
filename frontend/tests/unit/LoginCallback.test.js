@@ -78,9 +78,10 @@ describe('LoginCallback view', () => {
   it.each([
     ['suspended', '此帳號已被停權'],
     ['conflict', '已被其他帳號使用'],
-    ['denied', '已取消 NYCU 授權'],
+    ['denied', '已取消授權'],
     ['state', '登入逾時'],
-    ['provider', '無法向 NYCU 取得帳號資料'],
+    ['provider', '無法取得帳號資料'],
+    ['domain', '請使用學校的 Google 帳號'],
     ['unknown', '驗證失敗'],
   ])('shows the message for error=%s', async (error, message) => {
     const wrapper = await visitCallback(`?error=${error}`)

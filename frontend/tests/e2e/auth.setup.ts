@@ -1,16 +1,6 @@
 import { test as setup, expect } from '@playwright/test'
 import { clickWhenVisible } from './support/ui'
 
-type PastexamHelpers = {
-  openLoginModal?: () => void
-}
-
-declare global {
-  interface Window {
-    __pastexam?: PastexamHelpers
-  }
-}
-
 const AUTH_FILE = 'playwright/.auth/admin.json'
 
 const resolveEnv = () => {
@@ -26,15 +16,9 @@ const ADMIN_PASSWORD = env.PLAYWRIGHT_ADMIN_PASSWORD ?? 'admin'
 setup('authenticate as admin', async ({ page }) => {
   await page.goto('/')
 
-  await page.waitForFunction(
-    () => typeof window.__pastexam?.openLoginModal === 'function',
-    undefined,
-    { timeout: 15000 }
-  )
-
-  await page.evaluate(() => {
-    window.__pastexam?.openLoginModal?.()
-  })
+  const loginButton = page.getByRole('button', { name: 'Login' })
+  await expect(loginButton).toBeVisible({ timeout: 15000 })
+  await clickWhenVisible(loginButton)
 
   const loginDialog = page.getByRole('dialog', { name: '登入' })
   await expect(loginDialog).toBeVisible()

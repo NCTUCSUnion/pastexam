@@ -4,7 +4,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from app.services.auth import oauth_callback
+from app.services.auth import google_callback, oauth_callback
 
 
 class FakeAsyncClient:
@@ -120,3 +120,57 @@ async def test_oauth_callback_profile_failure_status(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await oauth_callback(code="abc", state="s", stored_state="s")
     assert exc.value.status_code == 500
+
+
+@pytest.mark.asyncio
+async def test_google_callback_returns_normalized_profile(monkeypatch):
+    fake_client = FakeAsyncClient(
+        profile_payload={
+            "sub": "1234567890",
+            "email": " Student@NYCU.edu.tw ",
+            "email_verified": True,
+            "hd": "nycu.edu.tw",
+            "name": "Student",
+        }
+    )
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *_, **__: fake_client)
+
+    result = await google_callback(code="abc", state="s", stored_state="s")
+    assert result == {
+        "provider": "google",
+        "sub": "1234567890",
+        "email": "student@nycu.edu.tw",
+        "email_verified": True,
+        "hd": "nycu.edu.tw",
+        "name": "Student",
+    }
+    token_call = fake_client.calls[0]
+    assert token_call[2]["data"]["grant_type"] == "authorization_code"
+
+
+@pytest.mark.asyncio
+async def test_google_callback_treats_missing_verification_as_unverified(monkeypatch):
+    fake_client = FakeAsyncClient(
+        profile_payload={"sub": "1", "email": "a@nycu.edu.tw", "email_verified": "true"}
+    )
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *_, **__: fake_client)
+
+    result = await google_callback(code="abc", state="s", stored_state="s")
+    assert result["email_verified"] is False
+
+
+@pytest.mark.asyncio
+async def test_google_callback_invalid_state():
+    with pytest.raises(HTTPException) as exc:
+        await google_callback(code="abc", state="one", stored_state="two")
+    assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_google_callback_token_failure(monkeypatch):
+    fake_client = FakeAsyncClient(token_status=401)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *_, **__: fake_client)
+
+    with pytest.raises(HTTPException) as exc:
+        await google_callback(code="abc", state="s", stored_state="s")
+    assert exc.value.status_code == 502

@@ -7,6 +7,15 @@ export const authService = {
     window.location.href = `${apiBaseUrl}/auth/oauth/login`
   },
 
+  loginWithGoogle() {
+    window.location.href = `${apiBaseUrl}/auth/google/login`
+  },
+
+  async getLoginProviders() {
+    const response = await api.get('/auth/providers')
+    return response.data
+  },
+
   async localLogin(username, password) {
     const formData = new FormData()
     formData.append('username', username)

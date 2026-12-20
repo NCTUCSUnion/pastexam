@@ -160,8 +160,8 @@
                 </Column>
                 <Column field="is_local" header="帳號類型" sortable style="width: 15%">
                   <template #body="{ data }">
-                    <Tag :severity="data.is_local ? 'info' : 'warning'" class="text-sm">
-                      {{ data.is_local ? '本地帳號' : 'OAuth 帳號' }}
+                    <Tag :severity="accountType(data).severity" class="text-sm">
+                      {{ accountType(data).label }}
                     </Tag>
                   </template>
                 </Column>
@@ -1425,6 +1425,13 @@ const deleteNotificationAction = async (notification) => {
       life: 3000,
     })
   }
+}
+
+// Google accounts were created through Google sign-in and have no student id yet
+const accountType = (user) => {
+  if (user.is_local) return { label: '本地帳號', severity: 'info' }
+  if (user.oauth_provider === 'google') return { label: 'Google OAuth 帳號', severity: 'contrast' }
+  return { label: 'NYCU OAuth 帳號', severity: 'warning' }
 }
 
 const formatDateTime = (dateString) => {
