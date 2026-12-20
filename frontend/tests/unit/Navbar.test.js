@@ -6,6 +6,8 @@ import Navbar from '@/components/Navbar.vue'
 const localLoginMock = vi.hoisted(() => vi.fn())
 const logoutMock = vi.hoisted(() => vi.fn())
 const loginRedirectMock = vi.hoisted(() => vi.fn())
+const googleRedirectMock = vi.hoisted(() => vi.fn())
+const getLoginProvidersMock = vi.hoisted(() => vi.fn(() => Promise.resolve({ google: false })))
 const trackEventMock = vi.hoisted(() => vi.fn())
 const setTokenMock = vi.hoisted(() => vi.fn())
 const getCurrentUserMock = vi.hoisted(() => vi.fn())
@@ -38,6 +40,8 @@ vi.mock('@/api', () => ({
     localLogin: localLoginMock,
     logout: logoutMock,
     login: loginRedirectMock,
+    loginWithGoogle: googleRedirectMock,
+    getLoginProviders: getLoginProvidersMock,
   },
   courseService: {
     listCourses: courseServiceListMock,
@@ -127,6 +131,7 @@ describe('Navbar methods', () => {
     localLoginMock.mockReset()
     logoutMock.mockReset()
     loginRedirectMock.mockReset()
+    googleRedirectMock.mockReset()
     toastAddMock.mockReset()
     notificationStoreMock.state.modalVisible = false
     notificationStoreMock.state.centerVisible = false
@@ -431,6 +436,24 @@ describe('Navbar methods', () => {
     })
 
     expect(routerPush).not.toHaveBeenCalled()
+  })
+
+  it('starts Google login and closes the login dialog', () => {
+    const ctx = { loginVisible: true }
+    Navbar.methods.handleGoogleLogin.call(ctx)
+    expect(googleRedirectMock).toHaveBeenCalled()
+    expect(ctx.loginVisible).toBe(false)
+  })
+
+  it('reads the optional login providers', async () => {
+    const ctx = { googleLoginEnabled: false }
+    getLoginProvidersMock.mockResolvedValueOnce({ google: true })
+    await Navbar.methods.loadLoginProviders.call(ctx)
+    expect(ctx.googleLoginEnabled).toBe(true)
+
+    getLoginProvidersMock.mockRejectedValueOnce(new Error('offline'))
+    await Navbar.methods.loadLoginProviders.call(ctx)
+    expect(ctx.googleLoginEnabled).toBe(false)
   })
 
   it('handles OAuth login shortcut', () => {

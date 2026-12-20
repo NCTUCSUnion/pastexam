@@ -9,13 +9,13 @@ from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import select
+from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_session
 from app.models.models import User
-from app.services.auth import oauth_callback
+from app.services.auth import GOOGLE_AUTHORIZE_URL, google_callback, oauth_callback
 from app.utils.auth import authenticate_user, blacklist_token, get_current_user
 from app.utils.jwt import jwt
 from app.utils.rate_limit import hit, reset
@@ -53,6 +53,25 @@ def _login_callback_redirect(**params: str) -> RedirectResponse:
     return RedirectResponse(
         url=f"{settings.FRONTEND_URL}/login/callback?{urlencode(params)}"
     )
+
+
+async def _finish_oauth_login(request: Request, user: User) -> RedirectResponse:
+    """Hand the browser a one-time code it can trade for the access token."""
+    exchange_code = secrets.token_urlsafe(32)
+    await get_redis().setex(
+        f"{OAUTH_CODE_KEY_PREFIX}{exchange_code}",
+        OAUTH_CODE_TTL_SECONDS,
+        _issue_access_token(user),
+    )
+    request.session["oauth_code"] = exchange_code
+    return _login_callback_redirect(code=exchange_code)
+
+
+async def _find_user_by_email(db: AsyncSession, email: str) -> User | None:
+    result = await db.execute(
+        select(User).where(func.lower(User.email) == email.lower()).order_by(User.id)
+    )
+    return result.scalars().first()
 
 
 @router.post("/login")
@@ -155,6 +174,15 @@ async def auth_callback_endpoint(
     user = result.scalar_one_or_none()
 
     if user is None:
+        # An account first created through Google sign-in (same school email)
+        # becomes this NYCU account, so the student keeps one account
+        linked = await _find_user_by_email(db, info["email"])
+        if linked is not None and linked.oauth_provider == "google":
+            user = linked
+            user.oauth_provider = info["provider"]
+            user.oauth_sub = info["sub"]
+
+    if user is None:
         user = User(
             oauth_provider=info["provider"],
             oauth_sub=info["sub"],
@@ -181,14 +209,129 @@ async def auth_callback_endpoint(
         await db.commit()
         await db.refresh(user)
 
-    exchange_code = secrets.token_urlsafe(32)
-    await get_redis().setex(
-        f"{OAUTH_CODE_KEY_PREFIX}{exchange_code}",
-        OAUTH_CODE_TTL_SECONDS,
-        _issue_access_token(user),
-    )
-    request.session["oauth_code"] = exchange_code
-    return _login_callback_redirect(code=exchange_code)
+    return await _finish_oauth_login(request, user)
+
+
+@router.get("/providers")
+async def login_providers():
+    """Which optional login methods are configured, so the frontend can offer them."""
+    return {"google": settings.google_login_enabled}
+
+
+@router.get("/google/login")
+async def google_login(request: Request):
+    """
+    Start "Sign in with Google", limited to school Google accounts.
+    A fallback for when the NYCU login is unavailable.
+    """
+    if not settings.google_login_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Google login is disabled"
+        )
+    state = secrets.token_urlsafe(32)
+    request.session["google_state"] = state
+    auth_params = {
+        "client_id": settings.GOOGLE_CLIENT_ID,
+        "response_type": "code",
+        "state": state,
+        "scope": "openid email profile",
+        "redirect_uri": settings.google_redirect_uri,
+        # Only a hint for Google's account picker; the callback enforces the domain
+        "hd": settings.GOOGLE_ALLOWED_DOMAIN,
+        "prompt": "select_account",
+    }
+    return RedirectResponse(url=f"{GOOGLE_AUTHORIZE_URL}?{urlencode(auth_params)}")
+
+
+@router.get("/google/callback")
+async def google_callback_endpoint(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: AsyncSession = Depends(get_session),
+):
+    """
+    Google redirects the browser here. Signs in the account bound to this Google
+    account, else binds the OAuth account with the same school email, or creates one.
+    """
+    stored_state = request.session.pop("google_state", None)
+    if not settings.google_login_enabled:
+        return _login_callback_redirect(error="provider")
+    if error or not code:
+        return _login_callback_redirect(error="denied")
+
+    try:
+        info = await google_callback(code, state, stored_state)
+    except HTTPException as exc:
+        logger.warning("Google callback failed: %s", exc.detail)
+        return _login_callback_redirect(
+            error="state" if exc.status_code == 400 else "provider"
+        )
+
+    email = info.get("email") or ""
+    if not info.get("sub") or not email:
+        logger.warning("Google returned no subject or email")
+        return _login_callback_redirect(error="provider")
+
+    # Only verified addresses of the school's own Google Workspace: `hd` is set by
+    # Google for Workspace accounts and cannot be chosen by the user
+    domain = settings.GOOGLE_ALLOWED_DOMAIN.lower()
+    if (
+        not info.get("email_verified")
+        or (info.get("hd") or "").lower() != domain
+        or not email.endswith(f"@{domain}")
+    ):
+        return _login_callback_redirect(error="domain")
+
+    now = datetime.now(UTC)
+    result = await db.execute(select(User).where(User.google_sub == info["sub"]))
+    user = result.scalar_one_or_none()
+
+    if user is None:
+        user = await _find_user_by_email(db, email)
+        if user is not None:
+            # Password accounts only open with their password; an account already
+            # bound to another Google account (e.g. a reissued address) stays closed
+            if user.is_local or user.google_sub is not None:
+                logger.warning("Google sign-in matched an account it may not open")
+                return _login_callback_redirect(error="conflict")
+            user.google_sub = info["sub"]
+
+    if user is None:
+        local_part = email.split("@", 1)[0]
+        user = User(
+            oauth_provider=info["provider"],
+            oauth_sub=info["sub"],
+            google_sub=info["sub"],
+            email=email,
+            name=local_part,
+            # Like NYCU accounts (student id): discussions show this, not the real name
+            nickname=local_part,
+            is_local=False,
+            last_login=now,
+        )
+        db.add(user)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            logger.warning("A new Google user conflicts with an existing account")
+            return _login_callback_redirect(error="conflict")
+        await db.refresh(user)
+    elif user.deleted_at is not None:
+        return _login_callback_redirect(error="suspended")
+    else:
+        user.last_login = now
+        try:
+            await db.commit()
+        except IntegrityError:
+            # The same Google account was bound to another row in the meantime
+            await db.rollback()
+            return _login_callback_redirect(error="conflict")
+        await db.refresh(user)
+
+    return await _finish_oauth_login(request, user)
 
 
 @router.post("/oauth/exchange")

@@ -35,6 +35,8 @@ class User(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     oauth_provider: str | None = Field(default=None)
     oauth_sub: str | None = Field(default=None)
+    # Google account bound on the first Google sign-in; kept when NYCU takes over
+    google_sub: str | None = Field(default=None, unique=True, index=True)
     email: str = Field(unique=True, index=True)
     name: str = Field(unique=True, index=True)
     nickname: str | None = Field(default=None, index=True)
@@ -171,6 +173,8 @@ class UserRead(BaseModel):
     nickname: str | None = None
     is_admin: bool
     is_local: bool
+    # "nycu" or "google" for accounts that sign in through OAuth
+    oauth_provider: str | None = None
     last_login: datetime | None
     # Soft-deleted users are suspended: they cannot log in until restored
     suspended_at: datetime | None = PydanticField(

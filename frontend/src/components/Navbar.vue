@@ -60,7 +60,7 @@
               v-else
               icon="pi pi-sign-in"
               label="登入"
-              @click="handleOAuthLogin"
+              @click="openLoginDialog"
               severity="secondary"
               size="small"
               outlined
@@ -81,7 +81,7 @@
             <Button
               v-else
               icon="pi pi-sign-in"
-              @click="handleOAuthLogin"
+              @click="openLoginDialog"
               severity="secondary"
               size="small"
               outlined
@@ -178,6 +178,14 @@
             label="NYCU OAuth"
             class="p-button-secondary p-button-outlined w-full"
             @click="handleOAuthLogin"
+          />
+        </div>
+        <div v-if="googleLoginEnabled" class="flex justify-content-between mt-2">
+          <Button
+            icon="pi pi-google"
+            label="Google OAuth"
+            class="p-button-secondary p-button-outlined w-full"
+            @click="handleGoogleLogin"
           />
         </div>
       </div>
@@ -314,6 +322,7 @@ export default {
   data() {
     return {
       loginVisible: false,
+      googleLoginEnabled: false,
       username: '',
       password: '',
       isAuthenticated: false,
@@ -363,25 +372,12 @@ export default {
     if (this.isAuthenticated) {
       void this.initializeNotifications()
     }
-
-    if (typeof window !== 'undefined') {
-      const namespaceKey = '__pastexam'
-      const namespace = (window[namespaceKey] = window[namespaceKey] || {})
-      Object.defineProperty(namespace, 'openLoginModal', {
-        value: () => {
-          this.openLoginDialog()
-        },
-        configurable: true,
-      })
-    }
+    void this.loadLoginProviders()
   },
 
   beforeUnmount() {
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this.updateViewportWidth)
-    }
-    if (typeof window !== 'undefined' && window.__pastexam) {
-      delete window.__pastexam.openLoginModal
     }
   },
 
@@ -542,6 +538,20 @@ export default {
       }
     },
 
+    async loadLoginProviders() {
+      try {
+        const providers = await authService.getLoginProviders()
+        this.googleLoginEnabled = providers?.google === true
+      } catch {
+        // Optional providers only; the NYCU login works without this
+        this.googleLoginEnabled = false
+      }
+    },
+    handleGoogleLogin() {
+      this.loginVisible = false
+      trackEvent(EVENTS.LOGIN, { type: 'google' })
+      authService.loginWithGoogle()
+    },
     handleOAuthLogin() {
       this.loginVisible = false
       trackEvent(EVENTS.LOGIN, { type: 'direct-oauth' })

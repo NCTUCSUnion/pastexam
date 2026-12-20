@@ -35,11 +35,12 @@ import { authService } from '../api'
 
 // Error codes sent by the backend OAuth callback
 const LOGIN_ERROR_MESSAGES = {
-  denied: '已取消 NYCU 授權，請重新登入。',
+  denied: '已取消授權，請重新登入。',
   state: '登入逾時，或已在其他分頁重新登入，請重新登入。',
-  provider: '無法向 NYCU 取得帳號資料，請稍後再試。',
+  provider: '無法取得帳號資料，登入服務可能暫時無法使用，請稍後再試。',
   suspended: '此帳號已被停權，如有疑問請聯絡管理員。',
-  conflict: '此 NYCU 帳號的名稱或信箱已被其他帳號使用，請聯絡管理員。',
+  conflict: '此帳號的名稱或信箱已被其他帳號使用，請聯絡管理員。',
+  domain: '請使用學校的 Google 帳號（@nycu.edu.tw）登入。',
 }
 const DEFAULT_ERROR_MESSAGE = '驗證失敗，請重試或聯絡管理員。'
 
