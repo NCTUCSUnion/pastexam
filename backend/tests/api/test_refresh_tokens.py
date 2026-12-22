@@ -67,9 +67,9 @@ def _claims(access):
     return jwt.decode(access, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
 
 
-def _expired(access):
+def _expired(access, ago=timedelta(minutes=5)):
     claims = _claims(access)
-    claims["exp"] = int((datetime.now(UTC) - timedelta(minutes=5)).timestamp())
+    claims["exp"] = int((datetime.now(UTC) - ago).timestamp())
     return jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
@@ -374,6 +374,21 @@ async def test_logout_rejects_forged_access_tokens(client, make_user):
     response = await _post("/auth/logout", access=forged, origin=None)
     assert response.status_code == 403
     assert (await _post("/auth/refresh", cookie=cookie)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_logout_rejects_long_expired_access_tokens(client, make_user):
+    """An old leaked token must not log its owner out."""
+    access, cookie = await _login(await make_user())
+    response = await _post(
+        "/auth/logout", access=_expired(access, timedelta(hours=25)), origin=None
+    )
+    assert response.status_code == 403
+    assert await _me_status(client, access) == 200
+
+    recent = _expired(access, timedelta(hours=23))
+    assert (await _post("/auth/logout", access=recent, origin=None)).status_code == 200
+    assert (await _post("/auth/refresh", cookie=cookie)).status_code == 401
 
 
 @pytest.mark.asyncio

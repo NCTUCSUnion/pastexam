@@ -3,7 +3,7 @@ import base64
 import hashlib
 import hmac
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
@@ -99,17 +99,22 @@ async def is_token_blacklisted(token: str) -> bool:
     return await get_redis().exists(*keys) > 0
 
 
-def read_expired_access_token(token: str) -> dict | None:
-    """Claims of a token this server signed, even if it has expired.
+EXPIRED_LOGOUT_WINDOW = timedelta(hours=24)
 
-    Only for logging out; decode_access_token is what grants access.
+
+def read_expired_access_token(token: str) -> dict | None:
+    """Claims of a token this server signed, even if it expired within the last day.
+
+    Only for logging out; decode_access_token is what grants access. Older tokens do
+    not count, so one that leaked long ago cannot log its owner out.
     """
     try:
         return jwt.decode(
             token,
             settings.SECRET_KEY,
             algorithms=[settings.ALGORITHM],
-            options={"verify_exp": False},
+            options={"require": ["exp"]},
+            leeway=EXPIRED_LOGOUT_WINDOW,
         )
     except PyJWTError:
         return None
