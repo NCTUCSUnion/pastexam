@@ -384,6 +384,57 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
+  describe('mobile course drawer', () => {
+    const mountWithSidebar = (sidebarVisible) =>
+      mount(ArchiveView, {
+        global: {
+          provide: {
+            toast: { add: toastAddMock },
+            confirm: { require: confirmRequireMock },
+            sidebarVisible,
+          },
+          stubs: componentStubs,
+        },
+      })
+
+    it('stays closed on a phone when a saved course is shown', async () => {
+      window.innerWidth = 390
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const sidebarVisible = ref(true)
+      const wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+
+      expect(wrapper.vm.selectedSubject).toBe('Calculus I')
+      expect(sidebarVisible.value).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('opens on a phone when there is no saved course or it is gone', async () => {
+      window.innerWidth = 390
+      const sidebarVisible = ref(true)
+      let wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+      expect(sidebarVisible.value).toBe(true)
+      wrapper.unmount()
+
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Removed', id: 'gone' }))
+      wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+      expect(wrapper.vm.selectedSubject).toBeNull()
+      expect(sidebarVisible.value).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('leaves the desktop sidebar open with a saved course', async () => {
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const sidebarVisible = ref(true)
+      const wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+      expect(sidebarVisible.value).toBe(true)
+      wrapper.unmount()
+    })
+  })
+
   it('drops a saved course that no longer exists', async () => {
     localStorage.setItem('selected-subject', JSON.stringify({ label: 'Removed', id: 'gone' }))
     getCourseArchivesMock.mockReset()
