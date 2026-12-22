@@ -70,6 +70,24 @@ async def test_oauth_callback_valid(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_oauth_callback_uses_one_connection_for_both_requests(monkeypatch):
+    clients = []
+
+    def make_client(*_args, **_kwargs):
+        clients.append(FakeAsyncClient())
+        return clients[-1]
+
+    monkeypatch.setattr(httpx, "AsyncClient", make_client)
+
+    await oauth_callback(code="abc", state="same", stored_state="same")
+
+    # The token and profile requests go to the same provider: one client, so the
+    # second reuses the first's connection instead of a new TLS handshake
+    assert len(clients) == 1
+    assert [call[0] for call in clients[0].calls] == ["post", "get"]
+
+
+@pytest.mark.asyncio
 async def test_oauth_callback_invalid_state():
     with pytest.raises(HTTPException) as exc:
         await oauth_callback(code="abc", state="one", stored_state="two")

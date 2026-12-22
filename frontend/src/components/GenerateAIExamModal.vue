@@ -831,7 +831,12 @@ const cancelReconnect = () => {
   }
 }
 
+// Bumped by closing (and so by every new attempt): a socket whose ticket arrives
+// after that is not used
+let taskSocketSeq = 0
+
 const closeTaskWebSocket = () => {
+  taskSocketSeq += 1
   cancelReconnect()
   if (!taskWebSocket) return
   try {
@@ -923,20 +928,58 @@ const handleTaskStatusData = (statusData, context = {}) => {
   return false
 }
 
-const startTaskWebSocketStream = (taskId, context = {}) => {
-  closeTaskWebSocket()
-
-  let finished = false
-  try {
-    taskWebSocket = aiExamService.openTaskStatusWebSocket(taskId)
-    if (!taskWebSocket) return false
-  } catch (e) {
-    console.error('Failed to create WebSocket:', e)
-    taskWebSocket = null
-    return false
+// Retries a lost connection a few times, then tells the user how to pick it up
+const retryTaskConnection = (taskId, context) => {
+  if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+    const delay = Math.min(1000 * 2 ** reconnectAttempts, 15000)
+    reconnectAttempts += 1
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      if (currentStep.value !== 'generating' || currentTaskId.value !== taskId) return
+      // A reconnect asks for a new ticket: each one opens a single socket
+      startTaskWebSocketStream(taskId, context)
+    }, delay)
+    return
   }
 
-  const socket = taskWebSocket
+  // Keep the saved task: it may still finish, and 重新連線 can pick it up later
+  taskStatus.value = ''
+  errorMessage.value = '與伺服器的連線中斷，生成可能仍在背景進行。請稍後按「重新連線」查看結果。'
+  currentStep.value = 'error'
+  toast.add({
+    severity: 'warn',
+    summary: '連線中斷',
+    detail: errorMessage.value,
+    life: 5000,
+  })
+}
+
+// Resolves to false only when no socket can be made at all
+const startTaskWebSocketStream = async (taskId, context = {}) => {
+  closeTaskWebSocket()
+  const attempt = taskSocketSeq
+
+  let finished = false
+  let socket
+  try {
+    // Asks for a ticket first unless the submit response brought one
+    socket = await aiExamService.openTaskStatusWebSocket(taskId)
+  } catch (e) {
+    console.error('Failed to open the task status socket:', e)
+    // Closed or restarted meanwhile, or logged out (the API client handles that)
+    if (attempt !== taskSocketSeq || isUnauthorizedError(e)) return true
+    if (currentStep.value === 'generating') retryTaskConnection(taskId, context)
+    return true
+  }
+  if (attempt !== taskSocketSeq) {
+    if (socket) {
+      socket.__manualClose = true
+      socket.close()
+    }
+    return true
+  }
+  if (!socket) return false
+  taskWebSocket = socket
 
   socket.onopen = () => {
     taskStatus.value = 'pending'
@@ -1001,27 +1044,7 @@ const startTaskWebSocketStream = (taskId, context = {}) => {
       return
     }
 
-    if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-      const delay = Math.min(1000 * 2 ** reconnectAttempts, 15000)
-      reconnectAttempts += 1
-      reconnectTimer = setTimeout(() => {
-        reconnectTimer = null
-        if (currentStep.value !== 'generating' || currentTaskId.value !== taskId) return
-        startTaskWebSocketStream(taskId, context)
-      }, delay)
-      return
-    }
-
-    // Keep the saved task: it may still finish, and 重新連線 can pick it up later
-    taskStatus.value = ''
-    errorMessage.value = '與伺服器的連線中斷，生成可能仍在背景進行。請稍後按「重新連線」查看結果。'
-    currentStep.value = 'error'
-    toast.add({
-      severity: 'warn',
-      summary: '連線中斷',
-      detail: errorMessage.value,
-      life: 5000,
-    })
+    retryTaskConnection(taskId, context)
   }
 
   socket.onerror = handleDisconnect
@@ -1138,7 +1161,7 @@ const resumeTask = async (taskId) => {
   currentStep.value = 'generating'
   taskStatus.value = ''
 
-  const started = startTaskWebSocketStream(taskId, {
+  const started = await startTaskWebSocketStream(taskId, {
     category: form.value.category || 'resumed',
     courseName: form.value.course_name || 'resumed',
     professor: form.value.professor || 'resumed',
@@ -1178,7 +1201,7 @@ const generateExam = async () => {
       professor: form.value.professor,
     })
 
-    const started = startTaskWebSocketStream(taskId, {
+    const started = await startTaskWebSocketStream(taskId, {
       category: form.value.category,
       courseName: form.value.course_name,
       professor: form.value.professor,

@@ -178,6 +178,13 @@ async def get_current_user(
     return UserRoles(user_id=user_id, is_admin=user.is_admin)
 
 
+def get_current_token(
+    credentials: HTTPAuthorizationCredentials = Depends(oauth2_scheme),
+) -> str:
+    """The request's access token; use together with get_current_user."""
+    return credentials.credentials
+
+
 async def require_admin(
     current_user: UserRoles = Depends(get_current_user),
 ) -> UserRoles:

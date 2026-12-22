@@ -205,11 +205,11 @@ async def test_discussion_messages_are_rate_limited(
         await session.refresh(archive)
         course_id, archive_id = course.id, archive.id
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     monkeypatch.setattr(
-        "app.api.services.courses.get_ws_token_payload", fake_ws_payload
+        "app.api.services.courses.get_ws_ticket_payload", fake_ws_payload
     )
 
     try:

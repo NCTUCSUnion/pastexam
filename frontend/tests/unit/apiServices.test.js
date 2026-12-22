@@ -31,7 +31,7 @@ vi.mock('@/api/services/client', () => ({
   },
   bindUnauthorizedWebSocket: (ws) => ws,
   buildWebSocketUrl: (path, { queryParams } = {}) =>
-    `ws://localhost${path}${queryParams?.token ? `?token=${queryParams.token}` : ''}`,
+    `ws://localhost${path}${queryParams?.ticket ? `?ticket=${queryParams.ticket}` : ''}`,
 }))
 
 describe('API service wrappers', () => {
@@ -74,6 +74,7 @@ describe('API service wrappers', () => {
       })
     )
 
+    getMock.mockResolvedValueOnce({ data: { url: 'https://files/a.pdf' } })
     archiveService.getArchivePreviewUrl('course-1', 'arch-1')
     expect(getMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/preview')
 
@@ -137,16 +138,37 @@ describe('API service wrappers', () => {
       return { url }
     })
     globalThis.WebSocket = webSocketMock
+    postMock.mockImplementation((url) =>
+      Promise.resolve(
+        url === '/auth/ws-ticket'
+          ? { data: { ticket: 'fresh-ticket' } }
+          : { data: { task_id: taskId, ws_ticket: 'submit-ticket' } }
+      )
+    )
 
-    aiExamService.generateMockExam(params)
+    await aiExamService.generateMockExam(params)
     expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
       archive_ids: params.archive_ids,
       prompt: params.prompt,
       temperature: params.temperature,
     })
 
-    aiExamService.generateMockExam({ archive_ids: ['a1'] })
-    expect(postMock).toHaveBeenLastCalledWith('/ai-exam/generate', {
+    // The ticket from the submit response opens the socket without another request
+    sessionStorage.setItem('auth-token', 'session-token')
+    const ws = await aiExamService.openTaskStatusWebSocket(taskId)
+    expect(ws.url).toBe(`ws://localhost/ai-exam/ws/task/${taskId}?ticket=submit-ticket`)
+    expect(postMock).not.toHaveBeenCalledWith('/auth/ws-ticket', expect.anything())
+
+    // A reconnect (or a task resumed after a reload) asks for a fresh ticket
+    const again = await aiExamService.openTaskStatusWebSocket(taskId)
+    expect(postMock).toHaveBeenLastCalledWith('/auth/ws-ticket', { purpose: `task:${taskId}` })
+    expect(again.url).toBe(`ws://localhost/ai-exam/ws/task/${taskId}?ticket=fresh-ticket`)
+    // The access token never goes into the URL
+    expect(webSocketMock.mock.calls.every(([url]) => !url.includes('session-token'))).toBe(true)
+    sessionStorage.clear()
+
+    await aiExamService.generateMockExam({ archive_ids: ['a1'] })
+    expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
       archive_ids: ['a1'],
       prompt: null,
       temperature: null,
@@ -154,25 +176,6 @@ describe('API service wrappers', () => {
 
     aiExamService.deleteTask(taskId)
     expect(deleteMock).toHaveBeenCalledWith(`/ai-exam/task/${taskId}`)
-
-    const ws = aiExamService.openTaskStatusWebSocket(taskId)
-    expect(webSocketMock).toHaveBeenCalledWith(
-      expect.stringContaining(`/ai-exam/ws/task/${taskId}`)
-    )
-    expect(ws.url).toContain(`/ai-exam/ws/task/${taskId}`)
-
-    // Only the session token is used; a copy left in localStorage by older versions is ignored
-    sessionStorage.clear()
-    localStorage.setItem('auth-token', 'legacy-token')
-    aiExamService.openTaskStatusWebSocket(taskId)
-    expect(webSocketMock).toHaveBeenLastCalledWith(`ws://localhost/ai-exam/ws/task/${taskId}`)
-    sessionStorage.setItem('auth-token', 'session-token')
-    aiExamService.openTaskStatusWebSocket(taskId)
-    expect(webSocketMock).toHaveBeenLastCalledWith(
-      `ws://localhost/ai-exam/ws/task/${taskId}?token=session-token`
-    )
-    localStorage.clear()
-    sessionStorage.clear()
 
     aiExamService.getApiKeyStatus()
     expect(getMock).toHaveBeenCalledWith('/ai-exam/api-key')
@@ -198,7 +201,7 @@ describe('API service wrappers', () => {
     await expect(statisticsService.getSystemStatistics()).rejects.toThrow('fail')
   })
 
-  it('discussion service proxies', () => {
+  it('discussion service proxies', async () => {
     discussionService.listArchiveMessages('course-1', 'arch-1')
     expect(getMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/discussion/messages', {
       params: { limit: 50, before_id: undefined },
@@ -212,20 +215,35 @@ describe('API service wrappers', () => {
       return { url }
     })
     globalThis.WebSocket = webSocketMock
+    getMock.mockResolvedValue({ data: { url: 'https://files/a.pdf', ws_ticket: 'preview-ticket' } })
+    postMock.mockResolvedValue({ data: { ticket: 'fresh-ticket' } })
+    const path = 'ws://localhost/courses/course-1/archives/arch-1/discussion/ws'
 
-    const ws = discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-1')
-    expect(webSocketMock).toHaveBeenCalledWith(
-      expect.stringContaining('/courses/course-1/archives/arch-1/discussion/ws')
-    )
-    expect(ws.url).toContain('/courses/course-1/archives/arch-1/discussion/ws')
+    // The preview link brings the ticket for its discussion
+    await archiveService.getArchivePreviewUrl('course-1', 'arch-1')
+    const ws = await discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-1')
+    expect(ws.url).toBe(`${path}?ticket=preview-ticket`)
+    expect(postMock).not.toHaveBeenCalled()
 
-    sessionStorage.clear()
-    localStorage.setItem('auth-token', 'legacy-token')
-    discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-1')
-    expect(webSocketMock).toHaveBeenLastCalledWith(
-      'ws://localhost/courses/course-1/archives/arch-1/discussion/ws'
-    )
-    localStorage.clear()
+    // Used once; a reconnect asks for a new one
+    await discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-1')
+    expect(postMock).toHaveBeenLastCalledWith('/auth/ws-ticket', { purpose: 'discussion:arch-1' })
+    expect(webSocketMock).toHaveBeenLastCalledWith(`${path}?ticket=fresh-ticket`)
+
+    // A kept ticket only opens its own archive's discussion
+    await archiveService.getArchivePreviewUrl('course-1', 'arch-1')
+    await discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-2')
+    expect(postMock).toHaveBeenLastCalledWith('/auth/ws-ticket', { purpose: 'discussion:arch-2' })
+
+    // A ticket older than its lifetime is not tried
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    await archiveService.getArchivePreviewUrl('course-1', 'arch-3')
+    clock.mockReturnValue(now + 61 * 1000)
+    postMock.mockClear()
+    await discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-3')
+    expect(postMock).toHaveBeenCalledWith('/auth/ws-ticket', { purpose: 'discussion:arch-3' })
+    clock.mockRestore()
 
     globalThis.WebSocket = originalWebSocket
   })

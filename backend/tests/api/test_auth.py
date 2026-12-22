@@ -563,3 +563,44 @@ async def test_an_oauth_login_belongs_to_one_account(session_maker):
         await session.commit()
         await session.execute(delete(User).where(User.id.in_([u.id for u in users])))
         await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_ws_ticket_for_reconnects(client, make_user):
+    import json
+
+    from app.utils.redis import get_redis
+
+    user = await make_user()
+
+    async def fake_get_current_user():
+        return UserRoles(user_id=user.id, is_admin=False)
+
+    app.dependency_overrides[get_current_user] = fake_get_current_user
+    try:
+        response = await client.post(
+            "/auth/ws-ticket",
+            json={"purpose": "task:0f3a9c"},
+            headers={"Authorization": "Bearer token-123"},
+        )
+        assert response.status_code == 200
+        stored = await get_redis().get(f"ws_ticket:{response.json()['ticket']}")
+        assert json.loads(stored) == {
+            "uid": user.id,
+            "purpose": "task:0f3a9c",
+            "token": "token-123",
+        }
+
+        # Only the sockets that exist
+        rejected = await client.post(
+            "/auth/ws-ticket",
+            json={"purpose": "admin"},
+            headers={"Authorization": "Bearer token-123"},
+        )
+        assert rejected.status_code == 400
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    # Signed-in users only
+    anonymous = await client.post("/auth/ws-ticket", json={"purpose": "task:1"})
+    assert anonymous.status_code in (401, 403)

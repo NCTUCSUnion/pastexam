@@ -395,6 +395,107 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
+  it('does not let a list answer from before an upload hide the upload', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm
+
+    // The list request is still out when the upload finishes
+    let answerOldList
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock
+      .mockImplementationOnce(() => new Promise((resolve) => (answerOldList = resolve)))
+      .mockResolvedValueOnce({ data: [{ ...baseArchives[0], id: 'a7', name: 'Quiz 1' }] })
+    vm.filterBySubject({ id: 'c1', label: 'Calculus I' })
+    await flushPromises()
+
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a7', name: 'Quiz 1' },
+      // Created by someone else after the menu loaded
+      course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+      course_created: false,
+    })
+    answerOldList({ data: baseArchives })
+    await flushPromises()
+
+    // The list is asked for again and the older answer is ignored
+    expect(getCourseArchivesMock).toHaveBeenCalledTimes(2)
+    expect(vm.archives.map((a) => a.id)).toEqual(['a7'])
+    expect(vm.loading).toBe(false)
+
+    // A course missing from the menu is added even when this upload did not create it
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a8' },
+      course: { id: 'c11', name: 'Made Elsewhere', category: 'senior' },
+      course_created: false,
+    })
+    expect(vm.coursesList.senior).toEqual([{ id: 'c11', name: 'Made Elsewhere' }])
+    wrapper.unmount()
+  })
+
+  it('opens the preview with the link from the list while it is fresh', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock.mockResolvedValue({
+      data: [{ ...baseArchives[0], preview_url: 'https://files/list-a1.pdf' }],
+    })
+    vm.filterBySubject({ id: 'c1', label: 'Calculus I' })
+    await flushPromises()
+    const item = vm.archives[0]
+
+    // No request for a link
+    getArchivePreviewUrlMock.mockClear()
+    await vm.previewArchive(item)
+    expect(getArchivePreviewUrlMock).not.toHaveBeenCalled()
+    expect(vm.selectedArchive.previewUrl).toBe('https://files/list-a1.pdf')
+    expect(vm.previewLoading).toBe(false)
+
+    // If it fails to load (e.g. expired while the computer slept), a new link is fetched once
+    vm.handlePreviewError()
+    // The same failure reported again while the new link is on its way
+    vm.handlePreviewError()
+    await flushPromises()
+    expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(1)
+    expect(vm.selectedArchive.previewUrl).toBe('https://example.com/preview.pdf')
+    expect(vm.previewError).toBe(false)
+    vm.handlePreviewError()
+    expect(vm.previewError).toBe(true)
+    expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(1)
+    vm.closePreview()
+
+    // Once the list is 50 minutes old its links are not used any more
+    clock.mockReturnValue(now + 50 * 60 * 1000)
+    await vm.previewArchive(item)
+    await flushPromises()
+    expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(2)
+    expect(vm.selectedArchive.previewUrl).toBe('https://example.com/preview.pdf')
+    clock.mockRestore()
+    wrapper.unmount()
+  })
+
   it('loads a saved course together with the course list', async () => {
     localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
     let resolveCourses
