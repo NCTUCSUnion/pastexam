@@ -58,12 +58,7 @@
         <label>考試類型</label>
         <Select
           v-model="editForm.type"
-          :options="[
-            { name: '期中考', value: 'midterm' },
-            { name: '期末考', value: 'final' },
-            { name: '小考', value: 'quiz' },
-            { name: '其他', value: 'other' },
-          ]"
+          :options="ARCHIVE_TYPE_OPTIONS"
           optionLabel="name"
           optionValue="value"
           placeholder="選擇考試類型"
@@ -140,6 +135,7 @@ import { ref, computed, watch, inject } from 'vue'
 import { archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
+import { ARCHIVE_TYPE_OPTIONS } from '../constants/archive'
 
 // Admin-only, so it is loaded on demand together with its DatePicker and AutoComplete
 const visible = defineModel('visible', { type: Boolean, default: false })
