@@ -19,8 +19,9 @@ class Settings(BaseSettings):
     # A login lasts this long without being used, and at most this long in total
     REFRESH_TOKEN_IDLE_DAYS: int = 7
     REFRESH_TOKEN_MAX_DAYS: int = 30
-    # How long a just-rotated refresh token still gets the same successor
-    REFRESH_TOKEN_GRACE_SECONDS: int = 20
+    # How long a just-rotated refresh token still gets the same successor. The page
+    # asks again within this time when a response is lost (frontend utils/session.js)
+    REFRESH_TOKEN_GRACE_SECONDS: int = 5
 
     OAUTH_CLIENT_ID: str
     OAUTH_CLIENT_SECRET: str

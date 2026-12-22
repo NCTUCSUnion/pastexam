@@ -6,24 +6,49 @@ import { STORAGE_KEYS, removeLocalItem } from './storage'
 // cookie, which scripts cannot see, renews it for as long as the login session lasts.
 // All tabs share that cookie but each keeps its own access token.
 
-const REFRESH_TIMEOUT_MS = 10_000
+// The first attempt gives up early enough for the second to reach the server within
+// REFRESH_TOKEN_GRACE_SECONDS (5 s) of it; a slow connection then gets more time
+const FIRST_TIMEOUT_MS = 3_000
+const SECOND_TIMEOUT_MS = 10_000
+const RETRY_DELAY_MS = 300
 const CHECK_INTERVAL_MS = 30_000
 // Longer than the buffer of isAuthenticated(), so the page never sees it run out
 const RENEW_BEFORE_EXPIRY_SECONDS = 120
 
 let refreshing = null
 
-async function requestRefresh({ retry = true } = {}) {
+function postRefresh(timeout) {
+  return axios.post(`${import.meta.env.VITE_API_BASE_URL}/auth/refresh`, null, {
+    withCredentials: true,
+    timeout,
+    // Lets the browser store the new cookie even if the page is closed meanwhile
+    adapter: 'fetch',
+    fetchOptions: { keepalive: true },
+  })
+}
+
+async function postRefreshWithRetry() {
+  try {
+    return await postRefresh(FIRST_TIMEOUT_MS)
+  } catch (error) {
+    const status = error.response?.status
+    // Without an answer the server may still have replaced the cookie, and repeating
+    // the request right away gets the same new one. 409: another tab was faster and
+    // the browser has a newer cookie by now.
+    if (status && status < 500 && status !== 409) throw error
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+    return postRefresh(SECOND_TIMEOUT_MS)
+  }
+}
+
+async function requestRefresh() {
   const user = getSessionUser()
   const current = getCurrentUser()
   // No session to renew, or another tab logged in as someone else and the cookie is theirs
   if (!user || (current && String(current.id) !== user)) return false
 
   try {
-    const { data } = await axios.post(`${import.meta.env.VITE_API_BASE_URL}/auth/refresh`, null, {
-      withCredentials: true,
-      timeout: REFRESH_TIMEOUT_MS,
-    })
+    const { data } = await postRefreshWithRetry()
     // Logged out, here or in another tab, while waiting for the answer
     if (getSessionUser() !== user) return false
     if (String(decodeToken(data.access_token)?.uid) !== user) return false
@@ -31,11 +56,6 @@ async function requestRefresh({ retry = true } = {}) {
     return true
   } catch (error) {
     const status = error.response?.status
-    if (status === 409 && retry) {
-      // Another tab was faster; the browser has a newer cookie by now
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      return requestRefresh({ retry: false })
-    }
     if (status === 401 || status === 403) {
       removeLocalItem(STORAGE_KEYS.local.SESSION_USER)
       return false
@@ -79,6 +99,7 @@ export function keepSessionAlive() {
     // On failure the next check, or the next request's 401, tries again
     refreshSession().catch(() => {})
   }
+  check()
   setInterval(check, CHECK_INTERVAL_MS)
   document.addEventListener('visibilitychange', check)
 }

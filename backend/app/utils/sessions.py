@@ -131,6 +131,7 @@ local info = redis.call('HMGET', session, 'expires', 'uid')
 local now = tonumber(ARGV[1])
 local expires = tonumber(info[1] or 0)
 if expires <= now then return {'invalid'} end
+local ttl = math.min(tonumber(ARGV[3]), expires - now)
 
 if used_at then
   if now - tonumber(used_at) > tonumber(ARGV[2]) then
@@ -142,10 +143,10 @@ if used_at then
   if redis.call('HEXISTS', successor, 'used_at') == 1 then
     return {'superseded'}
   end
-  return {'repeated', sid, nonce, redis.call('PTTL', successor)}
+  -- Not the successor's remaining time, which would tell when it was issued
+  return {'repeated', sid, nonce, ttl}
 end
 
-local ttl = math.min(tonumber(ARGV[3]), expires - now)
 redis.call('HSET', KEYS[1], 'used_at', now, 'nonce', ARGV[4], 'next', ARGV[5])
 redis.call('PEXPIRE', KEYS[1], expires - now)
 redis.call('HSET', KEYS[2], 'sid', sid, 'uid', info[2], 'created', now)
@@ -159,10 +160,14 @@ async def rotate_refresh_token(token: str) -> RefreshResult:
     """Trade a refresh token for its successor, once.
 
     For REFRESH_TOKEN_GRACE_SECONDS after that, the old token still gets the same
-    successor, so two tabs or a lost response do not end the session. That does not
-    prolong a stolen token: the period starts at the first use and is never renewed,
-    it yields no second chain, and it is over once the successor has been used.
-    Using the old token later ends the session for everyone holding a part of it.
+    successor, so two tabs or a lost response do not end the session. The period
+    starts at the first use and is never renewed, yields no second chain, and is over
+    once the successor has been used. Using the old token later ends the session for
+    everyone holding a part of it.
+
+    So a stolen token is noticed once the thief and the user refresh further apart
+    than that. It is not noticed while one of them always follows the other within the
+    period: then both hold the same chain, until the session's absolute end.
     """
     nonce = secrets.token_urlsafe(32)
     next_hash = _hash(_successor(token, nonce))

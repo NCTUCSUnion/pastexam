@@ -81,15 +81,31 @@ describe('session refresh', () => {
     expect(getSessionUser()).toBe('1')
   })
 
-  it('asks again when another tab was faster', async () => {
+  it.each([
+    ['another tab was faster', 409],
+    ['the response got lost', undefined],
+    ['the gateway failed', 502],
+  ])('asks again at once when %s', async (_reason, status) => {
     vi.useFakeTimers()
     localStorage.setItem('session-user', '1')
-    postMock.mockRejectedValueOnce(failure(409))
+    postMock.mockRejectedValueOnce(failure(status))
     postMock.mockResolvedValueOnce({ data: { access_token: jwt(1) } })
     const refreshed = refreshSession()
     await vi.advanceTimersByTimeAsync(300)
     expect(await refreshed).toBe(true)
     expect(postMock).toHaveBeenCalledTimes(2)
+    // Both within the 5 s in which the server still answers the old cookie
+    expect(postMock.mock.calls[0][2].timeout + 300).toBeLessThan(5000)
+  })
+
+  it('finishes a refresh even if the page goes away', async () => {
+    setToken(jwt(1))
+    postMock.mockResolvedValue({ data: { access_token: jwt(1) } })
+    await refreshSession()
+    expect(postMock.mock.calls[0][2]).toMatchObject({
+      adapter: 'fetch',
+      fetchOptions: { keepalive: true },
+    })
   })
 
   it('never takes over the login of another user in another tab', async () => {
@@ -113,6 +129,15 @@ describe('session refresh', () => {
     answer({ data: { access_token: jwt(1) } })
     expect(await refreshed).toBe(false)
     expect(getToken()).toBeNull()
+  })
+
+  it('renews a token about to expire as soon as the page opens', () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValueOnce('visible')
+    postMock.mockResolvedValue({ data: { access_token: jwt(1) } })
+    setToken(jwt(1, { expiresIn: 90 }))
+    keepSessionAlive()
+    expect(postMock).toHaveBeenCalledTimes(1)
   })
 
   it('renews shortly before expiry, only while the page is visible', async () => {

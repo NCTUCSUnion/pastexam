@@ -200,12 +200,12 @@ async def test_grace_period_is_short_and_reuse_ends_the_session(
 
     current = _set_cookie(await _post("/auth/refresh", cookie=stolen)).value
     # A lost response: the browser repeats the request with the cookie it still has
-    clock(seconds=settings.REFRESH_TOKEN_GRACE_SECONDS - 5)
+    clock(seconds=settings.REFRESH_TOKEN_GRACE_SECONDS - 1)
     repeated = await _post("/auth/refresh", cookie=stolen)
     assert _set_cookie(repeated).value == current
 
     # Repeating it did not restart the grace period
-    clock(seconds=10)
+    clock(seconds=2)
     with caplog.at_level(logging.WARNING):
         reused = await _post("/auth/refresh", cookie=stolen)
     assert reused.status_code == 401
@@ -218,6 +218,16 @@ async def test_grace_period_is_short_and_reuse_ends_the_session(
     assert await _me_status(client, repeated.json()["access_token"]) == 401
     # Another login of the same user is not affected
     assert await _me_status(client, other_access) == 200
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_refresh_does_not_tell_when_the_first_one_was(make_user):
+    _, cookie = await _login(await make_user())
+    first = _set_cookie(await _post("/auth/refresh", cookie=cookie))
+    await asyncio.sleep(1.1)
+    repeated = _set_cookie(await _post("/auth/refresh", cookie=cookie))
+    assert repeated.value == first.value
+    assert repeated["max-age"] == first["max-age"]
 
 
 @pytest.mark.asyncio
