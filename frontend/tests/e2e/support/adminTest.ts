@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test'
+import { E2E_TOKEN_KEY } from './constants'
 
 const AUTH_FILE = 'playwright/.auth/admin.json'
 
@@ -8,12 +9,12 @@ const adminTest = base.extend({
       storageState: AUTH_FILE,
     })
 
-    await context.addInitScript(() => {
-      const token = window.localStorage.getItem('auth-token')
+    await context.addInitScript((key: string) => {
+      const token = window.localStorage.getItem(key)
       if (token) {
         window.sessionStorage.setItem('auth-token', token)
       }
-    })
+    }, E2E_TOKEN_KEY)
 
     await use(context)
   },

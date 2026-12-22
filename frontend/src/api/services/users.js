@@ -1,5 +1,5 @@
 import { api } from './client'
-import { STORAGE_KEYS, getSessionItem } from '../../utils/storage'
+import { getToken } from '../../utils/auth'
 
 // The discussion panel asks for the profile every time it opens. It only changes through
 // updateMyNickname, so keep one answer per login (a new token means another login).
@@ -7,7 +7,7 @@ let cachedMe = null
 
 export const userService = {
   getMe() {
-    const token = getSessionItem(STORAGE_KEYS.session.AUTH_TOKEN)
+    const token = getToken()
     if (!cachedMe || cachedMe.token !== token) {
       const request = api.get('/users/me')
       cachedMe = { token, request }

@@ -1,13 +1,7 @@
 import axios from 'axios'
 import router from '../../router'
 import { getGlobalToast } from '../../utils/toast'
-import {
-  STORAGE_KEYS,
-  removeLocalItem,
-  removeSessionItem,
-  getSessionItem,
-  getLocalItem,
-} from '../../utils/storage'
+import { getToken, removeToken } from '../../utils/auth'
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL
 let unauthorizedToastActive = false
@@ -17,8 +11,7 @@ export const WS_UNAUTHORIZED_CLOSE_CODE = 4401
 
 export const handleUnauthorized = ({ redirect = true } = {}) => {
   try {
-    removeSessionItem(STORAGE_KEYS.session.AUTH_TOKEN)
-    removeLocalItem(STORAGE_KEYS.local.AUTH_TOKEN)
+    removeToken()
   } catch {
     // ignore
   }
@@ -123,8 +116,7 @@ export const buildWebSocketUrl = (path, { baseURL, queryParams = {} } = {}) => {
 
 api.interceptors.request.use(
   (config) => {
-    const token =
-      getSessionItem(STORAGE_KEYS.session.AUTH_TOKEN) || getLocalItem(STORAGE_KEYS.local.AUTH_TOKEN)
+    const token = getToken()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }

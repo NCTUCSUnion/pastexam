@@ -48,7 +48,8 @@ vi.mock('@/api', () => ({
   },
 }))
 
-vi.mock('@/utils/auth.js', () => ({
+vi.mock('@/utils/auth.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   getCurrentUser: getCurrentUserMock,
   isAuthenticated: isAuthenticatedMock,
   setToken: setTokenMock,
@@ -249,12 +250,14 @@ describe('Navbar methods', () => {
       userData: { name: 'Alice' },
     }
     sessionStorage.setItem('auth-token', 'abc')
+    localStorage.setItem('auth-token', 'legacy')
     localStorage.setItem('selected-subject', 'xyz')
 
     await Navbar.methods.handleLogout.call(ctx)
     expect(logoutMock).toHaveBeenCalled()
     expect(trackEventMock).toHaveBeenCalledWith('logout', { success: true })
     expect(sessionStorage.getItem('auth-token')).toBeNull()
+    expect(localStorage.getItem('auth-token')).toBeNull()
     expect(localStorage.getItem('selected-subject')).toBeNull()
     expect(routerPush).toHaveBeenCalledWith('/')
   })

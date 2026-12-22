@@ -69,6 +69,7 @@ describe('api client interceptors', () => {
     vi.restoreAllMocks()
     vi.resetModules()
     sessionStorage.clear()
+    localStorage.clear()
     currentRouteMock = undefined
     await setupClientModule()
   })
@@ -85,6 +86,12 @@ describe('api client interceptors', () => {
     sessionStorage.setItem('auth-token', 'token-xyz')
     const configWithToken = { headers: {} }
     expect(requestSuccess(configWithToken).headers.Authorization).toBe('Bearer token-xyz')
+  })
+
+  it('does not send a token left in localStorage by older versions', () => {
+    localStorage.setItem('auth-token', 'legacy-token')
+    const config = { headers: {} }
+    expect(requestSuccess(config).headers.Authorization).toBeUndefined()
   })
 
   it('propagates request errors', async () => {

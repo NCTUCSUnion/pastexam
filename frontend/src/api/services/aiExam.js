@@ -1,5 +1,5 @@
 import { api, bindUnauthorizedWebSocket, buildWebSocketUrl } from './client'
-import { STORAGE_KEYS, getSessionItem, getLocalItem } from '../../utils/storage'
+import { getToken } from '../../utils/auth'
 
 export const aiExamService = {
   generateMockExam(params) {
@@ -12,10 +12,7 @@ export const aiExamService = {
   },
 
   openTaskStatusWebSocket(taskId, { token } = {}) {
-    const authToken =
-      token ??
-      getSessionItem(STORAGE_KEYS.session.AUTH_TOKEN) ??
-      getLocalItem(STORAGE_KEYS.local.AUTH_TOKEN)
+    const authToken = token ?? getToken()
     const url = buildWebSocketUrl(`/ai-exam/ws/task/${taskId}`, {
       queryParams: authToken ? { token: authToken } : {},
     })

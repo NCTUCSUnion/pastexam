@@ -1,5 +1,6 @@
 import { test as setup, expect } from '@playwright/test'
 import { clickWhenVisible } from './support/ui'
+import { E2E_TOKEN_KEY } from './support/constants'
 
 const AUTH_FILE = 'playwright/.auth/admin.json'
 
@@ -37,11 +38,16 @@ setup('authenticate as admin', async ({ page }) => {
   await page.waitForURL('**/archive', { timeout: 15000 })
   await expect(page).toHaveURL(/\/archive$/)
 
+  // storageState only keeps localStorage, so park the session token under a test-only key;
+  // adminTest copies it back into sessionStorage, where the app reads it
   const token = await page.evaluate(() => window.sessionStorage.getItem('auth-token'))
   if (token) {
-    await page.evaluate((value) => {
-      window.localStorage.setItem('auth-token', value)
-    }, token)
+    await page.evaluate(
+      ([key, value]) => {
+        window.localStorage.setItem(key, value)
+      },
+      [E2E_TOKEN_KEY, token]
+    )
   } else {
     throw new Error('Expected auth token after login but none was found')
   }

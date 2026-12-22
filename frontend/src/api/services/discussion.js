@@ -1,5 +1,5 @@
 import { api, bindUnauthorizedWebSocket, buildWebSocketUrl } from './client'
-import { STORAGE_KEYS, getSessionItem, getLocalItem } from '../../utils/storage'
+import { getToken } from '../../utils/auth'
 
 export const discussionService = {
   listArchiveMessages(courseId, archiveId, { limit = 50, beforeId } = {}) {
@@ -16,10 +16,7 @@ export const discussionService = {
   },
 
   openArchiveDiscussionWebSocket(courseId, archiveId, { token } = {}) {
-    const authToken =
-      token ??
-      getSessionItem(STORAGE_KEYS.session.AUTH_TOKEN) ??
-      getLocalItem(STORAGE_KEYS.local.AUTH_TOKEN)
+    const authToken = token ?? getToken()
     const url = buildWebSocketUrl(`/courses/${courseId}/archives/${archiveId}/discussion/ws`, {
       queryParams: authToken ? { token: authToken } : {},
     })

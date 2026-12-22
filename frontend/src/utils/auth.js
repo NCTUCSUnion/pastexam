@@ -1,4 +1,10 @@
-import { STORAGE_KEYS, getSessionItem, setSessionItem, removeSessionItem } from './storage'
+import {
+  STORAGE_KEYS,
+  getSessionItem,
+  setSessionItem,
+  removeSessionItem,
+  removeLocalItem,
+} from './storage'
 
 const TOKEN_KEY = STORAGE_KEYS.session.AUTH_TOKEN
 
@@ -62,4 +68,5 @@ export function getToken() {
 
 export function removeToken() {
   removeSessionItem(TOKEN_KEY)
+  removeLocalItem(STORAGE_KEYS.local.LEGACY_AUTH_TOKEN)
 }

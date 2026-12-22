@@ -157,7 +157,7 @@
 
 <script>
 import { defineAsyncComponent } from 'vue'
-import { getCurrentUser, isAuthenticated, setToken } from '../utils/auth.js'
+import { getCurrentUser, isAuthenticated, setToken, removeToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
 import { authService, courseService } from '../api'
 import { useRouter } from 'vue-router'
@@ -168,7 +168,6 @@ import { useNotifications } from '../utils/useNotifications'
 import {
   STORAGE_KEYS,
   removeLocalItem,
-  removeSessionItem,
   getLocalJson,
   getLocalItem,
   getSessionJson,
@@ -460,7 +459,7 @@ export default {
         trackEvent(EVENTS.LOGOUT, { success: false })
       }
 
-      removeSessionItem(STORAGE_KEYS.session.AUTH_TOKEN)
+      removeToken()
       removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
       removeLocalItem(STORAGE_KEYS.local.ADMIN_CURRENT_TAB)
       removeLocalItem(STORAGE_KEYS.local.AI_EXAM_CURRENT_TASK)
