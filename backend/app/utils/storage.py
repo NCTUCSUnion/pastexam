@@ -15,6 +15,9 @@ def get_storage_client() -> Minio:
             access_key=settings.RUSTFS_ACCESS_KEY,
             secret_key=settings.RUSTFS_SECRET_KEY,
             secure=False,
+            # A known region lets URLs be signed locally; without one every new
+            # client first asks the server for the bucket's location
+            region=settings.RUSTFS_REGION,
         )
         if not _storage_client.bucket_exists(settings.RUSTFS_BUCKET_NAME):
             _storage_client.make_bucket(settings.RUSTFS_BUCKET_NAME)

@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     RUSTFS_SECRET_KEY: str
     RUSTFS_BUCKET_NAME: str
     EXTERNAL_ENDPOINT: str
+    # RustFS, like MinIO, uses us-east-1 unless configured otherwise
+    RUSTFS_REGION: str = "us-east-1"
 
     REDIS_URL: str
 
