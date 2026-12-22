@@ -524,11 +524,21 @@ function formatFileSize(bytes) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
 }
 
+// Name of the course picked from the list; typing anything else means a new course
+let pickedSubjectName = null
+// Only the latest professor request may fill the list
+let professorsRequestSeq = 0
+
 async function fetchProfessorsForSubject(subjectId) {
-  if (!subjectId) return
+  const requestSeq = ++professorsRequestSeq
+  if (!subjectId) {
+    uploadFormProfessors.value = []
+    return
+  }
 
   try {
     const response = await courseService.getCourseArchives(subjectId)
+    if (requestSeq !== professorsRequestSeq) return
     const archiveData = response.data
 
     const uniqueProfessors = new Set()
@@ -543,6 +553,7 @@ async function fetchProfessorsForSubject(subjectId) {
         code: professor,
       }))
   } catch (error) {
+    if (requestSeq !== professorsRequestSeq) return
     console.error('Error fetching professors for subject:', error)
     uploadFormProfessors.value = []
   }
@@ -689,8 +700,10 @@ const searchProfessor = (event) => {
 }
 
 const onSubjectSelect = (event) => {
+  pickedSubjectName = event.value.name
   form.value.subject = event.value.name
   form.value.subjectId = event.value.code
+  fetchProfessorsForSubject(event.value.code)
 }
 
 const onProfessorSelect = (event) => {
@@ -712,10 +725,12 @@ watch(
   () => form.value.subject,
   (newSubject) => {
     form.value.professor = null
-    if (newSubject) {
-      fetchProfessorsForSubject(form.value.subjectId)
-    } else {
-      uploadFormProfessors.value = []
+    const subjectName = typeof newSubject === 'string' ? newSubject : newSubject?.name
+    if (!subjectName || subjectName !== pickedSubjectName) {
+      // The text no longer names the picked course, so its professors don't apply
+      pickedSubjectName = null
+      form.value.subjectId = null
+      fetchProfessorsForSubject(null)
     }
   }
 )

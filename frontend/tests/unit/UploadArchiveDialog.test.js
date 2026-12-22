@@ -377,6 +377,52 @@ describe('UploadArchiveDialog', () => {
     wrapper.unmount()
   })
 
+  describe('professor suggestions', () => {
+    it('loads professors only when a course is picked and drops them once the name is edited', async () => {
+      const wrapper = mountDialog()
+      const vm = wrapper.vm
+      vm.form.category = 'freshman'
+      await flushPromises()
+
+      vm.onSubjectSelect({ value: { name: 'Calculus I', code: 'c1' } })
+      await flushPromises()
+      expect(courseServiceMock.getCourseArchives).toHaveBeenCalledTimes(1)
+      expect(courseServiceMock.getCourseArchives).toHaveBeenCalledWith('c1')
+      expect(vm.uploadFormProfessors.map((p) => p.name)).toEqual(['Prof. Chen', 'Prof. Lin'])
+
+      vm.form.subject = 'Calculus II (new)'
+      await flushPromises()
+      expect(courseServiceMock.getCourseArchives).toHaveBeenCalledTimes(1)
+      expect(vm.form.subjectId).toBeNull()
+      expect(vm.uploadFormProfessors).toEqual([])
+
+      wrapper.unmount()
+    })
+
+    it('keeps the professors of the course picked last when answers arrive out of order', async () => {
+      const wrapper = mountDialog()
+      const vm = wrapper.vm
+      vm.form.category = 'freshman'
+      await flushPromises()
+
+      let resolveFirst
+      courseServiceMock.getCourseArchives
+        .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
+        .mockResolvedValueOnce({ data: [{ professor: 'Prof. Second' }] })
+
+      vm.onSubjectSelect({ value: { name: 'Calculus I', code: 'c1' } })
+      vm.onSubjectSelect({ value: { name: 'Physics', code: 'p1' } })
+      await flushPromises()
+      resolveFirst({ data: [{ professor: 'Prof. First' }] })
+      await flushPromises()
+
+      expect(vm.form.subjectId).toBe('p1')
+      expect(vm.uploadFormProfessors.map((p) => p.name)).toEqual(['Prof. Second'])
+
+      wrapper.unmount()
+    })
+  })
+
   describe('file checks and upload errors', () => {
     const fillForm = async (vm, overrides = {}) => {
       // Changing the category clears the subject and changing the subject clears the
