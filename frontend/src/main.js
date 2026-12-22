@@ -7,6 +7,7 @@ import './styles/primeflex-legacy.css'
 
 import App from './App.vue'
 import router from './router'
+import { keepSessionAlive } from './utils/session'
 import ToastService from 'primevue/toastservice'
 import ConfirmationService from 'primevue/confirmationservice'
 
@@ -43,3 +44,4 @@ app.use(ToastService)
 app.use(ConfirmationService)
 
 app.mount('#app')
+keepSessionAlive()
