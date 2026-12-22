@@ -176,6 +176,7 @@
 </template>
 
 <script setup>
+import { ARCHIVE_TYPES } from '../constants/archive'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { GlobalWorkerOptions } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -283,13 +284,7 @@ const discussionEnabled = computed(
 
 const archiveTypeLabel = computed(() => {
   const archiveTypeKey = (props.archiveType || '').trim().toLowerCase()
-  const map = {
-    midterm: '期中考',
-    final: '期末考',
-    quiz: '小考',
-    other: '其他',
-  }
-  return map[archiveTypeKey] || (props.archiveType || '').trim()
+  return ARCHIVE_TYPES[archiveTypeKey] || (props.archiveType || '').trim()
 })
 
 const metaTextItems = computed(() => {

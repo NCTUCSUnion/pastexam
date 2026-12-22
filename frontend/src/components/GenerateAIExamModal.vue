@@ -392,6 +392,7 @@
 </template>
 
 <script setup>
+import { CATEGORY_OPTIONS, ARCHIVE_TYPE_OPTIONS, getArchiveTypeName } from '../constants/archive'
 import {
   ref,
   shallowRef,
@@ -442,15 +443,7 @@ const form = ref({
   professor: null,
 })
 
-const categoryOptions = [
-  { name: '大一課程', value: 'freshman' },
-  { name: '大二課程', value: 'sophomore' },
-  { name: '大三課程', value: 'junior' },
-  { name: '大四課程', value: 'senior' },
-  { name: '研究所課程', value: 'graduate' },
-  { name: '跨領域課程', value: 'interdisciplinary' },
-  { name: '通識課程', value: 'general' },
-]
+const categoryOptions = CATEGORY_OPTIONS
 
 const headerMetaItems = computed(() => {
   const courseName = (form.value.course_name || '').trim()
@@ -462,17 +455,6 @@ const headerMetaItems = computed(() => {
   ].filter(Boolean)
 })
 
-const archiveTypeMap = {
-  midterm: '期中考',
-  final: '期末考',
-  quiz: '小考',
-  other: '其他',
-}
-
-const getArchiveTypeName = (type) => {
-  return archiveTypeMap[type] || type
-}
-
 const availableCourses = computed(() => {
   if (!form.value.category || !props.coursesList) return []
   return props.coursesList[form.value.category] || []
@@ -481,10 +463,10 @@ const availableCourses = computed(() => {
 const availableProfessors = ref([])
 const archiveTypeFilter = ref(null)
 
-const archiveTypeOptions = [
-  { name: '期中考', value: 'midterm' },
-  { name: '期末考', value: 'final' },
-]
+// Only midterms and finals can be used to generate an exam
+const archiveTypeOptions = ARCHIVE_TYPE_OPTIONS.filter(({ value }) =>
+  ['midterm', 'final'].includes(value)
+)
 
 const selectedCourseId = ref(null)
 

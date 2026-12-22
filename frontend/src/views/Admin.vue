@@ -589,6 +589,7 @@
 </template>
 
 <script setup>
+import { CATEGORY_OPTIONS, getCategoryName } from '../constants/archive'
 defineOptions({
   name: 'AdminView',
 })
@@ -716,15 +717,7 @@ const getInitialTab = () => {
 
 const currentTab = ref(getInitialTab())
 
-const categoryOptions = [
-  { name: '大一課程', value: 'freshman' },
-  { name: '大二課程', value: 'sophomore' },
-  { name: '大三課程', value: 'junior' },
-  { name: '大四課程', value: 'senior' },
-  { name: '研究所課程', value: 'graduate' },
-  { name: '跨領域課程', value: 'interdisciplinary' },
-  { name: '通識課程', value: 'general' },
-]
+const categoryOptions = CATEGORY_OPTIONS
 
 const userTypeFilterOptions = [
   { name: '管理員', value: true },
@@ -742,19 +735,6 @@ const userStatusFilterOptions = [
   { name: '已停權', value: 'suspended' },
   { name: '全部', value: 'all' },
 ]
-
-const getCategoryName = (category) => {
-  const categoryMap = {
-    freshman: '大一課程',
-    sophomore: '大二課程',
-    junior: '大三課程',
-    senior: '大四課程',
-    graduate: '研究所課程',
-    interdisciplinary: '跨領域課程',
-    general: '通識課程',
-  }
-  return categoryMap[category] || category
-}
 
 const getCategorySeverity = (category) => {
   const severityMap = {

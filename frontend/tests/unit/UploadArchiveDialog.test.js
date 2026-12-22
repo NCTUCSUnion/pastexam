@@ -224,7 +224,7 @@ describe('UploadArchiveDialog', () => {
 
     expect(vm.getCategoryName('freshman')).toBe('大一課程')
     expect(vm.getCategoryName('unknown')).toBe('unknown')
-    expect(vm.getTypeName('final')).toBe('期末考')
+    expect(vm.getArchiveTypeName('final')).toBe('期末考')
     expect(vm.formatFileSize(0)).toBe('0 Bytes')
     expect(vm.formatFileSize(2048)).toContain('KB')
 

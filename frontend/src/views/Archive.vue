@@ -326,6 +326,12 @@
 </template>
 
 <script setup>
+import {
+  COURSE_CATEGORIES,
+  CATEGORY_OPTIONS,
+  ARCHIVE_TYPES,
+  getCategoryName,
+} from '../constants/archive'
 defineOptions({
   name: 'ArchiveView',
 })
@@ -430,24 +436,6 @@ const expandedPanels = ref([])
 const expandedMenuItems = ref({})
 const shouldResetPanels = ref(true)
 
-const CATEGORIES = {
-  freshman: { name: '大一課程', icon: 'pi pi-fw pi-book', tag: '大一' },
-  sophomore: { name: '大二課程', icon: 'pi pi-fw pi-book', tag: '大二' },
-  junior: { name: '大三課程', icon: 'pi pi-fw pi-book', tag: '大三' },
-  senior: { name: '大四課程', icon: 'pi pi-fw pi-book', tag: '大四' },
-  graduate: {
-    name: '研究所課程',
-    icon: 'pi pi-fw pi-graduation-cap',
-    tag: '研究所',
-  },
-  interdisciplinary: {
-    name: '跨領域課程',
-    icon: 'pi pi-fw pi-globe',
-    tag: '跨領域',
-  },
-  general: { name: '通識課程', icon: 'pi pi-fw pi-lightbulb', tag: '通識' },
-}
-
 const coursesList = ref({
   freshman: [],
   sophomore: [],
@@ -468,24 +456,10 @@ const ARCHIVE_COLUMNS = [
   { label: '操作', width: '35%' },
 ]
 
-const archiveTypeConfig = {
-  midterm: {
-    name: '期中考',
-    severity: 'secondary',
-  },
-  final: {
-    name: '期末考',
-    severity: 'secondary',
-  },
-  quiz: {
-    name: '小考',
-    severity: 'secondary',
-  },
-  other: {
-    name: '其他',
-    severity: 'secondary',
-  },
-}
+// Every exam type shows as a grey tag
+const archiveTypeConfig = Object.fromEntries(
+  Object.entries(ARCHIVE_TYPES).map(([type, name]) => [type, { name, severity: 'secondary' }])
+)
 
 const years = ref([])
 const professors = ref([])
@@ -546,7 +520,7 @@ onBeforeUnmount(unregisterIssueContext)
 const menuItems = computed(() => {
   if (!coursesList.value) return []
 
-  return Object.entries(CATEGORIES).map(([key, category]) => ({
+  return Object.entries(COURSE_CATEGORIES).map(([key, category]) => ({
     key: key,
     label: category.name,
     icon: category.icon,
@@ -596,7 +570,10 @@ const filteredCategories = computed(() => {
 })
 
 function getCategoryKey(categoryLabel) {
-  return Object.keys(CATEGORIES).find((key) => CATEGORIES[key].name === categoryLabel) || ''
+  return (
+    Object.keys(COURSE_CATEGORIES).find((key) => COURSE_CATEGORIES[key].name === categoryLabel) ||
+    ''
+  )
 }
 
 function getCategoryKeyForCourse(courseId) {
@@ -936,14 +913,7 @@ function closePreview() {
   previewError.value = false
 }
 
-function getCategoryName(code) {
-  return CATEGORIES[code]?.name || code
-}
-
-const categoryOptions = Object.entries(CATEGORIES).map(([value, category]) => ({
-  name: category.name,
-  value: value,
-}))
+const categoryOptions = CATEGORY_OPTIONS
 
 watch(
   () => groupedArchives.value,
@@ -1119,7 +1089,7 @@ async function handleUploadSuccess() {
 }
 
 function getCategoryTag(categoryLabel) {
-  const category = Object.values(CATEGORIES).find((cat) => cat.name === categoryLabel)
+  const category = Object.values(COURSE_CATEGORIES).find((cat) => cat.name === categoryLabel)
   return category?.tag || categoryLabel
 }
 
