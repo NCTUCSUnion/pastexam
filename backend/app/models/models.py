@@ -4,7 +4,7 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from pydantic import Field as PydanticField
-from sqlalchemy import Column, DateTime, Index, String, Text
+from sqlalchemy import Column, DateTime, Index, String, Text, text
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -32,6 +32,17 @@ class NotificationSeverity(str, PyEnum):
 
 class User(SQLModel, table=True):
     __tablename__ = "users"
+    __table_args__ = (
+        # OAuth sign-in looks users up by provider and subject
+        Index(
+            "ix_users_oauth_provider_oauth_sub",
+            "oauth_provider",
+            "oauth_sub",
+            unique=True,
+        ),
+        # Sign-in matches accounts by email ignoring case
+        Index("ix_users_email_lower", text("lower(email)")),
+    )
     id: int | None = Field(default=None, primary_key=True)
     oauth_provider: str | None = Field(default=None)
     oauth_sub: str | None = Field(default=None)
@@ -111,6 +122,10 @@ class Archive(SQLModel, table=True):
 
 class ArchiveDiscussionMessage(SQLModel, table=True):
     __tablename__ = "archive_discussion_messages"
+    # Discussion history pages through an archive's messages by id
+    __table_args__ = (
+        Index("ix_archive_discussion_messages_archive_id_id", "archive_id", "id"),
+    )
     id: int | None = Field(default=None, primary_key=True)
     archive_id: int = Field(foreign_key="archives.id", index=True)
     user_id: int = Field(foreign_key="users.id", index=True)

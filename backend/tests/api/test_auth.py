@@ -531,3 +531,35 @@ async def test_oauth_exchange_rejects_non_ascii_code(client, monkeypatch):
 
     response = await client.post("/auth/oauth/exchange", json={"code": "代碼"})
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_an_oauth_login_belongs_to_one_account(session_maker):
+    from sqlalchemy.exc import IntegrityError
+
+    suffix = uuid.uuid4().hex[:8]
+    async with session_maker() as session:
+        session.add_all(
+            [
+                User(
+                    oauth_provider="nycu",
+                    oauth_sub=f"sub-{suffix}",
+                    email=f"{name}-{suffix}@example.com",
+                    name=f"{name}-{suffix}",
+                )
+                for name in ("first", "second")
+            ]
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()
+
+    # Accounts without an OAuth login do not conflict with each other
+    async with session_maker() as session:
+        users = [
+            User(email=f"{name}-{suffix}@example.com", name=f"{name}-{suffix}")
+            for name in ("local-a", "local-b")
+        ]
+        session.add_all(users)
+        await session.commit()
+        await session.execute(delete(User).where(User.id.in_([u.id for u in users])))
+        await session.commit()
