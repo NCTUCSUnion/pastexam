@@ -147,6 +147,40 @@ async def test_oauth_callback_invalid_response_redirects_with_error(
 
 
 @pytest.mark.asyncio
+async def test_oauth_callback_reports_a_rejected_code_as_a_provider_error(
+    client,
+    monkeypatch,
+):
+    login_response = await client.get("/auth/oauth/login", follow_redirects=False)
+    state = parse_qs(urlparse(login_response.headers["location"]).query)["state"][0]
+
+    class RejectingProvider:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def post(self, *_args, **_kwargs):
+            # NYCU answers an expired or reused code with 400 invalid_grant
+            return SimpleNamespace(
+                status_code=400, json=lambda: {"error": "invalid_grant"}
+            )
+
+    monkeypatch.setattr(
+        "app.services.auth.httpx.AsyncClient", lambda *_, **__: RejectingProvider()
+    )
+
+    callback_response = await client.get(
+        "/auth/oauth/callback",
+        params={"code": "used-code", "state": state},
+        follow_redirects=False,
+    )
+    query = parse_qs(urlparse(callback_response.headers["location"]).query)
+    assert query == {"error": ["provider"]}
+
+
+@pytest.mark.asyncio
 async def test_oauth_callback_updates_existing_user(
     client,
     monkeypatch,

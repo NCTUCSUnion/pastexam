@@ -32,6 +32,9 @@ _BCRYPT_SHA256_V2 = re.compile(
 )
 _BCRYPT_MAX_BYTES = 72
 
+# Hash of a random password nobody knows, checked when there is no real hash
+_DUMMY_PASSWORD_HASH = "$bcrypt-sha256$v=2,t=2b,r=12$p9XINvglM7LtaV.YRVIfQu$4QQwqf5.QEIp/Kk7meyXgXVPZ6IYSWy"
+
 oauth2_scheme = HTTPBearer()
 
 
@@ -99,11 +102,12 @@ async def authenticate_user(name: str, password: str, db: AsyncSession) -> User 
     )
     user = result.scalar_one_or_none()
 
-    if not user or not user.is_local:
+    if not user or not user.is_local or not user.password_hash:
+        # Spend the same bcrypt time as a wrong password, so response times do not
+        # reveal which local accounts exist
+        await asyncio.to_thread(verify_password, password, _DUMMY_PASSWORD_HASH)
         return None
 
-    if not user.password_hash:
-        return None
     # bcrypt takes a few hundred ms; keep it off the event loop
     if not await asyncio.to_thread(verify_password, password, user.password_hash):
         return None

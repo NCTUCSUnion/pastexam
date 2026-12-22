@@ -553,11 +553,10 @@ async def update_archive_course(
                     detail="Cannot transfer archive to the same course",
                 )
         else:
-            # Create new course if it doesn't exist
+            # Flush only to get an id; the course is committed together with the move
             new_course = Course(name=course_name, category=course_update.course_category)
             db.add(new_course)
-            await db.commit()
-            await db.refresh(new_course)
+            await db.flush()
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

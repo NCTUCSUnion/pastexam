@@ -91,12 +91,13 @@ async def test_oauth_callback_token_request_error(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_oauth_callback_token_failure_status(monkeypatch):
+    # e.g. invalid_grant for a reused code; not to be mistaken for a bad state (400)
     fake_client = FakeAsyncClient(token_status=400)
     monkeypatch.setattr(httpx, "AsyncClient", lambda *_, **__: fake_client)
 
     with pytest.raises(HTTPException) as exc:
         await oauth_callback(code="abc", state="s", stored_state="s")
-    assert exc.value.status_code == 400
+    assert exc.value.status_code == 502
 
 
 @pytest.mark.asyncio
@@ -114,12 +115,12 @@ async def test_oauth_callback_profile_request_error(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_oauth_callback_profile_failure_status(monkeypatch):
-    fake_client = FakeAsyncClient(profile_status=500)
+    fake_client = FakeAsyncClient(profile_status=400)
     monkeypatch.setattr(httpx, "AsyncClient", lambda *_, **__: fake_client)
 
     with pytest.raises(HTTPException) as exc:
         await oauth_callback(code="abc", state="s", stored_state="s")
-    assert exc.value.status_code == 500
+    assert exc.value.status_code == 502
 
 
 @pytest.mark.asyncio

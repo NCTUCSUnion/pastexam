@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from enum import Enum as PyEnum
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_validator
 from pydantic import Field as PydanticField
 from sqlalchemy import Column, DateTime, Index, String, Text
 from sqlmodel import Field, Relationship, SQLModel
@@ -248,6 +248,14 @@ class NotificationUpdate(BaseModel):
     starts_at: datetime | None = None
     ends_at: datetime | None = None
 
+    @model_validator(mode="after")
+    def _no_null_for_required_columns(self):
+        # Leaving a field out keeps it; only the dates can be cleared with null
+        for field in ("title", "body", "severity", "is_active"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
+
 
 class NotificationRead(NotificationBase):
     id: int
@@ -335,11 +343,27 @@ class ArchiveUpdateCourse(BaseModel):
 # AI Exam related models
 
 
+# The generate modal lets a user pick at most this many archives
+AI_EXAM_MAX_ARCHIVES = 3
+AI_EXAM_MAX_PROMPT_LENGTH = 10_000
+
+
 class GenerateExamRequest(BaseModel):
-    archive_ids: list[int]
-    prompt: str | None = None
-    # Gemini 3 is tuned for its default temperature; only send one when asked to
-    temperature: float | None = None
+    # An empty list is answered with a 400 by the endpoint
+    archive_ids: list[int] = PydanticField(max_length=AI_EXAM_MAX_ARCHIVES)
+    prompt: str | None = PydanticField(
+        default=None, max_length=AI_EXAM_MAX_PROMPT_LENGTH
+    )
+    # Gemini 3 is tuned for its default temperature; only send one when asked to.
+    # Gemini accepts 0 to 2.
+    temperature: float | None = PydanticField(default=None, ge=0.0, le=2.0)
+
+    @field_validator("archive_ids")
+    @classmethod
+    def _archive_ids_unique(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError("archive_ids must not repeat")
+        return value
 
 
 class TaskSubmitResponse(BaseModel):
