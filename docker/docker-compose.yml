@@ -119,7 +119,7 @@ services:
       - app_network
 
   nginx:
-    image: nginx:1.29.2
+    image: nginx:1.30.9
     container_name: pastexam-nginx
     restart: always
     ports:

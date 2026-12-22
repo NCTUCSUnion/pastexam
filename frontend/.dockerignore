@@ -1,4 +1,4 @@
-# The image installs its own dependencies and writes its own .env from build args
+# The image installs its own dependencies and gets VITE_* from build args
 node_modules
 dist
 .env
