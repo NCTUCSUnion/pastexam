@@ -21,6 +21,7 @@ from app.models.models import (
     UserRoles,
 )
 from app.utils.auth import get_current_user
+from app.utils.discussion_hub import discussion_hub
 
 
 def _override_user(user_id: int, *, is_admin: bool = False):
@@ -491,3 +492,83 @@ async def test_discussion_ws_refuses_other_archives_and_suspended_users(
         ws.receive_json()
     assert suspended.value.code == 4401
 
+
+@pytest.mark.asyncio
+async def test_discussion_ws_keeps_messages_posted_while_the_history_is_read(
+    client, session_maker, make_user, monkeypatch
+):
+    user = await make_user(name="ws-race", nickname="Race")
+    course_id, archive_id = await _make_discussion_archive(
+        session_maker, user.id, "race"
+    )
+
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
+
+    async def history_then_new_message(archive_id, db, **_kwargs):
+        # Someone's message is saved and broadcast right after the history was read
+        await discussion_hub._deliver_local(
+            archive_id, {"type": "message", "message": {"id": 1, "content": "late"}}
+        )
+        return []
+
+    monkeypatch.setattr(
+        "app.api.services.courses.get_ws_ticket_payload", fake_ws_payload
+    )
+    monkeypatch.setattr(
+        "app.api.services.courses._fetch_archive_discussion_messages",
+        history_then_new_message,
+    )
+
+    with (
+        TestClient(app) as ws_client,
+        ws_client.websocket_connect(
+            f"/courses/{course_id}/archives/{archive_id}/discussion/ws"
+        ) as ws,
+    ):
+        # Always answered with an error, so a lost message cannot hang the test
+        ws.send_text(json.dumps({"type": "send", "content": "x" * 1000}))
+        frames = []
+        while not frames or frames[-1]["type"] != "error":
+            frames.append(ws.receive_json())
+
+    assert sorted(frame["type"] for frame in frames[:-1]) == ["history", "message"]
+    message = next(frame for frame in frames if frame["type"] == "message")
+    assert message["message"]["content"] == "late"
+
+
+@pytest.mark.asyncio
+async def test_discussion_ws_leaves_the_hub_when_the_history_fails(
+    client, session_maker, make_user, monkeypatch
+):
+    user = await make_user(name="ws-history-fails", nickname="Fails")
+    course_id, archive_id = await _make_discussion_archive(
+        session_maker, user.id, "history-fails"
+    )
+    joined = []
+
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
+
+    async def failing_history(archive_id, db, **_kwargs):
+        joined.append(len(discussion_hub._sockets.get(archive_id, ())))
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(
+        "app.api.services.courses.get_ws_ticket_payload", fake_ws_payload
+    )
+    monkeypatch.setattr(
+        "app.api.services.courses._fetch_archive_discussion_messages", failing_history
+    )
+
+    with (
+        pytest.raises(RuntimeError, match="db down"),
+        TestClient(app) as ws_client,
+        ws_client.websocket_connect(
+            f"/courses/{course_id}/archives/{archive_id}/discussion/ws"
+        ) as ws,
+    ):
+        ws.receive_json()
+
+    assert joined == [1]
+    assert archive_id not in discussion_hub._sockets

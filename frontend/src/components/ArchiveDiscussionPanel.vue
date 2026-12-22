@@ -372,6 +372,11 @@ async function connect() {
   }
   socket = ws
 
+  // The server joins the discussion before it reads the history, so messages and
+  // deletions can arrive ahead of the history that may not reflect them yet
+  const early = []
+  const deletedIds = new Set()
+
   ws.onopen = () => {
     if (seq !== connectSeq) return
     connecting.value = false
@@ -392,7 +397,10 @@ async function connect() {
             name: (data.me.name || '').trim(),
           }
         }
-        messages.value = data.messages
+        const known = new Set(data.messages.map((m) => m.id))
+        messages.value = [...data.messages, ...early.filter((m) => !known.has(m.id))]
+          .filter((m) => !deletedIds.has(m.id))
+          .sort((a, b) => a.id - b.id)
         historyLoaded.value = true
         loading.value = false
         await nextTick()
@@ -414,6 +422,7 @@ async function connect() {
       }
       if (data.type === 'message' && data.message) {
         const incoming = data.message
+        if (!historyLoaded.value) early.push(incoming)
         if (messages.value.some((m) => m.id === incoming.id)) return
         const user = currentUser.value
         const preferredName = (profile.value.nickname || profile.value.name || '').trim()
@@ -430,6 +439,7 @@ async function connect() {
         return
       }
       if (data.type === 'delete' && data.message_id) {
+        if (!historyLoaded.value) deletedIds.add(data.message_id)
         messages.value = messages.value.filter((m) => m.id !== data.message_id)
       }
     } catch {

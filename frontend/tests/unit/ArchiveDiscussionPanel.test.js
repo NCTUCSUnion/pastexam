@@ -148,6 +148,25 @@ describe('ArchiveDiscussionPanel', () => {
     expect(texts.indexOf('msg 2')).toBeLessThan(texts.indexOf('msg 3'))
   })
 
+  it('keeps messages that arrive before the history, once each and in order', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+    const ws = lastSocket()
+
+    // Broadcast while the server was reading the history: 2 made it into the
+    // history too, 3 did not, and 1 was deleted after it was read
+    await receive(ws, { type: 'message', message: message(3) })
+    await receive(ws, { type: 'message', message: message(2) })
+    await receive(ws, { type: 'delete', message_id: 1 })
+    await receive(ws, { type: 'history', messages: [message(1), message(2)] })
+
+    const texts = wrapper.text()
+    expect(texts).not.toContain('msg 1')
+    expect(texts.match(/msg 2/g)).toHaveLength(1)
+    expect(texts.match(/msg 3/g)).toHaveLength(1)
+    expect(texts.indexOf('msg 2')).toBeLessThan(texts.indexOf('msg 3'))
+  })
+
   it("takes the user's own name from the history instead of /users/me", async () => {
     const wrapper = mountPanel()
     await flushPromises()

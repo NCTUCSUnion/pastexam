@@ -301,31 +301,34 @@ async def archive_discussion_ws(
     exp = payload.get("exp")
     exp_ts = float(exp) if exp is not None else None
 
-    # One session for the checks and the history
-    async with db_session.AsyncSessionLocal() as db:
-        user = await get_active_user(db, user_id)
-        if not user:
-            await websocket.close(code=4401)
-            return
-        try:
-            await _get_archive_or_404(db, course_id, archive_id)
-        except HTTPException:
-            await websocket.close(code=1008)
-            return
-        history = await _fetch_archive_discussion_messages(
-            archive_id, db, limit=50, before_id=None
-        )
-        # The panel shows the user's own name from this instead of asking /users/me
-        me = {
-            "nickname": _discussion_public_display_name(
-                nickname=user.nickname, name=user.name
-            ),
-            "name": (user.name or "").strip(),
-        }
-
-    await discussion_hub.connect(archive_id, websocket)
-
     try:
+        # One session for the checks and the history
+        async with db_session.AsyncSessionLocal() as db:
+            user = await get_active_user(db, user_id)
+            if not user:
+                await websocket.close(code=4401)
+                return
+            try:
+                await _get_archive_or_404(db, course_id, archive_id)
+            except HTTPException:
+                await websocket.close(code=1008)
+                return
+
+            # Join before reading the history: a message posted in between is then
+            # broadcast to this socket, read with the history, or both (the panel
+            # drops the double by id), but never lost
+            await discussion_hub.connect(archive_id, websocket)
+            history = await _fetch_archive_discussion_messages(
+                archive_id, db, limit=50, before_id=None
+            )
+            # The panel shows the user's own name from this, not from /users/me
+            me = {
+                "nickname": _discussion_public_display_name(
+                    nickname=user.nickname, name=user.name
+                ),
+                "name": (user.name or "").strip(),
+            }
+
         await websocket.send_json(
             jsonable_encoder({"type": "history", "messages": history, "me": me})
         )
@@ -419,6 +422,7 @@ async def archive_discussion_ws(
     except WebSocketDisconnect:
         return
     finally:
+        # Also after a failed history query; a no-op for a socket that never joined
         discussion_hub.disconnect(archive_id, websocket)
 
 
