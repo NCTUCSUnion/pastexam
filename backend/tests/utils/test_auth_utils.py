@@ -19,6 +19,9 @@ class FakeRedis:
     async def get(self, key: str):
         return self.store.get(key)
 
+    async def exists(self, *keys: str):
+        return sum(key in self.store for key in keys)
+
 
 @pytest.mark.asyncio
 async def test_password_hash_roundtrip():

@@ -2,10 +2,10 @@ import hmac
 import logging
 import secrets
 from datetime import UTC, datetime
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
@@ -22,11 +22,20 @@ from app.utils.auth import (
     get_active_user,
     get_current_token,
     get_current_user,
+    read_expired_access_token,
 )
 from app.utils.auth_ws import is_ws_ticket_purpose, issue_ws_ticket
 from app.utils.jwt import jwt
 from app.utils.rate_limit import hit, reset
 from app.utils.redis import get_redis
+from app.utils.sessions import (
+    RefreshToken,
+    create_session,
+    find_session,
+    revoke_session,
+    revoke_user_sessions,
+    rotate_refresh_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,13 +47,17 @@ router = APIRouter()
 OAUTH_CODE_TTL_SECONDS = 60
 OAUTH_CODE_KEY_PREFIX = "oauth_code:"
 
+REFRESH_COOKIE = "refresh_token"
+
 
 class OAuthCodeExchange(BaseModel):
     code: str
 
 
-def _issue_access_token(user: User) -> str:
+def _issue_access_token(user: User, session_id: str) -> str:
     payload = {
+        # Ends the token together with its login session
+        "sid": session_id,
         "uid": user.id,
         "email": user.email,
         "name": user.name,
@@ -56,6 +69,45 @@ def _issue_access_token(user: User) -> str:
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
+def _is_from_frontend(request: Request) -> bool:
+    """Whether our own page sent this request (CSRF check for cookie requests).
+
+    Browsers send Origin with every POST and pages cannot change it.
+    """
+    frontend = urlsplit(settings.FRONTEND_URL)
+    return request.headers.get("Origin") == f"{frontend.scheme}://{frontend.netloc}"
+
+
+def _refresh_cookie_options(request: Request) -> dict:
+    return {
+        # The auth endpoints as the browser sees them: the proxy serves this app
+        # under /api, which uvicorn passes on as root_path
+        "path": f"{request.scope.get('root_path', '').rstrip('/')}/auth",
+        "httponly": True,
+        "samesite": "strict",
+        "secure": urlsplit(settings.FRONTEND_URL).scheme == "https",
+    }
+
+
+def _access_token_response(
+    request: Request, response: Response, user: User, refresh: RefreshToken
+) -> dict:
+    """The access token for the page; the refresh token goes in its cookie only."""
+    # Not for other sites: a login form posted from one must not plant its cookie
+    if _is_from_frontend(request):
+        response.set_cookie(
+            REFRESH_COOKIE,
+            refresh.token,
+            max_age=refresh.ttl,
+            **_refresh_cookie_options(request),
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "access_token": _issue_access_token(user, refresh.session_id),
+        "token_type": "bearer",
+    }
+
+
 def _login_callback_redirect(**params: str) -> RedirectResponse:
     return RedirectResponse(
         url=f"{settings.FRONTEND_URL}/login/callback?{urlencode(params)}"
@@ -63,12 +115,12 @@ def _login_callback_redirect(**params: str) -> RedirectResponse:
 
 
 async def _finish_oauth_login(request: Request, user: User) -> RedirectResponse:
-    """Hand the browser a one-time code it can trade for the access token."""
+    """Hand the browser a one-time code it can trade for its tokens."""
     exchange_code = secrets.token_urlsafe(32)
     await get_redis().setex(
         f"{OAUTH_CODE_KEY_PREFIX}{exchange_code}",
         OAUTH_CODE_TTL_SECONDS,
-        _issue_access_token(user),
+        str(user.id),
     )
     request.session["oauth_code"] = exchange_code
     return _login_callback_redirect(code=exchange_code)
@@ -105,6 +157,8 @@ async def _find_user_by_email(db: AsyncSession, email: str) -> User | None:
 
 @router.post("/login")
 async def login(
+    request: Request,
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_session),
 ):
@@ -142,7 +196,9 @@ async def login(
     await db.commit()
     await db.refresh(user)
 
-    return {"access_token": _issue_access_token(user), "token_type": "bearer"}
+    return _access_token_response(
+        request, response, user, await create_session(user.id)
+    )
 
 
 @router.get("/oauth/login")
@@ -333,9 +389,15 @@ async def google_callback_endpoint(
 
 
 @router.post("/oauth/exchange")
-async def oauth_exchange(request: Request, body: OAuthCodeExchange):
+async def oauth_exchange(
+    request: Request,
+    response: Response,
+    body: OAuthCodeExchange,
+    db: AsyncSession = Depends(get_session),
+):
     """
-    Trade the one-time code from the OAuth callback for an access token.
+    Trade the one-time code from the OAuth callback for an access token and the
+    refresh cookie.
     Only the browser session that completed the callback can redeem it.
     """
     stored_code = request.session.pop("oauth_code", None)
@@ -346,36 +408,118 @@ async def oauth_exchange(request: Request, body: OAuthCodeExchange):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid login code"
         )
-    token = await get_redis().getdel(f"{OAUTH_CODE_KEY_PREFIX}{body.code}")
-    if not token:
+    user_id = await get_redis().getdel(f"{OAUTH_CODE_KEY_PREFIX}{body.code}")
+    user = (
+        await get_active_user(db, int(user_id))
+        if user_id and user_id.isdigit()
+        else None
+    )
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid login code"
         )
-    if isinstance(token, bytes):
-        token = token.decode()
-    return {"access_token": token, "token_type": "bearer"}
+    return _access_token_response(
+        request, response, user, await create_session(user.id)
+    )
+
+
+def _session_over(request: Request) -> JSONResponse:
+    response = JSONResponse(
+        {"detail": "Login session is over"}, status_code=status.HTTP_401_UNAUTHORIZED
+    )
+    response.delete_cookie(REFRESH_COOKIE, **_refresh_cookie_options(request))
+    return response
+
+
+@router.post("/refresh")
+async def refresh_access_token(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_session),
+):
+    """
+    Trade the refresh cookie for a new access token and the next refresh cookie.
+    401 means the session is over; 409 that the browser has a newer cookie already,
+    so asking again works.
+    """
+    if not _is_from_frontend(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Invalid origin"
+        )
+    token = request.cookies.get(REFRESH_COOKIE)
+    session = await find_session(token) if token else None
+    if session is None:
+        return _session_over(request)
+    session_id, user_id = session
+
+    retry_after = await hit(
+        f"refresh:{session_id}", settings.REFRESH_LIMIT_PER_MINUTE, 60
+    )
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many refreshes, please try again later",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    user = await get_active_user(db, user_id)
+    if user is None:
+        await revoke_user_sessions(user_id)
+        return _session_over(request)
+
+    result = await rotate_refresh_token(token)
+    if result.status == "superseded":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Already refreshed"
+        )
+    if result.refresh is None:
+        if result.reused:
+            logger.warning(
+                "A used refresh token came back; ended the session (user_id=%s)",
+                user_id,
+            )
+        return _session_over(request)
+    return _access_token_response(request, response, user, result.refresh)
 
 
 @router.post("/logout")
 async def logout(
     request: Request,
-    current_user: UserRoles = Depends(get_current_user),
+    response: Response,
     db: AsyncSession = Depends(get_session),
 ):
     """
-    Logout endpoint that blacklists the current token and updates logout time
+    End the login session: its access tokens, refresh tokens and cookie.
+    Also works when the access token has expired, or with the cookie alone.
     """
-    # Update user's last logout time
-    user = await get_active_user(db, current_user.user_id)
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    claims = read_expired_access_token(token) if scheme.lower() == "bearer" else None
+    user_id = claims.get("uid") if claims else None
+
+    if _is_from_frontend(request):
+        cookie = request.cookies.get(REFRESH_COOKIE)
+        session = await find_session(cookie) if cookie else None
+        # Tabs can be logged in as different users, but the browser has one cookie:
+        # leave it alone if it is another user's
+        if session is None or user_id in (None, session[1]):
+            response.delete_cookie(REFRESH_COOKIE, **_refresh_cookie_options(request))
+            if session is not None:
+                await revoke_session(session[0])
+                user_id = session[1]
+    elif claims is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Invalid origin"
+        )
+
+    if claims:
+        await blacklist_token(token)
+        if session_id := claims.get("sid"):
+            await revoke_session(session_id)
+
+    user = await get_active_user(db, user_id) if user_id is not None else None
     if user:
         user.last_logout = datetime.now(UTC)
         await db.commit()
-
-    # Blacklist the token
-    auth_header = request.headers.get("Authorization")
-    if auth_header and auth_header.startswith("Bearer "):
-        token = auth_header.split(" ")[1]
-        await blacklist_token(token)
     return {"message": "Successfully logged out"}
 
 

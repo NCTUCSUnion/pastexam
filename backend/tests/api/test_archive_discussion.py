@@ -382,7 +382,7 @@ async def test_discussion_ws_closes_when_token_blacklisted_mid_connection(
         "app.api.services.courses.get_ws_ticket_payload", fake_ws_payload
     )
     monkeypatch.setattr(
-        "app.api.services.courses.is_token_blacklisted", fake_is_blacklisted
+        "app.utils.auth_ws.is_token_blacklisted", fake_is_blacklisted
     )
 
     with TestClient(app) as ws_client, ws_client.websocket_connect(

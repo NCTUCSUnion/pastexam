@@ -16,6 +16,11 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    # A login lasts this long without being used, and at most this long in total
+    REFRESH_TOKEN_IDLE_DAYS: int = 7
+    REFRESH_TOKEN_MAX_DAYS: int = 30
+    # How long a just-rotated refresh token still gets the same successor
+    REFRESH_TOKEN_GRACE_SECONDS: int = 20
 
     OAUTH_CLIENT_ID: str
     OAUTH_CLIENT_SECRET: str
@@ -50,6 +55,8 @@ class Settings(BaseSettings):
     DISCUSSION_MESSAGE_LIMIT_PER_MINUTE: int = 10
     LOGIN_FAILURE_LIMIT: int = 10
     LOGIN_FAILURE_WINDOW_SECONDS: int = 15 * 60
+    # Per login session; restoring a window with many tabs refreshes once per tab
+    REFRESH_LIMIT_PER_MINUTE: int = 60
 
     DEFAULT_ADMIN_NAME: str
     DEFAULT_ADMIN_PASSWORD: str
