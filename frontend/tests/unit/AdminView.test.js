@@ -359,6 +359,68 @@ describe('AdminView', () => {
     wrapper.unmount()
   })
 
+  it('refreshes a tab quietly once its rows are a minute old', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+    await wrapper.vm.handleTabChange('2')
+    await flushPromises()
+    expect(getCoursesMock).toHaveBeenCalledTimes(1)
+
+    // Within a minute the kept rows are shown without asking again
+    vi.advanceTimersByTime(60 * 1000)
+    await wrapper.vm.handleTabChange('0')
+    await flushPromises()
+    expect(getCoursesMock).toHaveBeenCalledTimes(1)
+
+    await wrapper.vm.handleTabChange('2')
+    vi.advanceTimersByTime(1)
+    let resolve
+    getCoursesMock.mockImplementationOnce(() => new Promise((r) => (resolve = r)))
+    await wrapper.vm.handleTabChange('0')
+    await flushPromises()
+    expect(getCoursesMock).toHaveBeenCalledTimes(2)
+    // The kept rows stay on screen, without the loading state
+    expect(wrapper.vm.coursesLoading).toBe(false)
+    expect(wrapper.vm.courses.length).toBe(2)
+
+    resolve({ data: [...sampleCourses, { id: 3, name: 'Physics', category: 'freshman' }] })
+    await flushPromises()
+    expect(wrapper.vm.courses.map((course) => course.id)).toEqual([1, 2, 3])
+
+    // A failed quiet refresh keeps the rows and shows no error toast
+    vi.advanceTimersByTime(60 * 1000 + 1)
+    await wrapper.vm.handleTabChange('2')
+    getCoursesMock.mockRejectedValueOnce(new Error('offline'))
+    toastAddMock.mockClear()
+    await wrapper.vm.handleTabChange('0')
+    await flushPromises()
+    expect(wrapper.vm.courses.length).toBe(3)
+    expect(toastAddMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('does not let a refresh sent before a change undo it', async () => {
+    const wrapper = createWrapper()
+    await flushPromises()
+    await wrapper.vm.handleTabChange('2')
+    await flushPromises()
+    await wrapper.vm.handleTabChange('0')
+    vi.advanceTimersByTime(60 * 1000 + 1)
+
+    let resolve
+    notificationGetAllMock.mockImplementationOnce(() => new Promise((r) => (resolve = r)))
+    await wrapper.vm.handleTabChange('2')
+    await flushPromises()
+
+    notificationRemoveMock.mockResolvedValueOnce()
+    await wrapper.vm.deleteNotificationAction(sampleNotifications[0])
+    resolve({ data: sampleNotifications })
+    await flushPromises()
+
+    expect(wrapper.vm.notifications.map((item) => item.id)).not.toContain(sampleNotifications[0].id)
+    wrapper.unmount()
+  })
+
   it('loads a tab again when its first load failed', async () => {
     getCoursesMock.mockRejectedValueOnce(new Error('offline'))
     const wrapper = createWrapper()
