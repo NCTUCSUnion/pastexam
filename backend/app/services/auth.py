@@ -31,9 +31,12 @@ async def oauth_callback(
             status_code=502, detail=f"Failed to connect to OAuth server: {e}"
         )
 
+    # 502 like the Google login: the provider's own status (400 for a reused or
+    # expired code) must not read as our 400 for a bad state
     if token_resp.status_code != 200:
         raise HTTPException(
-            status_code=token_resp.status_code, detail="OAuth token exchange failed"
+            status_code=502,
+            detail=f"OAuth token exchange failed ({token_resp.status_code})",
         )
     access_token = token_resp.json().get("access_token")
     if not access_token:
@@ -50,7 +53,8 @@ async def oauth_callback(
 
     if profile_resp.status_code != 200:
         raise HTTPException(
-            status_code=profile_resp.status_code, detail="Cannot fetch user info"
+            status_code=502,
+            detail=f"Cannot fetch user info ({profile_resp.status_code})",
         )
     userinfo = profile_resp.json()
     return {
