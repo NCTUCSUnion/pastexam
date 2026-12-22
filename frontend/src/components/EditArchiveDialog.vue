@@ -131,10 +131,11 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, inject } from 'vue'
+import { useToast } from 'primevue/usetoast'
+import { ref, computed, watch } from 'vue'
 import { archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { ARCHIVE_TYPE_OPTIONS } from '../constants/archive'
 
 // Admin-only, so it is loaded on demand together with its DatePicker and AutoComplete
@@ -151,7 +152,7 @@ const props = defineProps({
   refresh: { type: Function, default: null },
 })
 
-const toast = inject('toast')
+const toast = useToast()
 
 const emptyForm = () => ({
   id: null,
@@ -270,15 +271,10 @@ const handleEdit = async () => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Update error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Update error:',
       summary: '更新失敗',
       detail: '發生錯誤，請稍後再試',
-      life: 3000,
     })
   } finally {
     editLoading.value = false

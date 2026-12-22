@@ -70,6 +70,10 @@ const updatedArchives = baseArchives.map((archive, index) => ({
   download_count: archive.download_count + index + 1,
 }))
 
+vi.mock('primevue/usetoast', () => ({
+  useToast: () => ({ add: toastAddMock }),
+}))
+
 vi.mock('@/api', () => ({
   courseService: {
     listCourses: listCoursesMock,

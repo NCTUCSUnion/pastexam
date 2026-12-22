@@ -8,6 +8,10 @@ const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 const updateArchiveMock = vi.hoisted(() => vi.fn())
 const toastAddMock = vi.hoisted(() => vi.fn())
 
+vi.mock('primevue/usetoast', () => ({
+  useToast: () => ({ add: toastAddMock }),
+}))
+
 vi.mock('@/api', () => ({
   archiveService: {
     updateArchive: updateArchiveMock,

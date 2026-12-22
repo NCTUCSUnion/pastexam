@@ -356,7 +356,7 @@ import { ref, computed, watch, nextTick, defineAsyncComponent } from 'vue'
 import { useToast } from 'primevue/usetoast'
 import { courseService, archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { useMountOnce } from '../utils/useMountOnce'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
@@ -561,13 +561,8 @@ const handleUpload = async () => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Upload error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Upload error:',
       summary: '上傳失敗',
       detail: describeUploadError(error),
       life: error instanceof PdfPrepareError ? 8000 : 3000,

@@ -294,6 +294,7 @@
 </template>
 
 <script setup>
+import { useToast } from 'primevue/usetoast'
 import CourseSearchResults from '../components/CourseSearchResults.vue'
 import { useBreakpoint } from '../utils/useBreakpoint'
 import {
@@ -313,6 +314,7 @@ import { getCurrentUser, isAuthenticated } from '../utils/auth'
 import { useTheme } from '../utils/useTheme'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { setIssueContextProvider } from '../utils/issueContext'
 import { archiveFileName, saveBytes, startDownload } from '../utils/download'
@@ -323,7 +325,7 @@ const UploadArchiveDialog = defineAsyncComponent(
 )
 const EditArchiveDialog = defineAsyncComponent(() => import('../components/EditArchiveDialog.vue'))
 
-const toast = inject('toast')
+const toast = useToast()
 const confirm = inject('confirm')
 
 const { isDarkTheme } = useTheme()
@@ -598,15 +600,10 @@ async function fetchCourses() {
     // Always take the new list: a rename keeps the count the same but must still show
     coursesList.value = response.data
   } catch (error) {
-    console.error('Error fetching courses:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Error fetching courses:',
       summary: '載入失敗',
       detail: '無法載入課程資料',
-      life: 3000,
     })
   } finally {
     loading.value = false
@@ -711,20 +708,15 @@ async function fetchArchives(pendingRequest = null) {
     setArchives(response.data.map(toListArchive))
   } catch (error) {
     if (requestId !== archivesRequestSeq) return
-    console.error('Error fetching archives:', error)
     // Never leave another course's archives under this course's title
     if (archivesCourseId !== courseId) {
       archivesCourseId = null
       clearArchives()
     }
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Error fetching archives:',
       summary: '載入失敗',
       detail: '無法載入考古題資料',
-      life: 3000,
     })
   } finally {
     if (requestId === archivesRequestSeq) {
@@ -814,15 +806,10 @@ async function saveArchiveFromPreview(archive, getPdfBytes) {
 }
 
 function showDownloadError(error) {
-  console.error('Download error:', error)
-  if (isUnauthorizedError(error)) {
-    return
-  }
-  toast.add({
-    severity: 'error',
+  notifyError(toast, error, {
+    log: 'Download error:',
     summary: '下載失敗',
     detail: '無法取得下載連結',
-    life: 3000,
   })
 }
 
@@ -976,15 +963,10 @@ const deleteArchive = async (archive) => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Delete error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Delete error:',
       summary: '刪除失敗',
       detail: '發生錯誤，請稍後再試',
-      life: 3000,
     })
   }
 }

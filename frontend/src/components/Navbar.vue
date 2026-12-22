@@ -168,7 +168,7 @@ import { authService, courseService } from '../api'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { useNotifications } from '../utils/useNotifications'
 import { getIssueContext } from '../utils/issueContext'
 import { STORAGE_KEYS, removeLocalItem, getLocalJson, getLocalItem } from '../utils/storage'
@@ -490,15 +490,10 @@ export default {
           const { data } = await courseService.listCourses()
           this.coursesList = data
         } catch (error) {
-          console.error('Failed to load courses:', error)
-          if (isUnauthorizedError(error)) {
-            return
-          }
-          this.toast.add({
-            severity: 'error',
+          notifyError(this.toast, error, {
+            log: 'Failed to load courses:',
             summary: '載入失敗',
             detail: '無法載入課程列表',
-            life: 3000,
           })
         }
       }

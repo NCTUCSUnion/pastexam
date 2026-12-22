@@ -598,7 +598,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import { getCurrentUser } from '../utils/auth'
-import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { formatRelativeTime } from '../utils/time'
 import {
   getCourses,
@@ -863,16 +863,7 @@ const loadCourses = async () => {
     const response = await getCourses()
     courses.value = response.data
   } catch (error) {
-    console.error('載入課程失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '載入課程失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '載入課程失敗:', summary: '錯誤', detail: '載入課程失敗' })
   } finally {
     coursesLoading.value = false
   }
@@ -902,16 +893,7 @@ const loadUsers = async () => {
     users.value = response.data.items
     usersTotal.value = response.data.total
   } catch (error) {
-    console.error('載入使用者失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '載入使用者失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '載入使用者失敗:', summary: '錯誤', detail: '載入使用者失敗' })
   } finally {
     if (requestId === userRequestSeq) usersLoading.value = false
   }
@@ -949,16 +931,7 @@ const loadNotifications = async () => {
     const { data } = await notificationService.getAllAdmin()
     notifications.value = Array.isArray(data) ? data : []
   } catch (error) {
-    console.error('載入公告失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '載入公告失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '載入公告失敗:', summary: '錯誤', detail: '載入公告失敗' })
   } finally {
     notificationsLoading.value = false
   }
@@ -1046,15 +1019,10 @@ const saveCourse = async () => {
     closeCourseDialog()
     await loadCourses()
   } catch (error) {
-    console.error('儲存課程失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: '儲存課程失敗:',
       summary: '錯誤',
       detail: editingCourse.value ? '課程更新失敗' : '課程新增失敗',
-      life: 3000,
     })
   } finally {
     saveLoading.value = false
@@ -1093,16 +1061,7 @@ const deleteCourseAction = async (course) => {
     })
     await loadCourses()
   } catch (error) {
-    console.error('刪除課程失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '課程刪除失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '刪除課程失敗:', summary: '錯誤', detail: '課程刪除失敗' })
   }
 }
 
@@ -1206,15 +1165,10 @@ const saveUser = async () => {
     closeUserDialog()
     await loadUsers()
   } catch (error) {
-    console.error('儲存使用者失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: '儲存使用者失敗:',
       summary: '錯誤',
       detail: editingUser.value ? '使用者更新失敗' : '使用者新增失敗',
-      life: 3000,
     })
   } finally {
     userSaveLoading.value = false
@@ -1248,16 +1202,7 @@ const deleteUserAction = async (user) => {
     })
     await loadUsers()
   } catch (error) {
-    console.error('停權使用者失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '使用者停權失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '停權使用者失敗:', summary: '錯誤', detail: '使用者停權失敗' })
   }
 }
 
@@ -1285,16 +1230,7 @@ const restoreUserAction = async (user) => {
     })
     await loadUsers()
   } catch (error) {
-    console.error('恢復使用者失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '使用者恢復失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '恢復使用者失敗:', summary: '錯誤', detail: '使用者恢復失敗' })
   }
 }
 
@@ -1391,15 +1327,10 @@ const saveNotification = async () => {
     closeNotificationDialog()
     await loadNotifications()
   } catch (error) {
-    console.error('儲存公告失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: '儲存公告失敗:',
       summary: '錯誤',
       detail: editingNotification.value ? '公告更新失敗' : '公告新增失敗',
-      life: 3000,
     })
   } finally {
     notificationSaveLoading.value = false
@@ -1431,16 +1362,7 @@ const deleteNotificationAction = async (notification) => {
     })
     await loadNotifications()
   } catch (error) {
-    console.error('刪除公告失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '公告刪除失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '刪除公告失敗:', summary: '錯誤', detail: '公告刪除失敗' })
   }
 }
 
