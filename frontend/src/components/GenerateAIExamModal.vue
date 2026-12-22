@@ -551,8 +551,11 @@ const toggleArchiveSelection = (archiveId) => {
 
 // Archives of the chosen course: fetched for the professor list, reused for the next step
 let courseArchivesCache = null
+// Only the answer for the latest course choice may fill the professor list
+let courseRequestSeq = 0
 
 const onCategoryChange = () => {
+  courseRequestSeq++
   courseArchivesCache = null
   form.value.course_name = null
   form.value.professor = null
@@ -563,6 +566,7 @@ const onCategoryChange = () => {
 }
 
 const onCourseChange = async () => {
+  const requestSeq = ++courseRequestSeq
   form.value.professor = null
   availableArchives.value = []
   selectedArchiveIds.value = []
@@ -580,6 +584,7 @@ const onCourseChange = async () => {
     selectedCourseId.value = course.id
 
     const { data } = await courseService.getCourseArchives(course.id)
+    if (requestSeq !== courseRequestSeq) return
     courseArchivesCache = { courseId: course.id, data }
 
     const professorsSet = new Set()
@@ -591,6 +596,7 @@ const onCourseChange = async () => {
 
     availableProfessors.value = Array.from(professorsSet).sort()
   } catch (error) {
+    if (requestSeq !== courseRequestSeq) return
     console.error('Error fetching professors:', error)
     if (isUnauthorizedError(error)) {
       return

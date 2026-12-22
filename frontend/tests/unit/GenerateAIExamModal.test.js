@@ -363,6 +363,42 @@ describe('GenerateAIExamModal', () => {
     wrapper.unmount()
   })
 
+  it('keeps the professors of the course picked last when answers arrive out of order', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    let resolveFirst
+    courseServiceMock.getCourseArchives
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
+      .mockResolvedValueOnce({ data: [{ id: 'p-1', professor: 'Prof. Physics' }] })
+
+    vm.form.category = 'freshman'
+    vm.form.course_name = 'Calculus I'
+    const first = vm.onCourseChange()
+    vm.form.course_name = 'Physics'
+    await vm.onCourseChange()
+    resolveFirst({ data: [{ id: 'c-1', professor: 'Prof. Calculus' }] })
+    await first
+
+    expect(vm.selectedCourseId).toBe('course-2')
+    expect(vm.availableProfessors).toEqual(['Prof. Physics'])
+
+    // A course answer that lands after the category changed is dropped too
+    let resolveLate
+    courseServiceMock.getCourseArchives.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveLate = resolve))
+    )
+    vm.form.course_name = 'Calculus I'
+    const late = vm.onCourseChange()
+    vm.onCategoryChange()
+    resolveLate({ data: [{ id: 'c-1', professor: 'Prof. Calculus' }] })
+    await late
+    expect(vm.availableProfessors).toEqual([])
+    wrapper.unmount()
+  })
+
   it('loads the exam renderer only once there is a result', async () => {
     const wrapper = mountModal()
     const vm = wrapper.vm
