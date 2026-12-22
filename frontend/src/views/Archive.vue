@@ -14,27 +14,11 @@
 
           <!-- Scrollable content section -->
           <div class="flex-1 overflow-auto p-3 pt-0">
-            <div v-if="searchQuery" class="search-results">
-              <div v-if="filteredCategories.length === 0" class="p-3 text-center text-500">
-                <i class="pi pi-search text-2xl mb-2"></i>
-                <div>查無搜尋結果</div>
-              </div>
-              <div v-for="category in filteredCategories" :key="category.label" class="mb-2">
-                <div class="text-sm mb-1" style="color: var(--text-secondary)">
-                  {{ category.label }}
-                </div>
-                <div class="flex flex-col gap-1">
-                  <Button
-                    v-for="course in category.items"
-                    :key="course.label"
-                    class="p-button-text search-result-btn text-color"
-                    @click="filterBySubject({ label: course.label, id: course.id })"
-                  >
-                    <span class="ellipsis">{{ course.label }}</span>
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <CourseSearchResults
+              v-if="searchQuery"
+              :categories="filteredCategories"
+              @select="filterBySubject"
+            />
             <PanelMenu
               v-else
               :model="menuItems"
@@ -84,32 +68,16 @@
 
           <!-- Scrollable course selection section -->
           <div class="flex-1 overflow-auto">
-            <div v-if="searchQuery" class="search-results">
-              <div v-if="filteredCategories.length === 0" class="p-3 text-center text-500">
-                <i class="pi pi-search text-2xl mb-2"></i>
-                <div>查無搜尋結果</div>
-              </div>
-              <div v-for="category in filteredCategories" :key="category.label" class="mb-2">
-                <div class="text-sm mb-1" style="color: var(--text-secondary)">
-                  {{ category.label }}
-                </div>
-                <div class="flex flex-col gap-1">
-                  <Button
-                    v-for="course in category.items"
-                    :key="course.label"
-                    class="p-button-text search-result-btn text-color"
-                    @click="
-                      () => {
-                        filterBySubject({ label: course.label, id: course.id })
-                        sidebarVisible = false
-                      }
-                    "
-                  >
-                    <span class="ellipsis">{{ course.label }}</span>
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <CourseSearchResults
+              v-if="searchQuery"
+              :categories="filteredCategories"
+              @select="
+                (course) => {
+                  filterBySubject(course)
+                  sidebarVisible = false
+                }
+              "
+            />
             <PanelMenu v-else :model="mobileMenuItems" multiple class="w-full" />
           </div>
         </div>
@@ -326,6 +294,7 @@
 </template>
 
 <script setup>
+import CourseSearchResults from '../components/CourseSearchResults.vue'
 import { useBreakpoint } from '../utils/useBreakpoint'
 import {
   COURSE_CATEGORIES,
@@ -1317,27 +1286,6 @@ const mobileMenuItems = computed(() => {
   z-index: 1;
 }
 
-.ellipsis {
-  display: inline-block;
-  max-width: 90%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-}
-
-.search-result-btn {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: left;
-  padding: 0.5rem;
-  border-radius: 4px;
-}
-
-.search-results .text-sm {
-  font-size: 0.875rem;
-}
-
 /* Mobile sidebar specific styles */
 .mobile-drawer {
   display: none;
@@ -1595,17 +1543,12 @@ const mobileMenuItems = computed(() => {
 }
 
 /* Scrollable content styles */
-.sidebar .search-results,
-.mobile-drawer .search-results {
-  padding: 0.5rem;
-}
-
-.sidebar .search-results {
+.sidebar :deep(.search-results) {
   white-space: nowrap;
   overflow: hidden;
 }
 
-.sidebar .search-results .p-button {
+.sidebar :deep(.search-results .p-button) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
