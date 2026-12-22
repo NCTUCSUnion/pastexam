@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import UTC, datetime
 
@@ -28,7 +29,16 @@ from app.models.models import (
     CourseUpdate,
     UserRoles,
 )
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_token, get_current_user
+from app.utils.redis import get_redis
+
+
+@pytest.fixture(autouse=True)
+def _request_token():
+    # Endpoints that hand out WebSocket tickets also read the access token
+    app.dependency_overrides[get_current_token] = lambda: "test-access-token"
+    yield
+    app.dependency_overrides.pop(get_current_token, None)
 
 
 async def _create_course(
@@ -115,6 +125,7 @@ async def test_get_course_archives_returns_active_archives(
     client: AsyncClient,
     session_maker,
     make_user,
+    monkeypatch,
 ):
     user = await make_user()
     course = await _create_course(session_maker)
@@ -127,6 +138,10 @@ async def test_get_course_archives_returns_active_archives(
         uploader_id=user.id,
         deleted=True,
     )
+    monkeypatch.setattr(
+        "app.api.services.courses.presigned_get_url",
+        lambda object_name: f"https://files.example.com/{object_name}",
+    )
 
     app.dependency_overrides[get_current_user] = _override_user(user)
     try:
@@ -138,6 +153,10 @@ async def test_get_course_archives_returns_active_archives(
         # The uploader is never exposed, only whether it is the caller
         assert "uploader_id" not in body[0]
         assert body[0]["is_mine"] is True
+        # The preview can open without asking for a link first
+        assert body[0]["preview_url"] == (
+            f"https://files.example.com/{active_archive.object_name}"
+        )
 
         missing_response = await client.get("/courses/999999/archives")
         assert missing_response.status_code == 404
@@ -183,7 +202,15 @@ async def test_get_archive_preview_url_returns_presigned_link(
             f"/courses/{course.id}/archives/{archive.id}/preview"
         )
         assert response.status_code == 200
-        assert response.json() == {"url": preview_url}
+        body = response.json()
+        assert body["url"] == preview_url
+        # A ticket for the preview's discussion socket, so it needs no extra request
+        ticket = json.loads(await get_redis().get(f"ws_ticket:{body['ws_ticket']}"))
+        assert ticket == {
+            "uid": user.id,
+            "purpose": f"discussion:{archive.id}",
+            "token": "test-access-token",
+        }
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         async with session_maker() as session:
@@ -665,12 +692,15 @@ async def test_get_categorized_courses_direct(session_maker, make_user):
 
 @pytest.mark.asyncio
 async def test_get_course_archives_hides_other_uploaders(
-    client: AsyncClient, session_maker, make_user
+    client: AsyncClient, session_maker, make_user, monkeypatch
 ):
     uploader = await make_user()
     viewer = await make_user()
     course = await _create_course(session_maker)
     await _create_archive(session_maker, course_id=course.id, uploader_id=uploader.id)
+    monkeypatch.setattr(
+        "app.api.services.courses.presigned_get_url", lambda object_name: "url"
+    )
 
     app.dependency_overrides[get_current_user] = _override_user(viewer)
     try:
@@ -730,6 +760,7 @@ async def test_archive_preview_and_download_direct(
                 course.id,
                 archive.id,
                 current_user=UserRoles(user_id=user.id, is_admin=False),
+                token="test-access-token",
                 db=session,
             )
             download = await get_archive_download_url(
@@ -738,7 +769,7 @@ async def test_archive_preview_and_download_direct(
                 current_user=UserRoles(user_id=user.id, is_admin=False),
                 db=session,
             )
-            assert preview == {"url": preview_url}
+            assert preview["url"] == preview_url
             assert download == {"url": download_url}
 
         async with session_maker() as session:

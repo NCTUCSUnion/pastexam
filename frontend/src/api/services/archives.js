@@ -1,4 +1,5 @@
 import { api } from './client'
+import { keepWsTicket } from './wsTickets'
 
 export const archiveService = {
   uploadArchive(formData) {
@@ -9,8 +10,11 @@ export const archiveService = {
     })
   },
 
-  getArchivePreviewUrl(courseId, archiveId) {
-    return api.get(`/courses/${courseId}/archives/${archiveId}/preview`)
+  async getArchivePreviewUrl(courseId, archiveId) {
+    const response = await api.get(`/courses/${courseId}/archives/${archiveId}/preview`)
+    // Opens the preview's discussion socket without asking for a ticket
+    keepWsTicket(`discussion:${archiveId}`, response.data.ws_ticket)
+    return response
   },
 
   getArchiveDownloadUrl(courseId, archiveId) {

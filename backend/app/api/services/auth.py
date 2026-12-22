@@ -14,14 +14,16 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_session
-from app.models.models import User, UserRoles
+from app.models.models import User, UserRoles, WsTicketRequest
 from app.services.auth import GOOGLE_AUTHORIZE_URL, google_callback, oauth_callback
 from app.utils.auth import (
     authenticate_user,
     blacklist_token,
     get_active_user,
+    get_current_token,
     get_current_user,
 )
+from app.utils.auth_ws import is_ws_ticket_purpose, issue_ws_ticket
 from app.utils.jwt import jwt
 from app.utils.rate_limit import hit, reset
 from app.utils.redis import get_redis
@@ -375,3 +377,21 @@ async def logout(
         token = auth_header.split(" ")[1]
         await blacklist_token(token)
     return {"message": "Successfully logged out"}
+
+
+@router.post("/ws-ticket")
+async def create_ws_ticket(
+    body: WsTicketRequest,
+    current_user: UserRoles = Depends(get_current_user),
+    token: str = Depends(get_current_token),
+):
+    """
+    A one-time ticket to open a WebSocket (`discussion:<archive_id>` or
+    `task:<task_id>`), for connections that did not get one with an earlier
+    response, e.g. reconnects. The socket itself checks access to what it opens.
+    """
+    if not is_ws_ticket_purpose(body.purpose):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid purpose"
+        )
+    return {"ticket": await issue_ws_ticket(token, current_user.user_id, body.purpose)}

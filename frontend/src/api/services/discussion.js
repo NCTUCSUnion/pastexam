@@ -1,5 +1,5 @@
-import { api, bindUnauthorizedWebSocket, buildWebSocketUrl } from './client'
-import { getToken } from '../../utils/auth'
+import { api } from './client'
+import { openTicketedWebSocket } from './wsTickets'
 
 export const discussionService = {
   listArchiveMessages(courseId, archiveId, { limit = 50, beforeId } = {}) {
@@ -15,12 +15,11 @@ export const discussionService = {
     return api.delete(`/courses/${courseId}/archives/${archiveId}/discussion/${messageId}`)
   },
 
-  openArchiveDiscussionWebSocket(courseId, archiveId, { token } = {}) {
-    const authToken = token ?? getToken()
-    const url = buildWebSocketUrl(`/courses/${courseId}/archives/${archiveId}/discussion/ws`, {
-      queryParams: authToken ? { token: authToken } : {},
-    })
-    if (!url) return null
-    return bindUnauthorizedWebSocket(new WebSocket(url))
+  // Resolves to the socket, or null
+  openArchiveDiscussionWebSocket(courseId, archiveId) {
+    return openTicketedWebSocket(
+      `/courses/${courseId}/archives/${archiveId}/discussion/ws`,
+      `discussion:${archiveId}`
+    )
   },
 }

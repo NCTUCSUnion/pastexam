@@ -442,6 +442,60 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
+  it('opens the preview with the link from the list while it is fresh', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock.mockResolvedValue({
+      data: [{ ...baseArchives[0], preview_url: 'https://files/list-a1.pdf' }],
+    })
+    vm.filterBySubject({ id: 'c1', label: 'Calculus I' })
+    await flushPromises()
+    const item = vm.archives[0]
+
+    // No request for a link
+    getArchivePreviewUrlMock.mockClear()
+    await vm.previewArchive(item)
+    expect(getArchivePreviewUrlMock).not.toHaveBeenCalled()
+    expect(vm.selectedArchive.previewUrl).toBe('https://files/list-a1.pdf')
+    expect(vm.previewLoading).toBe(false)
+
+    // If it fails to load (e.g. expired while the computer slept), a new link is fetched once
+    vm.handlePreviewError()
+    // The same failure reported again while the new link is on its way
+    vm.handlePreviewError()
+    await flushPromises()
+    expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(1)
+    expect(vm.selectedArchive.previewUrl).toBe('https://example.com/preview.pdf')
+    expect(vm.previewError).toBe(false)
+    vm.handlePreviewError()
+    expect(vm.previewError).toBe(true)
+    expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(1)
+    vm.closePreview()
+
+    // Once the list is 50 minutes old its links are not used any more
+    clock.mockReturnValue(now + 50 * 60 * 1000)
+    await vm.previewArchive(item)
+    await flushPromises()
+    expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(2)
+    expect(vm.selectedArchive.previewUrl).toBe('https://example.com/preview.pdf')
+    clock.mockRestore()
+    wrapper.unmount()
+  })
+
   it('loads a saved course together with the course list', async () => {
     localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
     let resolveCourses

@@ -319,6 +319,16 @@ class ArchiveRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ArchiveListItem(ArchiveRead):
+    # Same as GET .../preview returns, so opening the preview needs no request
+    preview_url: str | None = None
+
+
+class WsTicketRequest(BaseModel):
+    # discussion:<archive_id> or task:<task_id>
+    purpose: str
+
+
 class ArchiveEditResult(ArchiveRead):
     # The course the archive is in after the edit
     course: CourseSummary
@@ -384,6 +394,8 @@ class TaskSubmitResponse(BaseModel):
     task_id: str
     status: str
     message: str
+    # Opens the task's status socket once, within a minute
+    ws_ticket: str | None = None
 
 
 class TaskStatusResponse(BaseModel):

@@ -25,6 +25,7 @@ from app.models.models import (
     ArchiveDiscussionMessage,
     ArchiveDiscussionMessageRead,
     ArchiveEditResult,
+    ArchiveListItem,
     ArchiveRead,
     ArchiveType,
     Course,
@@ -40,11 +41,12 @@ from app.models.models import (
 )
 from app.utils.auth import (
     get_active_user,
+    get_current_token,
     get_current_user,
     is_token_blacklisted,
     require_admin,
 )
-from app.utils.auth_ws import get_ws_token, get_ws_token_payload
+from app.utils.auth_ws import get_ws_ticket_payload, issue_ws_ticket
 from app.utils.discussion_hub import discussion_hub
 from app.utils.names import find_course, require_name
 from app.utils.rate_limit import hit
@@ -115,7 +117,7 @@ async def get_categorized_courses(
     return categorized_courses
 
 
-@router.get("/{course_id}/archives", response_model=list[ArchiveRead])
+@router.get("/{course_id}/archives", response_model=list[ArchiveListItem])
 async def get_course_archives(
     course_id: int,
     current_user: UserRoles = Depends(get_current_user),
@@ -134,11 +136,18 @@ async def get_course_archives(
     result = await db.execute(query)
     archives = result.scalars().all()
 
+    # Signing needs no request to storage; one thread for the whole list
+    preview_urls = await asyncio.to_thread(
+        lambda: [presigned_get_url(archive.object_name) for archive in archives]
+    )
     return [
-        ArchiveRead.model_validate(archive).model_copy(
-            update={"is_mine": archive.uploader_id == current_user.user_id}
+        ArchiveListItem.model_validate(archive).model_copy(
+            update={
+                "is_mine": archive.uploader_id == current_user.user_id,
+                "preview_url": preview_url,
+            }
         )
-        for archive in archives
+        for archive, preview_url in zip(archives, preview_urls, strict=True)
     ]
 
 
@@ -147,15 +156,20 @@ async def get_archive_preview_url(
     course_id: int,
     archive_id: int,
     current_user: UserRoles = Depends(get_current_user),
+    token: str = Depends(get_current_token),
     db: AsyncSession = Depends(get_session),
 ):
     """
-    Get a presigned URL for previewing an archive
+    Get a presigned URL for previewing an archive, and a ticket for the preview's
+    discussion socket
     """
     archive = await _get_archive_or_404(db, course_id, archive_id)
 
     url = await asyncio.to_thread(presigned_get_url, archive.object_name)
-    return {"url": url}
+    ws_ticket = await issue_ws_ticket(
+        token, current_user.user_id, f"discussion:{archive.id}"
+    )
+    return {"url": url, "ws_ticket": ws_ticket}
 
 
 @router.get("/{course_id}/archives/{archive_id}/download")
@@ -277,22 +291,20 @@ async def archive_discussion_ws(
     # a pooled DB connection: every query below opens and closes its own session.
     await websocket.accept()
 
-    token = get_ws_token(websocket)
-    payload = await get_ws_token_payload(websocket)
+    payload = await get_ws_ticket_payload(websocket, f"discussion:{archive_id}")
     if not payload:
         await websocket.close(code=4401)
         return
 
-    user_id = payload.get("uid")
-    if not user_id:
-        await websocket.close(code=4401)
-        return
-
+    user_id = payload["uid"]
+    token = payload["token"]
     exp = payload.get("exp")
     exp_ts = float(exp) if exp is not None else None
 
+    # One session for the checks and the history
     async with db_session.AsyncSessionLocal() as db:
-        if not await get_active_user(db, user_id):
+        user = await get_active_user(db, user_id)
+        if not user:
             await websocket.close(code=4401)
             return
         try:
@@ -300,16 +312,22 @@ async def archive_discussion_ws(
         except HTTPException:
             await websocket.close(code=1008)
             return
+        history = await _fetch_archive_discussion_messages(
+            archive_id, db, limit=50, before_id=None
+        )
+        # The panel shows the user's own name from this instead of asking /users/me
+        me = {
+            "nickname": _discussion_public_display_name(
+                nickname=user.nickname, name=user.name
+            ),
+            "name": (user.name or "").strip(),
+        }
 
     await discussion_hub.connect(archive_id, websocket)
 
     try:
-        async with db_session.AsyncSessionLocal() as db:
-            history = await _fetch_archive_discussion_messages(
-                archive_id, db, limit=50, before_id=None
-            )
         await websocket.send_json(
-            jsonable_encoder({"type": "history", "messages": history})
+            jsonable_encoder({"type": "history", "messages": history, "me": me})
         )
 
         while True:
@@ -346,7 +364,7 @@ async def archive_discussion_ws(
                 continue
 
             # Logging out or being deleted must also end an already open socket.
-            if token and await is_token_blacklisted(token):
+            if await is_token_blacklisted(token):
                 await websocket.close(code=4401)
                 return
 

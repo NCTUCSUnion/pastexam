@@ -345,7 +345,26 @@ async function connect() {
   loading.value = true
   historyLoaded.value = false
 
-  const ws = discussionService.openArchiveDiscussionWebSocket(courseId, archiveId)
+  let ws
+  try {
+    // Asks for a ticket first unless the preview link brought one
+    ws = await discussionService.openArchiveDiscussionWebSocket(courseId, archiveId)
+  } catch (error) {
+    if (seq !== connectSeq) return
+    loading.value = false
+    connecting.value = false
+    // A logged-out user is sent to log in by the API client
+    if (error?.response?.status !== 401) scheduleReconnect()
+    return
+  }
+  if (seq !== connectSeq) {
+    // Superseded or closed while asking for the ticket
+    if (ws) {
+      ws.__manualClose = true
+      ws.close()
+    }
+    return
+  }
   if (!ws) {
     loading.value = false
     connecting.value = false
@@ -366,6 +385,13 @@ async function connect() {
       const data = JSON.parse(event.data)
       if (!data || typeof data !== 'object') return
       if (data.type === 'history' && Array.isArray(data.messages)) {
+        // The user's own name comes with the history instead of from /users/me
+        if (data.me) {
+          profile.value = {
+            nickname: (data.me.nickname || data.me.name || '').trim(),
+            name: (data.me.name || '').trim(),
+          }
+        }
         messages.value = data.messages
         historyLoaded.value = true
         loading.value = false
@@ -509,26 +535,14 @@ watch(
 )
 
 onMounted(() => {
-  loadMe()
   connect()
 })
 
 onBeforeUnmount(() => {
+  // A connect still waiting for its ticket must not open a socket afterwards
+  connectSeq += 1
   closeSocket()
 })
-
-async function loadMe() {
-  if (!currentUser.value) return
-  try {
-    const { data } = await userService.getMe()
-    profile.value = {
-      nickname: (data?.nickname || data?.name || '').trim(),
-      name: (data?.name || '').trim(),
-    }
-  } catch {
-    // ignore
-  }
-}
 
 function openNicknameDialog() {
   nicknameDraft.value = (profile.value.nickname || profile.value.name || '').trim()

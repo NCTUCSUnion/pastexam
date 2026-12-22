@@ -32,6 +32,7 @@ vi.mock('@/utils/analytics', () => ({
 }))
 
 import ArchiveDiscussionPanel from '@/components/ArchiveDiscussionPanel.vue'
+import { discussionService, userService } from '@/api'
 
 const ButtonStub = {
   props: ['label'],
@@ -145,5 +146,51 @@ describe('ArchiveDiscussionPanel', () => {
     expect(texts.match(/msg 3/g)).toHaveLength(1)
     expect(texts.indexOf('msg 1')).toBeLessThan(texts.indexOf('msg 2'))
     expect(texts.indexOf('msg 2')).toBeLessThan(texts.indexOf('msg 3'))
+  })
+
+  it("takes the user's own name from the history instead of /users/me", async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+    const ws = lastSocket()
+    await receive(ws, {
+      type: 'history',
+      messages: [],
+      me: { nickname: 'Nick', name: 'student01' },
+    })
+
+    // A message of this user shows the nickname from the history frame
+    await receive(ws, { type: 'message', message: { ...message(5, 1), user_name: 'other' } })
+    expect(wrapper.text()).toContain('Nick')
+    expect(userService.getMe).not.toHaveBeenCalled()
+  })
+
+  it('retries when the ticket cannot be fetched', async () => {
+    vi.useFakeTimers()
+    discussionService.openArchiveDiscussionWebSocket.mockRejectedValueOnce(new Error('network'))
+    mountPanel()
+    await flushPromises()
+    expect(sockets.length).toBe(0)
+
+    // The next attempt asks for a fresh ticket and connects
+    vi.advanceTimersByTime(500)
+    await flushPromises()
+    expect(sockets.length).toBe(1)
+    vi.useRealTimers()
+  })
+
+  it('does not open a socket after it is closed while the ticket was on its way', async () => {
+    let resolveSocket
+    discussionService.openArchiveDiscussionWebSocket.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveSocket = resolve))
+    )
+    const wrapper = mountPanel()
+    await flushPromises()
+    wrapper.unmount()
+
+    const late = { readyState: 1, send: vi.fn(), close: vi.fn() }
+    resolveSocket(late)
+    await flushPromises()
+    expect(late.close).toHaveBeenCalled()
+    expect(late.onmessage).toBeUndefined()
   })
 })
