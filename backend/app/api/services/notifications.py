@@ -39,19 +39,8 @@ def _apply_time_filters(statement):
     )
 
 
+# Both paths serve the same list of notifications shown right now
 @router.get("/active", response_model=list[NotificationRead])
-async def get_active_notifications(
-    db: AsyncSession = Depends(get_session),
-):
-    query = select(Notification).order_by(Notification.updated_at.desc())
-    query = _apply_time_filters(query)
-    result = await db.execute(query)
-    notifications = result.scalars().all()
-    return [
-        NotificationRead.model_validate(notification) for notification in notifications
-    ]
-
-
 @router.get("", response_model=list[NotificationRead])
 async def list_public_notifications(
     db: AsyncSession = Depends(get_session),
