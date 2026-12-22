@@ -1,6 +1,4 @@
 from fastapi import FastAPI
-
-# from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.api import api_router
@@ -9,14 +7,6 @@ from app.db.init_db import init_db
 from app.utils.discussion_hub import discussion_hub
 
 app = FastAPI(title="Past Exam API", docs_url=None, redoc_url=None)
-
-# app.add_middleware(
-#     CORSMiddleware,
-#     allow_origins=[settings.FRONTEND_URL],
-#     allow_credentials=True,
-#     allow_methods=["*"],
-#     allow_headers=["*"],
-# )
 
 app.add_middleware(
     SessionMiddleware,

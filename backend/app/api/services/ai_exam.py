@@ -136,7 +136,7 @@ async def _stream_task_status(
         await websocket.send_json(
             TaskStatusResponse(
                 task_id=task_id, status="not_found", error="expired"
-            ).dict()
+            ).model_dump()
         )
         await websocket.close(code=1000)
         return
@@ -208,7 +208,7 @@ async def _stream_task_status(
                     status="failed",
                     created_at=metadata.get("created_at"),
                     error=error,
-                ).dict()
+                ).model_dump()
             )
             await websocket.close(code=1000)
             return
@@ -226,7 +226,7 @@ async def _stream_task_status(
                 created_at=metadata.get("created_at"),
                 completed_at=completed_at,
                 result=info.result if isinstance(info.result, dict) else None,
-            ).dict()
+            ).model_dump()
         )
         await websocket.close(code=1000)
 
@@ -234,7 +234,7 @@ async def _stream_task_status(
         await _finish()
         return
 
-    await websocket.send_json(response.dict())
+    await websocket.send_json(response.model_dump())
 
     if job_status in {"not_found"}:
         await websocket.close(code=1000)
@@ -278,7 +278,7 @@ async def _stream_task_status(
                         task_id=task_id,
                         status=current_status,
                         created_at=metadata.get("created_at"),
-                    ).dict()
+                    ).model_dump()
                 )
 
             continue
@@ -305,7 +305,7 @@ async def _stream_task_status(
                         task_id=task_id,
                         status=status_value,
                         created_at=metadata.get("created_at"),
-                    ).dict()
+                    ).model_dump()
                 )
 
 

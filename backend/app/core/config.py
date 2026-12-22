@@ -1,7 +1,7 @@
 import logging
 
 from pydantic import field_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
 
@@ -76,16 +76,7 @@ class Settings(BaseSettings):
             or f"{self.FRONTEND_URL.rstrip('/')}/api/auth/google/callback"
         )
 
-    class Config:
-        env_file = ".env"
-        from_attributes = True
+    model_config = SettingsConfigDict(env_file=".env")
 
 
 settings = Settings()
-
-SQLALCHEMY_DATABASE_URL = (
-    f"postgresql+asyncpg://"
-    f"{settings.DB_USER}:{settings.DB_PASSWORD}@"
-    f"{settings.DB_HOST}:{settings.DB_PORT}/"
-    f"{settings.DB_NAME}"
-)

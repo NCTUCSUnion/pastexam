@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from enum import Enum as PyEnum
 from typing import Optional
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from pydantic import Field as PydanticField
 from sqlalchemy import Column, DateTime, Index, String, Text
 from sqlmodel import Field, Relationship, SQLModel
@@ -181,8 +181,7 @@ class UserRead(BaseModel):
         default=None, validation_alias="deleted_at"
     )
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserPage(BaseModel):
@@ -214,8 +213,7 @@ class UserRoles(BaseModel):
     user_id: int
     is_admin: bool = False
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MemeRead(BaseModel):
@@ -223,8 +221,7 @@ class MemeRead(BaseModel):
     content: str
     language: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class NotificationBase(BaseModel):
@@ -262,16 +259,14 @@ class NotificationRead(NotificationBase):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CourseInfo(BaseModel):
     id: int
     name: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CoursesByCategory(BaseModel):
@@ -283,8 +278,7 @@ class CoursesByCategory(BaseModel):
     interdisciplinary: list[CourseInfo] = []
     general: list[CourseInfo] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ArchiveRead(BaseModel):
@@ -299,8 +293,7 @@ class ArchiveRead(BaseModel):
     is_mine: bool = False
     download_count: int = 0
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ArchiveDiscussionMessageRead(BaseModel):
@@ -311,8 +304,7 @@ class ArchiveDiscussionMessageRead(BaseModel):
     content: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CourseCreate(BaseModel):
@@ -330,8 +322,7 @@ class CourseRead(BaseModel):
     name: str
     category: CourseCategory
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ArchiveUpdateCourse(BaseModel):

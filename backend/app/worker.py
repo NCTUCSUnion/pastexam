@@ -22,8 +22,6 @@ from app.models.models import Archive, ArchiveType, Course, User
 from app.utils.crypto import decrypt_secret
 from app.utils.storage import get_storage_client
 
-# logging.basicConfig(level=logging.INFO)
-# logger = logging.getLogger(__name__)
 logger = logging.getLogger(__name__)
 
 
@@ -233,11 +231,6 @@ async def generate_ai_exam_task(ctx, task_data: dict):
         ctx: ARQ context
         task_data: requires archive_ids, user_id, prompt, temperature
     """
-    # logger.info(
-    #     "[Worker] Processing task for user %s",
-    #     task_data.get("user_id"),
-    # )
-
     redis = None
     task_id = None
     if ctx is None:
@@ -276,7 +269,6 @@ async def generate_ai_exam_task(ctx, task_data: dict):
             temperature=task_data.get("temperature"),
         )
 
-        # logger.info(f"[Worker] Task completed successfully")
         await publish_event("complete")
         return result
 
