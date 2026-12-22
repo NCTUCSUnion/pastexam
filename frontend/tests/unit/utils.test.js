@@ -185,6 +185,20 @@ describe('utils/auth', () => {
     consoleErrorSpy.mockRestore()
   })
 
+  it('treats a token as expired from 60 seconds before its expiry', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const { isAuthenticated } = await importModule()
+
+    sessionStorage.setItem('auth-token', createToken({ uid: 1, exp: now + 30 }))
+    expect(isAuthenticated()).toBe(false)
+
+    sessionStorage.setItem('auth-token', createToken({ uid: 1, exp: now - 30 }))
+    expect(isAuthenticated()).toBe(false)
+
+    sessionStorage.setItem('auth-token', createToken({ uid: 1, exp: now + 120 }))
+    expect(isAuthenticated()).toBe(true)
+  })
+
   it('persists tokens via helpers', async () => {
     const { setToken, getToken, removeToken } = await importModule()
 

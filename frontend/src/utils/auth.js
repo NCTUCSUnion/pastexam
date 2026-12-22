@@ -49,7 +49,7 @@ export function isAuthenticated() {
   const currentTime = Math.floor(Date.now() / 1000)
   const bufferTime = 60
 
-  return decoded.exp > currentTime - bufferTime
+  return decoded.exp - bufferTime > currentTime
 }
 
 export function setToken(token) {
