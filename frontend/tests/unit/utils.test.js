@@ -41,6 +41,20 @@ describe('utils/toast', () => {
 })
 
 describe('utils/time', () => {
+  it('formats dates and date-times in zh-TW and keeps odd values readable', async () => {
+    const { formatDate, formatDateTime } = await import('@/utils/time.js')
+    expect(formatDate('2024-03-05T00:00:00')).toBe(
+      new Date('2024-03-05T00:00:00').toLocaleString('zh-TW', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+    )
+    expect(formatDateTime('2024-03-05T06:07:00')).toContain('2024')
+    expect(formatDate(null)).toBe('—')
+    expect(formatDateTime('not a date')).toBe('not a date')
+  })
+
   it('formats future dates as 剛剛', async () => {
     const { formatRelativeTime } = await import('@/utils/time.js')
     const future = new Date(Date.now() + 5 * 60 * 1000).toISOString()

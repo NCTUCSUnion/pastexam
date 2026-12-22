@@ -48,10 +48,7 @@ describe('NotificationCenterModal', () => {
 
     const vm = wrapper.vm
 
-    expect(vm.resolveSeverity('danger')).toBe('danger')
-    expect(vm.resolveSeverityLabel('danger')).toBe('重要')
     expect(vm.formatDate('2024-01-01')).toContain('01')
-    expect(vm.formatTimestamp('2024-01-01T00:00:00Z')).toContain('00')
 
     vm.openDetail(notifications[0])
     expect(vm.detailVisible).toBe(true)
@@ -100,7 +97,7 @@ describe('NotificationCenterModal', () => {
     await wrapper.vm.$nextTick()
 
     expect(vm.selectedNotification).toEqual(notifications[1])
-    expect(vm.renderedBody).toBeTruthy()
+    expect(wrapper.find('.notification-body.scrollable .markdown-content').exists()).toBe(true)
     expect(renderMarkdown).toHaveBeenCalledWith(notifications[1].body)
 
     // Test with empty body

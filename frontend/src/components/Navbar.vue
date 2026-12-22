@@ -160,6 +160,7 @@
 
 <script>
 import { useBreakpoint } from '../utils/useBreakpoint'
+import { formatZhTw } from '../utils/time'
 import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken, removeToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
@@ -637,7 +638,6 @@ export default {
     },
 
     formatTimestamp(timestamp) {
-      const date = new Date(timestamp)
       const options = {
         year: 'numeric',
         month: '2-digit',
@@ -648,7 +648,7 @@ export default {
         timeZone: 'Asia/Taipei',
         hour12: false,
       }
-      return date.toLocaleString('zh-TW', options) + ' (UTC+8)'
+      return formatZhTw(timestamp, options) + ' (UTC+8)'
     },
 
     formatIssueBody(description, contact, systemInfo, type) {
