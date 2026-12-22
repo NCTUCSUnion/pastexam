@@ -326,6 +326,7 @@
 </template>
 
 <script setup>
+import { useBreakpoint } from '../utils/useBreakpoint'
 import {
   COURSE_CATEGORIES,
   CATEGORY_OPTIONS,
@@ -358,20 +359,9 @@ const confirm = inject('confirm')
 const { isDarkTheme } = useTheme()
 const sidebarVisible = inject('sidebarVisible')
 
-// Check if we're on mobile
-const isMobile = ref(false)
-
-const checkDevice = () => {
-  isMobile.value = window.innerWidth < 768
-}
-
-onMounted(() => {
-  checkDevice()
-  window.addEventListener('resize', checkDevice)
-})
+const { isMobile } = useBreakpoint()
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', checkDevice)
   if (searchDebounceTimer) {
     clearTimeout(searchDebounceTimer)
   }

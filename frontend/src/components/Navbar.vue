@@ -159,6 +159,7 @@
 </template>
 
 <script>
+import { useBreakpoint } from '../utils/useBreakpoint'
 import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken, removeToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
@@ -213,8 +214,6 @@ export default {
       aiExamDialogMounted: false,
       notificationCenterMounted: false,
       coursesList: null,
-      // Tracked so the layout follows window resizes and device rotation
-      viewportWidth: typeof window === 'undefined' ? 0 : window.innerWidth,
     }
   },
   setup() {
@@ -222,8 +221,11 @@ export default {
     const router = useRouter()
     const toast = useToast()
     const notificationStore = useNotifications()
+    // Follows window resizes and device rotation
+    const { isDesktop: isDesktopView } = useBreakpoint()
 
     return {
+      isDesktopView,
       isDarkTheme,
       toggleTheme,
       router,
@@ -232,18 +234,9 @@ export default {
     }
   },
   mounted() {
-    if (typeof window !== 'undefined') {
-      window.addEventListener('resize', this.updateViewportWidth)
-    }
     this.checkAuthentication()
     if (this.isAuthenticated) {
       void this.initializeNotifications()
-    }
-  },
-
-  beforeUnmount() {
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('resize', this.updateViewportWidth)
     }
   },
 
@@ -310,10 +303,6 @@ export default {
       if (this.$refs.moreActionsMenu?.toggle) {
         this.$refs.moreActionsMenu.toggle(event)
       }
-    },
-
-    updateViewportWidth() {
-      this.viewportWidth = window.innerWidth
     },
 
     invokeMenuAction(action) {
@@ -732,10 +721,6 @@ export default {
   },
 
   computed: {
-    isDesktopView() {
-      return this.viewportWidth >= 768
-    },
-
     pendingNotification() {
       return this.notificationStore.latestUnseenNotification?.value || null
     },

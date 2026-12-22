@@ -385,6 +385,19 @@ describe('ArchiveView', () => {
   })
 
   describe('mobile course drawer', () => {
+    // The layout follows the desktop media query; answer it from the test's window width
+    const originalMatchMedia = window.matchMedia
+    beforeEach(() => {
+      window.matchMedia = vi.fn((query) => ({
+        matches: query === '(min-width: 768px)' && window.innerWidth >= 768,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }))
+    })
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia
+    })
+
     const mountWithSidebar = (sidebarVisible) =>
       mount(ArchiveView, {
         global: {
