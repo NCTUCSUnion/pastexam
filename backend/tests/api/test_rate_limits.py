@@ -2,6 +2,7 @@ import io
 import json
 import uuid
 
+import pikepdf
 import pytest
 from fastapi.testclient import TestClient
 from httpx import AsyncClient
@@ -86,10 +87,18 @@ async def test_successful_login_does_not_count(
         assert response.status_code == 200
 
 
+def _sample_pdf() -> bytes:
+    output = io.BytesIO()
+    pdf = pikepdf.new()
+    pdf.add_blank_page()
+    pdf.save(output)
+    return output.getvalue()
+
+
 async def _upload(client: AsyncClient, subject: str):
     return await client.post(
         "/archives/upload",
-        files={"file": ("sample.pdf", io.BytesIO(b"%PDF-1.4 test"), "application/pdf")},
+        files={"file": ("sample.pdf", _sample_pdf(), "application/pdf")},
         data={
             "subject": subject,
             "category": CourseCategory.GENERAL.value,

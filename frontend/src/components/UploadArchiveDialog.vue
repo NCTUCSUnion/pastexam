@@ -387,6 +387,8 @@ const UPLOAD_ERROR_MESSAGES = {
   'File size exceeds 10MB limit': '檔案超過 10MB 上限',
   'File is not a valid PDF': '檔案不是有效的 PDF',
   'Only PDF files are allowed': '僅接受 PDF 檔案',
+  'PDF contains scripts or attachments':
+    '此 PDF 含有程式碼或附件，無法上傳。請用瀏覽器開啟後「列印」另存為 PDF，再上傳新的檔案。',
 }
 
 class PdfPrepareError extends Error {}

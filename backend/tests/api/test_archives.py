@@ -1,6 +1,7 @@
 import io
 import uuid
 
+import pikepdf
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
@@ -11,6 +12,19 @@ from app.api.services.archives import upload_archive
 from app.main import app
 from app.models.models import Archive, Course, CourseCategory, User, UserRoles
 from app.utils.auth import get_current_user
+
+
+def _make_pdf(open_action=None) -> bytes:
+    pdf = pikepdf.new()
+    pdf.add_blank_page()
+    if open_action:
+        pdf.Root.OpenAction = pikepdf.Dictionary(open_action)
+    output = io.BytesIO()
+    pdf.save(output)
+    return output.getvalue()
+
+
+SAMPLE_PDF = _make_pdf()
 
 
 async def _course_exists(session_maker, name: str) -> bool:
@@ -35,7 +49,7 @@ async def test_upload_archive_creates_course_and_archive(
 
     app.dependency_overrides[get_current_user] = fake_get_current_user
 
-    fake_pdf = io.BytesIO(b"%PDF-1.4 test content")
+    fake_pdf = io.BytesIO(SAMPLE_PDF)
     unique_course = f"Test Course {unique}"
 
     class FakeStorage:
@@ -174,7 +188,7 @@ async def test_upload_archive_reuses_existing_course(
             files={
                 "file": (
                     "sample.pdf",
-                    io.BytesIO(b"%PDF-1.4 reuse"),
+                    io.BytesIO(SAMPLE_PDF),
                     "application/pdf",
                 )
             },
@@ -297,7 +311,7 @@ async def test_upload_archive_handles_storage_failure(
             files={
                 "file": (
                     "sample.pdf",
-                    io.BytesIO(b"%PDF-1.4 fake"),
+                    io.BytesIO(SAMPLE_PDF),
                     "application/pdf",
                 )
             },
@@ -353,7 +367,7 @@ async def test_upload_archive_function_covers_creation_and_reuse(
         async def _call(subject, filename):
             upload = UploadFile(
                 filename=filename,
-                file=io.BytesIO(b"%PDF-1.4 direct test"),
+                file=io.BytesIO(SAMPLE_PDF),
             )
             uploads.append(upload)
             return await upload_archive(
@@ -555,7 +569,7 @@ async def test_upload_archive_function_handles_storage_error(
         lambda: FailingStorage(),
     )
 
-    upload = UploadFile(filename="fail.pdf", file=io.BytesIO(b"%PDF-1.4 fail"))
+    upload = UploadFile(filename="fail.pdf", file=io.BytesIO(SAMPLE_PDF))
 
     async with session_maker() as session:
         with pytest.raises(HTTPException) as exc:
@@ -600,7 +614,7 @@ def _upload_form(**overrides):
     return data
 
 
-async def _post_upload(client, user_id, content=b"%PDF-1.4 ok", **form):
+async def _post_upload(client, user_id, content=SAMPLE_PDF, **form):
     app.dependency_overrides[get_current_user] = lambda: UserRoles(
         user_id=user_id, is_admin=False
     )
@@ -646,6 +660,35 @@ async def test_upload_rejects_non_pdf_content(client, make_user, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "detail"),
+    [
+        (b"%PDF-1.4 but nothing else", "File is not a valid PDF"),
+        (
+            _make_pdf({"/S": pikepdf.Name.JavaScript, "/JS": "app.alert(1)"}),
+            "PDF contains scripts or attachments",
+        ),
+    ],
+)
+async def test_upload_rejects_broken_and_active_pdfs(
+    client, make_user, monkeypatch, session_maker, content, detail
+):
+    user = await make_user()
+    storage = RecordingStorage()
+    monkeypatch.setattr(
+        "app.api.services.archives.get_storage_client", lambda: storage
+    )
+    subject = f"Rejected {uuid.uuid4().hex[:8]}"
+
+    response = await _post_upload(client, user.id, content=content, subject=subject)
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == detail
+    assert storage.put == []
+    assert not await _course_exists(session_maker, subject)
+
+
+@pytest.mark.asyncio
 async def test_upload_removes_stored_file_when_database_write_fails(
     session_maker, make_user, monkeypatch
 ):
@@ -663,7 +706,7 @@ async def test_upload_removes_stored_file_when_database_write_fails(
         monkeypatch.setattr(session, "commit", failing_commit)
         with pytest.raises(HTTPException) as exc:
             await upload_archive(
-                file=UploadFile(filename="x.pdf", file=io.BytesIO(b"%PDF-1.4 x")),
+                file=UploadFile(filename="x.pdf", file=io.BytesIO(SAMPLE_PDF)),
                 subject=f"Course {uuid.uuid4().hex[:8]}",
                 category=CourseCategory.GENERAL,
                 professor="Prof",
