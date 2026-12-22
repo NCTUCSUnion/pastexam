@@ -101,9 +101,6 @@ describe('API service wrappers', () => {
     notificationService.getActive()
     expect(getMock).toHaveBeenCalledWith('/notifications/active')
 
-    notificationService.getAll()
-    expect(getMock).toHaveBeenCalledWith('/notifications')
-
     notificationService.getAllAdmin()
     expect(getMock).toHaveBeenCalledWith('/notifications/admin/notifications')
 

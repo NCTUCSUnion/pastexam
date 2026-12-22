@@ -5,30 +5,9 @@ const activeNotifications = vi.hoisted(() => [
   { id: 5, title: 'New', created_at: '2025-11-01T10:00:00Z', updated_at: '2025-11-01T10:00:00Z' },
 ])
 
-const allNotifications = vi.hoisted(() => [
-  {
-    id: 1,
-    title: 'Archived',
-    created_at: '2025-09-01T10:00:00Z',
-    updated_at: '2025-09-01T10:00:00Z',
-  },
-  {
-    id: 3,
-    title: 'Another',
-    created_at: '2025-10-15T10:00:00Z',
-    updated_at: '2025-10-15T10:00:00Z',
-  },
-])
-
 const getActiveMock = vi.hoisted(() =>
   vi.fn(async () => ({
     data: activeNotifications.map((item) => ({ ...item })),
-  }))
-)
-
-const getAllMock = vi.hoisted(() =>
-  vi.fn(async () => ({
-    data: allNotifications.map((item) => ({ ...item })),
   }))
 )
 
@@ -37,7 +16,6 @@ const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 vi.mock('@/api', () => ({
   notificationService: {
     getActive: getActiveMock,
-    getAll: getAllMock,
   },
 }))
 
@@ -57,12 +35,8 @@ describe('useNotifications composable', () => {
   beforeEach(() => {
     vi.resetModules()
     getActiveMock.mockClear()
-    getAllMock.mockClear()
     getActiveMock.mockImplementation(async () => ({
       data: activeNotifications.map((item) => ({ ...item })),
-    }))
-    getAllMock.mockImplementation(async () => ({
-      data: allNotifications.map((item) => ({ ...item })),
     }))
     isUnauthorizedErrorMock.mockImplementation(() => false)
     localStorage.clear()
@@ -152,15 +126,57 @@ describe('useNotifications composable', () => {
     expect(composable.state.initialized).toBe(true)
   })
 
-  it('loads all notifications when opening center', async () => {
+  it('opens the center at once with the loaded notices and refreshes them quietly', async () => {
+    const composable = await importComposable()
+    await composable.initNotifications()
+    composable.state.modalVisible = false
+    getActiveMock.mockClear()
+
+    let resolveRefresh
+    getActiveMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        })
+    )
+    const opening = composable.openCenter()
+
+    // Visible before the refresh answers, with the list loaded for the popup
+    expect(composable.state.centerVisible).toBe(true)
+    expect(composable.state.loadedActive).toBe(true)
+    expect(composable.state.active.map((n) => n.id)).toEqual([5, 2])
+
+    resolveRefresh({ data: [{ id: 9, updated_at: '2025-12-01T10:00:00Z' }] })
+    await opening
+
+    expect(getActiveMock).toHaveBeenCalledTimes(1)
+    expect(composable.state.active.map((n) => n.id)).toEqual([9])
+    // A new unread notice does not pop up over the center
+    expect(composable.state.modalVisible).toBe(false)
+  })
+
+  it('shares one request between refreshes made at the same time', async () => {
     const composable = await importComposable()
 
+    await Promise.all([composable.initNotifications(), composable.openCenter()])
+
+    expect(getActiveMock).toHaveBeenCalledTimes(1)
+    expect(composable.state.centerVisible).toBe(true)
+    expect(composable.state.modalVisible).toBe(false)
+  })
+
+  it('forgets the notices and closes both dialogs on reset', async () => {
+    const composable = await importComposable()
+    await composable.initNotifications()
     await composable.openCenter()
 
-    expect(getAllMock).toHaveBeenCalledTimes(1)
-    expect(composable.state.centerVisible).toBe(true)
-    // Sort by updated_at descending
-    expect(composable.state.all.map((n) => n.id)).toEqual([3, 1])
+    composable.resetNotifications()
+
+    expect(composable.state.active).toEqual([])
+    expect(composable.state.modalVisible).toBe(false)
+    expect(composable.state.centerVisible).toBe(false)
+    expect(composable.state.initialized).toBe(false)
+    expect(composable.state.loadedActive).toBe(false)
   })
 
   it('logs warning when reading stored read state fails', async () => {
@@ -193,9 +209,9 @@ describe('useNotifications composable', () => {
     expect(consoleErrorSpy).toHaveBeenCalledWith('Failed to load active notifications:', error)
   })
 
-  it('handles refreshAll unauthorized errors without opening center', async () => {
+  it('does not log unauthorized errors', async () => {
     const error = new Error('unauthorized')
-    getAllMock.mockRejectedValueOnce(error)
+    getActiveMock.mockRejectedValueOnce(error)
     isUnauthorizedErrorMock.mockImplementation(() => true)
 
     const composable = await importComposable()
@@ -203,20 +219,11 @@ describe('useNotifications composable', () => {
 
     await composable.openCenter()
 
-    expect(composable.errors.all).toBe(error)
-    expect(composable.state.centerVisible).toBe(false)
+    expect(composable.errors.active).toBe(error)
+    expect(composable.state.loadedActive).toBe(false)
     expect(consoleErrorSpy).not.toHaveBeenCalled()
 
     isUnauthorizedErrorMock.mockImplementation(() => false)
-  })
-
-  it('skips refreshing all notifications when already loading', async () => {
-    const composable = await importComposable()
-    composable.state.loadingAll = true
-
-    await composable.refreshAll()
-
-    expect(getAllMock).not.toHaveBeenCalled()
   })
 
   it('logs errors when persisting read state fails', async () => {

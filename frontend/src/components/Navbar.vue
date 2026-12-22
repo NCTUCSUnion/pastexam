@@ -115,10 +115,10 @@
     <NotificationCenterModal
       v-if="isAuthenticated && notificationCenterMounted"
       :visible="notificationStore.state.centerVisible"
-      :notifications="notificationStore.state.all"
-      :loading="notificationStore.state.loadingAll"
-      :error="Boolean(notificationStore.errors.all)"
-      @retry="notificationStore.refreshAll()"
+      :notifications="notificationStore.state.active"
+      :loading="notificationStore.state.loadingActive && !notificationStore.state.loadedActive"
+      :error="!notificationStore.state.loadedActive && Boolean(notificationStore.errors.active)"
+      @retry="notificationStore.refreshActive({ showPopup: false })"
       @update:visible="handleNotificationCenterVisible"
       @mark-seen="handleNotificationDetailSeen"
     />
@@ -282,11 +282,7 @@ export default {
       if (newValue) {
         void this.initializeNotifications()
       } else {
-        this.notificationStore.state.modalVisible = false
-        this.notificationStore.state.centerVisible = false
-        this.notificationStore.state.active = []
-        this.notificationStore.state.all = []
-        this.notificationStore.state.initialized = false
+        this.notificationStore.resetNotifications()
       }
     },
   },
