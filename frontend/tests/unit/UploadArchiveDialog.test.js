@@ -513,20 +513,23 @@ describe('UploadArchiveDialog', () => {
       wrapper.unmount()
     })
 
-    it('shows the reason for a rejected upload', async () => {
+    it.each([
+      ['File is not a valid PDF', '檔案不是有效的 PDF'],
+      ['PDF contains scripts or attachments', '含有程式碼或附件'],
+    ])('shows the reason for a rejected upload: %s', async (detail, shown) => {
       const wrapper = mountDialog()
       const vm = wrapper.vm
       await fillForm(vm)
       archiveServiceMock.uploadArchive.mockClear()
       archiveServiceMock.uploadArchive.mockRejectedValueOnce({
-        response: { status: 400, data: { detail: 'File is not a valid PDF' } },
+        response: { status: 400, data: { detail } },
       })
 
       await vm.handleUpload()
       await flushPromises()
 
       expect(toastAddMock).toHaveBeenCalledWith(
-        expect.objectContaining({ detail: '檔案不是有效的 PDF' })
+        expect.objectContaining({ detail: expect.stringContaining(shown) })
       )
       wrapper.unmount()
     })

@@ -20,6 +20,7 @@ from app.models.models import (
 )
 from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
+from app.utils.pdf_safety import UNREADABLE, UNSAFE, check_pdf
 from app.utils.rate_limit import hit
 from app.utils.storage import get_storage_client
 
@@ -89,6 +90,16 @@ async def upload_archive(
     if b"%PDF-" not in file_content[:1024]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="File is not a valid PDF"
+        )
+    verdict = await check_pdf(file_content)
+    if verdict == UNREADABLE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="File is not a valid PDF"
+        )
+    if verdict == UNSAFE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="PDF contains scripts or attachments",
         )
 
     course = await find_course(db, subject, category)
