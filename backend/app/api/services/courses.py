@@ -34,7 +34,7 @@ from app.models.models import (
     User,
     UserRoles,
 )
-from app.utils.auth import get_current_user, is_token_blacklisted
+from app.utils.auth import get_current_user, is_token_blacklisted, require_admin
 from app.utils.auth_ws import get_ws_token, get_ws_token_payload
 from app.utils.discussion_hub import discussion_hub
 from app.utils.names import find_course, require_name
@@ -57,7 +57,7 @@ def _discussion_public_display_name(
 
 @router.get("", response_model=CoursesByCategory)
 async def get_categorized_courses(
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
@@ -79,7 +79,7 @@ async def get_categorized_courses(
 @router.get("/{course_id}/archives", response_model=list[ArchiveRead])
 async def get_course_archives(
     course_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
@@ -117,7 +117,7 @@ async def get_course_archives(
 async def get_archive_preview_url(
     course_id: int,
     archive_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
@@ -145,7 +145,7 @@ async def get_archive_preview_url(
 async def get_archive_download_url(
     course_id: int,
     archive_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
@@ -442,18 +442,12 @@ async def update_archive(
     archive_type: ArchiveType = Form(None),
     has_answers: bool = Form(None),
     academic_year: int = Form(None),
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Update archive information. Only admins can update archives.
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only admins can update archives",
-        )
-
     query = select(Archive).where(
         Archive.course_id == course_id,
         Archive.id == archive_id,
@@ -491,7 +485,7 @@ async def update_archive_course(
     course_id: int,
     archive_id: int,
     course_update: ArchiveUpdateCourse,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
@@ -499,12 +493,6 @@ async def update_archive_course(
     Supports both transferring to existing course by ID or creating new
     course by name and category.
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only admins can change archive's course",
-        )
-
     archive_query = select(Archive).where(
         Archive.course_id == course_id,
         Archive.id == archive_id,
@@ -584,7 +572,7 @@ async def update_archive_course(
 async def delete_archive(
     course_id: int,
     archive_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
@@ -619,18 +607,12 @@ async def delete_archive(
 @router.post("/admin/courses", response_model=CourseRead)
 async def create_course(
     course_data: CourseCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Create a new course. Only admins can create courses.
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only admins can create courses",
-        )
-
     name = require_name(course_data.name, "Course name")
     if await find_course(db, name, course_data.category):
         raise HTTPException(
@@ -651,18 +633,12 @@ async def create_course(
 async def update_course(
     course_id: int,
     course_data: CourseUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Update a course. Only admins can update courses.
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only admins can update courses",
-        )
-
     query = select(Course).where(Course.id == course_id, Course.deleted_at.is_(None))
     result = await db.execute(query)
     course = result.scalar_one_or_none()
@@ -705,19 +681,13 @@ async def update_course(
 @router.delete("/admin/courses/{course_id}")
 async def delete_course(
     course_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Delete a course. Only admins can delete courses.
     This will also soft delete all associated archives.
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only admins can delete courses",
-        )
-
     query = select(Course).where(Course.id == course_id, Course.deleted_at.is_(None))
     result = await db.execute(query)
     course = result.scalar_one_or_none()
@@ -754,18 +724,12 @@ async def delete_course(
 
 @router.get("/admin/courses", response_model=list[CourseRead])
 async def list_all_courses(
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Get all courses with full details. Only admins can access this.
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only admins can access all courses",
-        )
-
     query = (
         select(Course)
         .where(Course.deleted_at.is_(None))

@@ -14,9 +14,14 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_session
-from app.models.models import User
+from app.models.models import User, UserRoles
 from app.services.auth import GOOGLE_AUTHORIZE_URL, google_callback, oauth_callback
-from app.utils.auth import authenticate_user, blacklist_token, get_current_user
+from app.utils.auth import (
+    authenticate_user,
+    blacklist_token,
+    get_active_user,
+    get_current_user,
+)
 from app.utils.jwt import jwt
 from app.utils.rate_limit import hit, reset
 from app.utils.redis import get_redis
@@ -361,17 +366,14 @@ async def oauth_exchange(request: Request, body: OAuthCodeExchange):
 @router.post("/logout")
 async def logout(
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Logout endpoint that blacklists the current token and updates logout time
     """
     # Update user's last logout time
-    result = await db.execute(
-        select(User).where(User.id == current_user.user_id, User.deleted_at.is_(None))
-    )
-    user = result.scalar_one_or_none()
+    user = await get_active_user(db, current_user.user_id)
     if user:
         user.last_logout = datetime.now(UTC)
         await db.commit()

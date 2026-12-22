@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from arq.jobs import Job, JobStatus
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, status
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
@@ -17,8 +18,9 @@ from app.models.models import (
     TaskStatusResponse,
     TaskSubmitResponse,
     User,
+    UserRoles,
 )
-from app.utils.auth import get_current_user
+from app.utils.auth import get_active_user, get_current_user
 from app.utils.auth_ws import get_ws_token_payload
 from app.utils.crypto import decrypt_secret, encrypt_secret
 
@@ -339,7 +341,7 @@ async def _claim_active_slot(redis, active_key: str, task_id: str) -> str | None
 @router.post("/generate", response_model=TaskSubmitResponse)
 async def submit_generate_task(
     request: GenerateExamRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
 ):
     """Submit AI exam generation task"""
     from app.worker import get_redis_pool
@@ -415,7 +417,7 @@ async def submit_generate_task(
 @router.delete("/task/{task_id}")
 async def delete_task(
     task_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
 ):
     """Delete a finished task. A running task cannot be deleted: the slot it holds
     is what keeps the user from starting a second one while it runs."""
@@ -466,20 +468,12 @@ async def delete_task(
 
 @router.get("/api-key", response_model=ApiKeyResponse)
 async def get_api_key_status(
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Get user's API key status"""
-    from sqlmodel import select
-
     try:
-        # Get full user data from database
-        user_query = select(User).where(
-            User.id == current_user.user_id, User.deleted_at.is_(None)
-        )
-        user_result = await db.execute(user_query)
-        user = user_result.scalar_one_or_none()
-
+        user = await get_active_user(db, current_user.user_id)
         if not user:
             return ApiKeyResponse(has_api_key=False, api_key_masked=None)
 
@@ -503,12 +497,10 @@ async def get_api_key_status(
 @router.put("/api-key", response_model=ApiKeyResponse)
 async def update_api_key(
     request: ApiKeyUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Update user's API key"""
-    from sqlmodel import select, update
-
     try:
         if request.gemini_api_key:
             await asyncio.to_thread(_validate_gemini_api_key, request.gemini_api_key)
@@ -524,17 +516,11 @@ async def update_api_key(
                 )
             )
         )
-        await db.execute(stmt)
+        result = await db.execute(stmt)
         await db.commit()
 
-        # Get updated user data
-        user_query = select(User).where(
-            User.id == current_user.user_id, User.deleted_at.is_(None)
-        )
-        user_result = await db.execute(user_query)
-        user = user_result.scalar_one_or_none()
-
-        api_key = decrypt_secret(user.gemini_api_key) if user else None
+        # No row updated: the account is gone, so it has no key either
+        api_key = request.gemini_api_key if result.rowcount else None
         has_api_key = bool(api_key)
         api_key_masked = f"****{api_key[-4:]}" if api_key else None
 

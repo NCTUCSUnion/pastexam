@@ -852,28 +852,33 @@ async def test_update_archive_course_keeps_no_new_course_when_the_move_fails(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_requires_admin(session_maker, make_user):
+async def test_update_archive_course_requires_admin(
+    client: AsyncClient, session_maker, make_user
+):
     user = await make_user()
     course = await _create_course(session_maker)
+    other = await _create_course(session_maker)
     archive = await _create_archive(
         session_maker, course_id=course.id, uploader_id=user.id
     )
 
-    async with session_maker() as session:
-        with pytest.raises(HTTPException) as exc:
-            await update_archive_course(
-                course_id=course.id,
-                archive_id=archive.id,
-                course_update=ArchiveUpdateCourse(course_id=course.id + 1),
-                current_user=UserRoles(user_id=user.id, is_admin=False),
-                db=session,
+    app.dependency_overrides[get_current_user] = _override_user(user)
+    try:
+        response = await client.patch(
+            f"/courses/{course.id}/archives/{archive.id}/course",
+            json={"course_id": other.id},
+        )
+        assert response.status_code == 403
+        async with session_maker() as session:
+            assert (await session.get(Archive, archive.id)).course_id == course.id
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.id == archive.id))
+            await session.execute(
+                delete(Course).where(Course.id.in_([course.id, other.id]))
             )
-        assert exc.value.status_code == 403
-
-    async with session_maker() as session:
-        await session.execute(delete(Archive).where(Archive.id == archive.id))
-        await session.execute(delete(Course).where(Course.id == course.id))
-        await session.commit()
+            await session.commit()
 
 
 @pytest.mark.asyncio

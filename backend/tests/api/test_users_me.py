@@ -107,3 +107,37 @@ async def test_update_my_nickname_404_when_user_missing(
         assert response.status_code == 404
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_get_me_reads_the_signed_in_user_once(client, make_user, session_maker):
+    from sqlalchemy import event
+
+    user = await make_user(nickname="Once")
+    login = await client.post(
+        "/auth/login", data={"username": user.name, "password": user.password}
+    )
+    token = login.json()["access_token"]
+
+    user_selects = []
+
+    def count_user_selects(_conn, _cursor, statement, *_args):
+        if (
+            statement.lstrip().upper().startswith("SELECT")
+            and "FROM users" in statement
+        ):
+            user_selects.append(statement)
+
+    engine = session_maker.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", count_user_selects)
+    try:
+        response = await client.get(
+            "/users/me", headers={"Authorization": f"Bearer {token}"}
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", count_user_selects)
+
+    assert response.status_code == 200
+    assert response.json()["id"] == user.id
+    # Authentication loads the row; the endpoint reuses it
+    assert len(user_selects) == 1

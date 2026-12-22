@@ -204,22 +204,6 @@ async def test_delete_user_not_found(client):
 
 
 @pytest.mark.asyncio
-async def test_get_users_direct_requires_admin(session_maker):
-    async with session_maker() as session:
-        with pytest.raises(HTTPException) as exc:
-            await get_users(
-                page=1,
-                page_size=10,
-                search=None,
-                is_admin=None,
-                sort="name",
-                current_user=UserRoles(user_id=1, is_admin=False),
-                db=session,
-            )
-        assert exc.value.status_code == 403
-
-
-@pytest.mark.asyncio
 async def test_get_users_direct_returns_users(session_maker):
     async with session_maker() as session:
         user = User(
@@ -446,11 +430,12 @@ async def test_update_user_direct_updates_fields(monkeypatch, session_maker):
 
 
 @pytest.mark.asyncio
-async def test_update_user_direct_requires_admin(session_maker):
+async def test_non_admin_cannot_change_users(client, session_maker):
+    suffix = uuid.uuid4().hex[:8]
     async with session_maker() as session:
         user = User(
-            name="update-requires-admin",
-            email="update-requires-admin@example.com",
+            name=f"requires-admin-{suffix}",
+            email=f"requires-admin-{suffix}@example.com",
             is_admin=False,
             is_local=True,
         )
@@ -458,29 +443,26 @@ async def test_update_user_direct_requires_admin(session_maker):
         await session.commit()
         await session.refresh(user)
 
-        with pytest.raises(HTTPException) as exc:
-            await update_user(
-                user_id=user.id,
-                user_data=UserUpdate(name="nope"),
-                current_user=UserRoles(user_id=2, is_admin=False),
-                db=session,
-            )
-        assert exc.value.status_code == 403
+    app.dependency_overrides[get_current_user] = lambda: UserRoles(
+        user_id=user.id + 1, is_admin=False
+    )
+    try:
+        responses = [
+            await client.put(f"{ADMIN_PATH}/{user.id}", json={"name": "nope"}),
+            await client.delete(f"{ADMIN_PATH}/{user.id}"),
+            await client.post(f"{ADMIN_PATH}/{user.id}/restore"),
+        ]
+        assert [r.status_code for r in responses] == [403, 403, 403]
 
-        await session.delete(user)
-        await session.commit()
-
-
-@pytest.mark.asyncio
-async def test_delete_user_direct_requires_admin(session_maker):
-    async with session_maker() as session:
-        with pytest.raises(HTTPException) as exc:
-            await delete_user(
-                user_id=1,
-                current_user=UserRoles(user_id=2, is_admin=False),
-                db=session,
-            )
-        assert exc.value.status_code == 403
+        async with session_maker() as session:
+            stored = await session.get(User, user.id)
+            assert stored.name == user.name
+            assert stored.deleted_at is None
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(User).where(User.id == user.id))
+            await session.commit()
 
 
 @pytest.mark.asyncio

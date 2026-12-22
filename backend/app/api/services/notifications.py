@@ -12,7 +12,7 @@ from app.models.models import (
     NotificationUpdate,
     UserRoles,
 )
-from app.utils.auth import get_current_user
+from app.utils.auth import require_admin
 
 router = APIRouter()
 
@@ -68,13 +68,8 @@ async def list_public_notifications(
 @router.get("/admin/notifications", response_model=list[NotificationRead])
 async def list_admin_notifications(
     db: AsyncSession = Depends(get_session),
-    current_user: UserRoles = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
 ):
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required"
-        )
-
     query = (
         select(Notification)
         .where(Notification.deleted_at.is_(None))
@@ -95,13 +90,8 @@ async def list_admin_notifications(
 async def create_notification(
     notification_data: NotificationCreate,
     db: AsyncSession = Depends(get_session),
-    current_user: UserRoles = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
 ):
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required"
-        )
-
     _check_time_window(notification_data.starts_at, notification_data.ends_at)
     notification = Notification(**notification_data.model_dump())
     now = datetime.now(UTC)
@@ -119,13 +109,8 @@ async def update_notification(
     notification_id: int,
     notification_data: NotificationUpdate,
     db: AsyncSession = Depends(get_session),
-    current_user: UserRoles = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
 ):
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required"
-        )
-
     result = await db.execute(
         select(Notification).where(
             Notification.id == notification_id, Notification.deleted_at.is_(None)
@@ -159,13 +144,8 @@ async def update_notification(
 async def delete_notification(
     notification_id: int,
     db: AsyncSession = Depends(get_session),
-    current_user: UserRoles = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
 ):
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required"
-        )
-
     result = await db.execute(
         select(Notification).where(
             Notification.id == notification_id, Notification.deleted_at.is_(None)

@@ -326,3 +326,16 @@ async def test_get_current_user_rejects_invalid_tokens(
         with pytest.raises(HTTPException) as exc:
             await auth_utils.get_current_user(token=credentials, db=session)
     assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_require_admin_lets_only_admins_through():
+    from app.models.models import UserRoles
+
+    admin = UserRoles(user_id=1, is_admin=True)
+    assert await auth_utils.require_admin(admin) is admin
+
+    with pytest.raises(HTTPException) as exc:
+        await auth_utils.require_admin(UserRoles(user_id=2, is_admin=False))
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "Admin access required"
