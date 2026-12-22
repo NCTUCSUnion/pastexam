@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -34,11 +35,16 @@ from app.models.models import (
     User,
     UserRoles,
 )
-from app.utils.auth import get_current_user, is_token_blacklisted, require_admin
+from app.utils.auth import (
+    get_active_user,
+    get_current_user,
+    is_token_blacklisted,
+    require_admin,
+)
 from app.utils.auth_ws import get_ws_token, get_ws_token_payload
 from app.utils.discussion_hub import discussion_hub
 from app.utils.names import find_course, require_name
-from app.utils.rate_limit import consume
+from app.utils.rate_limit import hit
 from app.utils.storage import presigned_get_url
 
 router = APIRouter()
@@ -46,13 +52,43 @@ router = APIRouter()
 DISCUSSION_MESSAGE_MAX_LENGTH = 200
 
 
-def _discussion_public_display_name(
-    *, user_id: int, nickname: str | None, name: str | None
-) -> str:
+def _discussion_public_display_name(*, nickname: str | None, name: str | None) -> str:
     nickname_norm = (nickname or "").strip()
     if nickname_norm:
         return nickname_norm
     return (name or "").strip()
+
+
+async def _get_course_or_404(
+    db: AsyncSession, course_id: int, detail: str = "Course not found"
+) -> Course:
+    course = (
+        await db.execute(
+            select(Course).where(Course.id == course_id, Course.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if not course:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+    return course
+
+
+async def _get_archive_or_404(
+    db: AsyncSession, course_id: int, archive_id: int
+) -> Archive:
+    archive = (
+        await db.execute(
+            select(Archive).where(
+                Archive.course_id == course_id,
+                Archive.id == archive_id,
+                Archive.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if not archive:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
+        )
+    return archive
 
 
 @router.get("", response_model=CoursesByCategory)
@@ -85,17 +121,7 @@ async def get_course_archives(
     """
     Get all archives for a specific course.
     """
-    course_query = select(Course).where(
-        Course.id == course_id, Course.deleted_at.is_(None)
-    )
-    result = await db.execute(course_query)
-    course = result.scalar_one_or_none()
-
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Course with id {course_id} not found",
-        )
+    await _get_course_or_404(db, course_id)
 
     query = (
         select(Archive)
@@ -123,22 +149,12 @@ async def get_archive_preview_url(
     """
     Get presigned URL for previewing an archive (30 minutes expiry)
     """
-    query = select(Archive).where(
-        Archive.course_id == course_id,
-        Archive.id == archive_id,
-        Archive.deleted_at.is_(None),
+    archive = await _get_archive_or_404(db, course_id, archive_id)
+
+    url = await asyncio.to_thread(
+        presigned_get_url, archive.object_name, expires=timedelta(minutes=30)
     )
-    result = await db.execute(query)
-    archive = result.scalar_one_or_none()
-
-    if not archive:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
-        )
-
-    return {
-        "url": presigned_get_url(archive.object_name, expires=timedelta(minutes=30))
-    }
+    return {"url": url}
 
 
 @router.get("/{course_id}/archives/{archive_id}/download")
@@ -152,18 +168,7 @@ async def get_archive_download_url(
     Get presigned URL for downloading an archive (1 hour expiry)
     This endpoint increments the download coun
     """
-    query = select(Archive).where(
-        Archive.course_id == course_id,
-        Archive.id == archive_id,
-        Archive.deleted_at.is_(None),
-    )
-    result = await db.execute(query)
-    archive = result.scalar_one_or_none()
-
-    if not archive:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
-        )
+    archive = await _get_archive_or_404(db, course_id, archive_id)
 
     # Increment in SQL so concurrent downloads are not lost
     await db.execute(
@@ -173,29 +178,10 @@ async def get_archive_download_url(
     )
     await db.commit()
 
-    return {"url": presigned_get_url(archive.object_name, expires=timedelta(hours=1))}
-
-
-async def _ensure_archive_exists_for_discussion(
-    course_id: int, archive_id: int, db: AsyncSession
-) -> Archive:
-    query = select(Archive).where(
-        Archive.course_id == course_id,
-        Archive.id == archive_id,
-        Archive.deleted_at.is_(None),
+    url = await asyncio.to_thread(
+        presigned_get_url, archive.object_name, expires=timedelta(hours=1)
     )
-    archive = (await db.execute(query)).scalar_one_or_none()
-    if not archive:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
-        )
-    return archive
-
-
-async def _get_active_user(user_id: int, db: AsyncSession) -> User | None:
-    return await db.scalar(
-        select(User).where(User.id == user_id, User.deleted_at.is_(None))
-    )
+    return {"url": url}
 
 
 async def _fetch_archive_discussion_messages(
@@ -229,7 +215,7 @@ async def _fetch_archive_discussion_messages(
             archive_id=msg.archive_id,
             user_id=msg.user_id,
             user_name=_discussion_public_display_name(
-                user_id=msg.user_id, nickname=nickname, name=user_name
+                nickname=nickname, name=user_name
             ),
             content=msg.content,
             created_at=msg.created_at,
@@ -250,7 +236,7 @@ async def list_archive_discussion_messages(
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
-    await _ensure_archive_exists_for_discussion(course_id, archive_id, db)
+    await _get_archive_or_404(db, course_id, archive_id)
     return await _fetch_archive_discussion_messages(
         archive_id,
         db,
@@ -284,11 +270,11 @@ async def archive_discussion_ws(
     exp_ts = float(exp) if exp is not None else None
 
     async with db_session.AsyncSessionLocal() as db:
-        if not await _get_active_user(user_id, db):
+        if not await get_active_user(db, user_id):
             await websocket.close(code=4401)
             return
         try:
-            await _ensure_archive_exists_for_discussion(course_id, archive_id, db)
+            await _get_archive_or_404(db, course_id, archive_id)
         except HTTPException:
             await websocket.close(code=1008)
             return
@@ -342,7 +328,7 @@ async def archive_discussion_ws(
                 await websocket.close(code=4401)
                 return
 
-            retry_after = await consume(
+            retry_after = await hit(
                 f"discussion:{user_id}",
                 settings.DISCUSSION_MESSAGE_LIMIT_PER_MINUTE,
                 60,
@@ -360,7 +346,7 @@ async def archive_discussion_ws(
                 continue
 
             async with db_session.AsyncSessionLocal() as db:
-                user = await _get_active_user(user_id, db)
+                user = await get_active_user(db, user_id)
                 if not user:
                     await websocket.close(code=4401)
                     return
@@ -382,7 +368,7 @@ async def archive_discussion_ws(
                         archive_id=message.archive_id,
                         user_id=message.user_id,
                         user_name=_discussion_public_display_name(
-                            user_id=user.id, nickname=user.nickname, name=user.name
+                            nickname=user.nickname, name=user.name
                         ),
                         content=message.content,
                         created_at=message.created_at,
@@ -404,7 +390,7 @@ async def delete_archive_discussion_message(
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
-    await _ensure_archive_exists_for_discussion(course_id, archive_id, db)
+    await _get_archive_or_404(db, course_id, archive_id)
 
     message = (
         await db.execute(
@@ -433,7 +419,7 @@ async def delete_archive_discussion_message(
     return {"success": True}
 
 
-@router.patch("/{course_id}/archives/{archive_id}")
+@router.patch("/{course_id}/archives/{archive_id}", response_model=ArchiveRead)
 async def update_archive(
     course_id: int,
     archive_id: int,
@@ -448,18 +434,7 @@ async def update_archive(
     """
     Update archive information. Only admins can update archives.
     """
-    query = select(Archive).where(
-        Archive.course_id == course_id,
-        Archive.id == archive_id,
-        Archive.deleted_at.is_(None),
-    )
-    result = await db.execute(query)
-    archive = result.scalar_one_or_none()
-
-    if not archive:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
-        )
+    archive = await _get_archive_or_404(db, course_id, archive_id)
 
     if name is not None:
         archive.name = require_name(name, "Archive name")
@@ -477,7 +452,10 @@ async def update_archive(
     await db.commit()
     await db.refresh(archive)
 
-    return archive
+    # Like the archive list: the uploader is only told whether it is them
+    return ArchiveRead.model_validate(archive).model_copy(
+        update={"is_mine": archive.uploader_id == current_user.user_id}
+    )
 
 
 @router.patch("/{course_id}/archives/{archive_id}/course")
@@ -493,18 +471,7 @@ async def update_archive_course(
     Supports both transferring to existing course by ID or creating new
     course by name and category.
     """
-    archive_query = select(Archive).where(
-        Archive.course_id == course_id,
-        Archive.id == archive_id,
-        Archive.deleted_at.is_(None),
-    )
-    archive_result = await db.execute(archive_query)
-    archive = archive_result.scalar_one_or_none()
-
-    if not archive:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
-        )
+    archive = await _get_archive_or_404(db, course_id, archive_id)
 
     # Determine target course
     new_course = None
@@ -518,16 +485,9 @@ async def update_archive_course(
             )
 
         # Transfer to existing course by ID
-        new_course_query = select(Course).where(
-            Course.id == course_update.course_id, Course.deleted_at.is_(None)
+        new_course = await _get_course_or_404(
+            db, course_update.course_id, detail="Target course not found"
         )
-        new_course_result = await db.execute(new_course_query)
-        new_course = new_course_result.scalar_one_or_none()
-
-        if not new_course:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Target course not found"
-            )
     elif course_update.course_name and course_update.course_category:
         # Transfer to course by name and category, create if not exists
         course_name = require_name(course_update.course_name, "Course name")
@@ -542,7 +502,9 @@ async def update_archive_course(
                 )
         else:
             # Flush only to get an id; the course is committed together with the move
-            new_course = Course(name=course_name, category=course_update.course_category)
+            new_course = Course(
+                name=course_name, category=course_update.course_category
+            )
             db.add(new_course)
             await db.flush()
     else:
@@ -579,18 +541,7 @@ async def delete_archive(
     Soft delete an archive. Users can only delete their own uploads.
     Admins can delete any archive.
     """
-    query = select(Archive).where(
-        Archive.course_id == course_id,
-        Archive.id == archive_id,
-        Archive.deleted_at.is_(None),
-    )
-    result = await db.execute(query)
-    archive = result.scalar_one_or_none()
-
-    if not archive:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
-        )
+    archive = await _get_archive_or_404(db, course_id, archive_id)
 
     if not current_user.is_admin and archive.uploader_id != current_user.user_id:
         raise HTTPException(
@@ -639,14 +590,7 @@ async def update_course(
     """
     Update a course. Only admins can update courses.
     """
-    query = select(Course).where(Course.id == course_id, Course.deleted_at.is_(None))
-    result = await db.execute(query)
-    course = result.scalar_one_or_none()
-
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Course not found"
-        )
+    course = await _get_course_or_404(db, course_id)
 
     if course_data.name is not None:
         course_data.name = require_name(course_data.name, "Course name")
@@ -688,37 +632,26 @@ async def delete_course(
     Delete a course. Only admins can delete courses.
     This will also soft delete all associated archives.
     """
-    query = select(Course).where(Course.id == course_id, Course.deleted_at.is_(None))
-    result = await db.execute(query)
-    course = result.scalar_one_or_none()
-
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Course not found"
-        )
-
-    archives_query = select(Archive).where(
-        Archive.course_id == course_id, Archive.deleted_at.is_(None)
-    )
-    archives_result = await db.execute(archives_query)
-    archives = archives_result.scalars().all()
+    course = await _get_course_or_404(db, course_id)
 
     # Soft delete all associated archives and the course
     current_time = datetime.now(UTC)
-    for archive in archives:
-        archive.deleted_at = current_time
-
-    # Soft delete the course
+    result = await db.execute(
+        update(Archive)
+        .where(Archive.course_id == course_id, Archive.deleted_at.is_(None))
+        .values(deleted_at=current_time)
+    )
+    deleted_archives = result.rowcount
     course.deleted_at = current_time
 
     await db.commit()
 
     return {
         "message": (
-            f"Course '{course.name}' and {len(archives)} associated "
+            f"Course '{course.name}' and {deleted_archives} associated "
             f"archives deleted successfully"
         ),
-        "deleted_archives": len(archives),
+        "deleted_archives": deleted_archives,
     }
 
 

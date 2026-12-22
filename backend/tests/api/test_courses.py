@@ -305,6 +305,10 @@ async def test_admin_update_archive_changes_fields(
         assert body["archive_type"] == ArchiveType.MIDTERM.value
         assert body["has_answers"] is True
         assert body["academic_year"] == 2025
+        # Same shape as the archive list: no uploader id or storage path
+        assert body["is_mine"] is True
+        assert "uploader_id" not in body
+        assert "object_name" not in body
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         async with session_maker() as session:
@@ -314,6 +318,40 @@ async def test_admin_update_archive_changes_fields(
             await session.execute(
                 delete(Course).where(Course.id == course.id)
             )
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_delete_course_soft_deletes_its_archives(
+    client: AsyncClient, session_maker, make_user
+):
+    admin = await make_user(is_admin=True)
+    course = await _create_course(session_maker)
+    live = [
+        await _create_archive(session_maker, course_id=course.id, uploader_id=admin.id)
+        for _ in range(2)
+    ]
+    already_deleted = await _create_archive(
+        session_maker, course_id=course.id, uploader_id=admin.id, deleted=True
+    )
+
+    app.dependency_overrides[get_current_user] = _override_user(admin)
+    try:
+        response = await client.delete(f"/courses/admin/courses/{course.id}")
+        assert response.status_code == 200
+        assert response.json()["deleted_archives"] == 2
+
+        async with session_maker() as session:
+            for archive in live:
+                assert (await session.get(Archive, archive.id)).deleted_at is not None
+            # An earlier deletion keeps its own time
+            earlier = await session.get(Archive, already_deleted.id)
+            assert earlier.deleted_at == already_deleted.deleted_at
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.course_id == course.id))
+            await session.execute(delete(Course).where(Course.id == course.id))
             await session.commit()
 
 
