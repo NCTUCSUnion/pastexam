@@ -1,6 +1,7 @@
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
@@ -23,14 +24,16 @@ from app.models.models import (
     Archive,
     ArchiveDiscussionMessage,
     ArchiveDiscussionMessageRead,
+    ArchiveEditResult,
     ArchiveRead,
     ArchiveType,
-    ArchiveUpdateCourse,
     Course,
+    CourseCategory,
     CourseCreate,
     CourseInfo,
     CourseRead,
     CoursesByCategory,
+    CourseSummary,
     CourseUpdate,
     User,
     UserRoles,
@@ -147,13 +150,11 @@ async def get_archive_preview_url(
     db: AsyncSession = Depends(get_session),
 ):
     """
-    Get presigned URL for previewing an archive (30 minutes expiry)
+    Get a presigned URL for previewing an archive
     """
     archive = await _get_archive_or_404(db, course_id, archive_id)
 
-    url = await asyncio.to_thread(
-        presigned_get_url, archive.object_name, expires=timedelta(minutes=30)
-    )
+    url = await asyncio.to_thread(presigned_get_url, archive.object_name)
     return {"url": url}
 
 
@@ -165,10 +166,31 @@ async def get_archive_download_url(
     db: AsyncSession = Depends(get_session),
 ):
     """
-    Get presigned URL for downloading an archive (1 hour expiry)
-    This endpoint increments the download coun
+    Get a presigned URL that makes the browser save the archive, and count the
+    download. The preview downloads the PDF it already loaded and calls this only
+    to count it.
     """
-    archive = await _get_archive_or_404(db, course_id, archive_id)
+    row = (
+        await db.execute(
+            select(Archive, Course.name)
+            .join(Course, Course.id == Archive.course_id)
+            .where(
+                Archive.course_id == course_id,
+                Archive.id == archive_id,
+                Archive.deleted_at.is_(None),
+            )
+        )
+    ).one_or_none()
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
+        )
+    archive, course_name = row
+    object_name = archive.object_name
+    # The name the site gave the file when it saved it itself
+    download_name = (
+        f"{archive.academic_year}_{course_name}_{archive.professor}_{archive.name}.pdf"
+    )
 
     # Increment in SQL so concurrent downloads are not lost
     await db.execute(
@@ -179,7 +201,7 @@ async def get_archive_download_url(
     await db.commit()
 
     url = await asyncio.to_thread(
-        presigned_get_url, archive.object_name, expires=timedelta(hours=1)
+        presigned_get_url, object_name, download_name=download_name
     )
     return {"url": url}
 
@@ -419,20 +441,70 @@ async def delete_archive_discussion_message(
     return {"success": True}
 
 
-@router.patch("/{course_id}/archives/{archive_id}", response_model=ArchiveRead)
+async def _resolve_target_course(
+    db: AsyncSession,
+    current_course_id: int,
+    target_course_id: int | None,
+    target_course_name: str | None,
+    target_course_category: CourseCategory | None,
+) -> tuple[Course, bool]:
+    """The course to move an archive to, created when named but missing.
+
+    Returns the course and whether it was created (flushed, not yet committed).
+    """
+    same_course = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Cannot transfer archive to the same course",
+    )
+    if target_course_id:
+        if target_course_id == current_course_id:
+            raise same_course
+        course = await _get_course_or_404(
+            db, target_course_id, detail="Target course not found"
+        )
+        return course, False
+
+    if not (target_course_name and target_course_category):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Either target_course_id or both target_course_name and "
+                "target_course_category must be provided"
+            ),
+        )
+    course_name = require_name(target_course_name, "Course name")
+    course = await find_course(db, course_name, target_course_category)
+    if course:
+        if course.id == current_course_id:
+            raise same_course
+        return course, False
+
+    # Flush only to get an id; the course is committed together with the edit
+    course = Course(name=course_name, category=target_course_category)
+    db.add(course)
+    await db.flush()
+    return course, True
+
+
+@router.patch("/{course_id}/archives/{archive_id}", response_model=ArchiveEditResult)
 async def update_archive(
     course_id: int,
     archive_id: int,
-    name: str = Form(None),
-    professor: str = Form(None),
-    archive_type: ArchiveType = Form(None),
-    has_answers: bool = Form(None),
-    academic_year: int = Form(None),
+    name: Annotated[str | None, Form()] = None,
+    professor: Annotated[str | None, Form()] = None,
+    archive_type: Annotated[ArchiveType | None, Form()] = None,
+    has_answers: Annotated[bool | None, Form()] = None,
+    academic_year: Annotated[int | None, Form()] = None,
+    target_course_id: Annotated[int | None, Form()] = None,
+    target_course_name: Annotated[str | None, Form()] = None,
+    target_course_category: Annotated[CourseCategory | None, Form()] = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
-    Update archive information. Only admins can update archives.
+    Update an archive's details and optionally move it to another course (by id,
+    or by name and category, created if missing), all in one transaction.
+    Only admins can update archives.
     """
     archive = await _get_archive_or_404(db, course_id, archive_id)
 
@@ -447,87 +519,28 @@ async def update_archive(
     if academic_year is not None:
         archive.academic_year = academic_year
 
+    course_created = False
+    if target_course_id or target_course_name or target_course_category:
+        course, course_created = await _resolve_target_course(
+            db, course_id, target_course_id, target_course_name, target_course_category
+        )
+        archive.course_id = course.id
+    else:
+        course = await _get_course_or_404(db, course_id)
+    course_summary = CourseSummary.model_validate(course)
+
     archive.updated_at = datetime.now(UTC)
 
     await db.commit()
     await db.refresh(archive)
 
     # Like the archive list: the uploader is only told whether it is them
-    return ArchiveRead.model_validate(archive).model_copy(
-        update={"is_mine": archive.uploader_id == current_user.user_id}
+    return ArchiveEditResult(
+        **ArchiveRead.model_validate(archive).model_dump(exclude={"is_mine"}),
+        is_mine=archive.uploader_id == current_user.user_id,
+        course=course_summary,
+        course_created=course_created,
     )
-
-
-@router.patch("/{course_id}/archives/{archive_id}/course")
-async def update_archive_course(
-    course_id: int,
-    archive_id: int,
-    course_update: ArchiveUpdateCourse,
-    current_user: UserRoles = Depends(require_admin),
-    db: AsyncSession = Depends(get_session),
-):
-    """
-    Update archive's course. Only admins can change archive's course.
-    Supports both transferring to existing course by ID or creating new
-    course by name and category.
-    """
-    archive = await _get_archive_or_404(db, course_id, archive_id)
-
-    # Determine target course
-    new_course = None
-
-    if course_update.course_id:
-        # Check if trying to transfer to the same course
-        if course_update.course_id == course_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot transfer archive to the same course",
-            )
-
-        # Transfer to existing course by ID
-        new_course = await _get_course_or_404(
-            db, course_update.course_id, detail="Target course not found"
-        )
-    elif course_update.course_name and course_update.course_category:
-        # Transfer to course by name and category, create if not exists
-        course_name = require_name(course_update.course_name, "Course name")
-        new_course = await find_course(db, course_name, course_update.course_category)
-
-        if new_course:
-            # Check if trying to transfer to the same course
-            if new_course.id == course_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Cannot transfer archive to the same course",
-                )
-        else:
-            # Flush only to get an id; the course is committed together with the move
-            new_course = Course(
-                name=course_name, category=course_update.course_category
-            )
-            db.add(new_course)
-            await db.flush()
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Either course_id or both course_name and course_category "
-                "must be provided"
-            ),
-        )
-
-    archive.course_id = new_course.id
-    archive.updated_at = datetime.now(UTC)
-
-    await db.commit()
-    await db.refresh(archive)
-
-    return {
-        "message": f"Archive moved to course '{new_course.name}'",
-        "archive_id": archive.id,
-        "old_course_id": course_id,
-        "new_course_id": new_course.id,
-    }
 
 
 @router.delete("/{course_id}/archives/{archive_id}")

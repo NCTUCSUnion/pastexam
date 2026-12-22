@@ -6,15 +6,11 @@ import EditArchiveDialog from '@/components/EditArchiveDialog.vue'
 const trackEventMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 const updateArchiveMock = vi.hoisted(() => vi.fn())
-const updateArchiveCourseMock = vi.hoisted(() => vi.fn())
-const updateArchiveCourseByCategoryAndNameMock = vi.hoisted(() => vi.fn())
 const toastAddMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api', () => ({
   archiveService: {
     updateArchive: updateArchiveMock,
-    updateArchiveCourse: updateArchiveCourseMock,
-    updateArchiveCourseByCategoryAndName: updateArchiveCourseByCategoryAndNameMock,
   },
 }))
 
@@ -42,6 +38,13 @@ const archive = {
   type: 'midterm',
   professor: 'Prof. Chen',
   hasAnswers: true,
+}
+
+const savedArchive = {
+  id: 'a1',
+  name: 'Midterm',
+  course: { id: 'c2', name: 'Linear Algebra', category: 'freshman' },
+  course_created: false,
 }
 
 const slotDiv = { template: '<div><slot /></div>' }
@@ -80,9 +83,7 @@ describe('EditArchiveDialog', () => {
 
   beforeEach(() => {
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    updateArchiveMock.mockResolvedValue()
-    updateArchiveCourseMock.mockResolvedValue()
-    updateArchiveCourseByCategoryAndNameMock.mockResolvedValue()
+    updateArchiveMock.mockResolvedValue({ data: savedArchive })
     isUnauthorizedErrorMock.mockReturnValue(false)
   })
 
@@ -107,8 +108,8 @@ describe('EditArchiveDialog', () => {
     expect(wrapper.vm.availableEditProfessors).toHaveLength(2)
   })
 
-  it('saves, transfers and refreshes before closing', async () => {
-    const refresh = vi.fn(() => Promise.resolve())
+  it('saves details and the transfer in one request', async () => {
+    const refresh = vi.fn()
     const wrapper = mountDialog({ refresh })
     const vm = wrapper.vm
 
@@ -118,9 +119,14 @@ describe('EditArchiveDialog', () => {
     await flushPromises()
     vm.editForm.targetCourseId = 'c2'
     await vm.handleEdit()
-    expect(updateArchiveMock).toHaveBeenCalledWith('c1', 'a1', expect.any(Object))
-    expect(updateArchiveCourseMock).toHaveBeenCalledWith('c1', 'a1', 'c2')
-    expect(refresh).toHaveBeenCalledWith({ transferred: true })
+    expect(updateArchiveMock).toHaveBeenCalledTimes(1)
+    expect(updateArchiveMock).toHaveBeenCalledWith(
+      'c1',
+      'a1',
+      expect.objectContaining({ name: archive.name, target_course_id: 'c2' })
+    )
+    // The page updates its list from the saved archive instead of reloading it
+    expect(refresh).toHaveBeenCalledWith(savedArchive)
     expect(wrapper.emitted('update:visible')?.at(-1)).toEqual([false])
     expect(toastAddMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ detail: '考古題已更新並轉移到新課程' })
@@ -134,12 +140,14 @@ describe('EditArchiveDialog', () => {
     vm.editForm.targetCourse = 'New Course'
     vm.editForm.targetCourseId = null
     await vm.handleEdit()
-    expect(updateArchiveCourseByCategoryAndNameMock).toHaveBeenCalledWith(
-      'c1',
-      'a1',
-      'New Course',
-      'freshman'
+    const changes = updateArchiveMock.mock.calls.at(-1)[2]
+    expect(changes).toEqual(
+      expect.objectContaining({
+        target_course_name: 'New Course',
+        target_course_category: 'freshman',
+      })
     )
+    expect(changes).not.toHaveProperty('target_course_id')
   })
 
   it('does not claim a transfer without a target', async () => {
@@ -151,8 +159,10 @@ describe('EditArchiveDialog', () => {
     await flushPromises()
     expect(vm.hasTransferTarget).toBe(false)
     await vm.handleEdit()
-    expect(updateArchiveCourseMock).not.toHaveBeenCalled()
-    expect(refresh).toHaveBeenCalledWith({ transferred: false })
+    const changes = updateArchiveMock.mock.calls.at(-1)[2]
+    expect(changes).not.toHaveProperty('target_course_id')
+    expect(changes).not.toHaveProperty('target_course_name')
+    expect(refresh).toHaveBeenCalledWith(savedArchive)
     expect(toastAddMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ detail: '考古題資訊已更新' })
     )

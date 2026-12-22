@@ -519,11 +519,24 @@ function handlePdfLoaded() {
   emit('load')
 }
 
+// The bytes of the PDF shown, or null when none has loaded, so the parent can save
+// them instead of downloading the file a second time
+async function getPdfBytes() {
+  const task = pdf.value
+  if (!task || pdfError.value) return null
+  const document = await task.promise
+  return document.getData()
+}
+
 function handleDownload() {
   downloading.value = true
-  emit('download', () => {
-    downloading.value = false
-  })
+  emit(
+    'download',
+    () => {
+      downloading.value = false
+    },
+    getPdfBytes
+  )
 }
 </script>
 

@@ -83,21 +83,17 @@ describe('API service wrappers', () => {
     archiveService.deleteArchive('course-1', 'arch-1')
     expect(deleteMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1')
 
-    archiveService.updateArchive('course-1', 'arch-1', { name: 'Exam' })
-    expect(patchMock).toHaveBeenCalledWith(
-      '/courses/course-1/archives/arch-1',
-      expect.any(FormData)
-    )
-
-    archiveService.updateArchiveCourse('course-1', 'arch-1', 'course-2')
-    expect(patchMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/course', {
-      course_id: 'course-2',
+    archiveService.updateArchive('course-1', 'arch-1', {
+      name: 'Exam',
+      academic_year: null,
+      target_course_id: 'course-2',
     })
-
-    archiveService.updateArchiveCourseByCategoryAndName('course-1', 'arch-1', 'Linear', 'freshman')
-    expect(patchMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/course', {
-      course_name: 'Linear',
-      course_category: 'freshman',
+    const [url, body] = patchMock.mock.calls.at(-1)
+    expect(url).toBe('/courses/course-1/archives/arch-1')
+    // Details and the move go together; missing values are left out, not sent as "null"
+    expect(Object.fromEntries(body.entries())).toEqual({
+      name: 'Exam',
+      target_course_id: 'course-2',
     })
   })
 

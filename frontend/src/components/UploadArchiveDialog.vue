@@ -576,10 +576,10 @@ const handleUpload = async () => {
     const year = new Date(form.value.academicYear).getFullYear()
     formData.append('academic_year', year)
 
-    await archiveService.uploadArchive(formData)
+    const { data: uploaded } = await archiveService.uploadArchive(formData)
 
     emit('update:modelValue', false)
-    emit('upload-success')
+    emit('upload-success', uploaded)
 
     toast.add({
       severity: 'success',

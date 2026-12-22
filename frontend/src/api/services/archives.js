@@ -21,24 +21,14 @@ export const archiveService = {
     return api.delete(`/courses/${courseId}/archives/${archiveId}`)
   },
 
+  // `data` may include target_course_id, or target_course_name with
+  // target_course_category, to also move the archive in the same request
   updateArchive(courseId, archiveId, data) {
     const formData = new FormData()
     Object.entries(data).forEach(([key, value]) => {
-      formData.append(key, value)
+      // FormData would send a missing value as the text "null"
+      if (value !== null && value !== undefined) formData.append(key, value)
     })
     return api.patch(`/courses/${courseId}/archives/${archiveId}`, formData)
-  },
-
-  updateArchiveCourse(courseId, archiveId, newCourseId) {
-    return api.patch(`/courses/${courseId}/archives/${archiveId}/course`, {
-      course_id: newCourseId,
-    })
-  },
-
-  updateArchiveCourseByCategoryAndName(courseId, archiveId, courseName, courseCategory) {
-    return api.patch(`/courses/${courseId}/archives/${archiveId}/course`, {
-      course_name: courseName,
-      course_category: courseCategory,
-    })
   },
 }

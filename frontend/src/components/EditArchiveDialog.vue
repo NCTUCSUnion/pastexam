@@ -232,35 +232,28 @@ const handleEdit = async () => {
     editLoading.value = true
     const courseId = props.courseId
 
-    await archiveService.updateArchive(courseId, editForm.value.id, {
+    // Details and an optional move to another course are saved together
+    const changes = {
       name: editForm.value.name,
       professor: editForm.value.professor,
       archive_type: editForm.value.type,
       has_answers: editForm.value.hasAnswers,
       academic_year: editForm.value.academicYear ? editForm.value.academicYear.getFullYear() : null,
-    })
-
+    }
     let transferred = false
     if (editForm.value.shouldTransfer && editForm.value.targetCategory) {
       if (editForm.value.targetCourseId) {
-        // Transfer to existing course
-        await archiveService.updateArchiveCourse(
-          courseId,
-          editForm.value.id,
-          editForm.value.targetCourseId
-        )
+        changes.target_course_id = editForm.value.targetCourseId
         transferred = true
       } else if (editForm.value.targetCourse) {
-        // Transfer to new course (create if not exists)
-        await archiveService.updateArchiveCourseByCategoryAndName(
-          courseId,
-          editForm.value.id,
-          editForm.value.targetCourse,
-          editForm.value.targetCategory
-        )
+        // Moved to the course with this name, created if missing
+        changes.target_course_name = editForm.value.targetCourse
+        changes.target_course_category = editForm.value.targetCategory
         transferred = true
       }
     }
+
+    const { data: saved } = await archiveService.updateArchive(courseId, editForm.value.id, changes)
 
     trackEvent(EVENTS.EDIT_ARCHIVE, {
       action: 'submit',
@@ -268,7 +261,7 @@ const handleEdit = async () => {
       targetCategory: transferred ? editForm.value.targetCategory : null,
     })
 
-    await props.refresh?.({ transferred })
+    props.refresh?.(saved)
 
     closeDialog()
 

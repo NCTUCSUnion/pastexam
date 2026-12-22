@@ -284,6 +284,14 @@ class CourseInfo(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CourseSummary(BaseModel):
+    id: int
+    name: str
+    category: CourseCategory
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class CoursesByCategory(BaseModel):
     freshman: list[CourseInfo] = []
     sophomore: list[CourseInfo] = []
@@ -309,6 +317,12 @@ class ArchiveRead(BaseModel):
     download_count: int = 0
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ArchiveEditResult(ArchiveRead):
+    # The course the archive is in after the edit
+    course: CourseSummary
+    course_created: bool = False
 
 
 class ArchiveDiscussionMessageRead(BaseModel):
@@ -340,10 +354,6 @@ class CourseRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class ArchiveUpdateCourse(BaseModel):
-    course_id: int | None = None
-    course_name: str | None = None
-    course_category: CourseCategory | None = None
 
 
 # AI Exam related models
