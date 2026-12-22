@@ -15,7 +15,9 @@ import subprocess
 
 def run_alembic(args):
     """Run alembic command with proper environment"""
-    cmd = ["uv", "run", "alembic"] + args
+    # The interpreter running this script (uv run ...) already has alembic; a nested
+    # `uv run` would sync the environment again
+    cmd = [sys.executable, "-m", "alembic"] + args
     try:
         result = subprocess.run(cmd, check=True, capture_output=True, text=True)
         print(result.stdout)
