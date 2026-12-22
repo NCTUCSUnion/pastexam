@@ -757,11 +757,6 @@ describe('Navbar methods', () => {
     const baseData = Navbar.data ? Navbar.data.call({}) : {}
     const globalConfig = {
       stubs: {
-        Menubar: {
-          name: 'MenubarStub',
-          template:
-            '<div class="menubar"><slot name="start"></slot><slot></slot><slot name="end"></slot></div>',
-        },
         Button: {
           name: 'ButtonStub',
           props: ['icon', 'label', 'ariaLabel'],

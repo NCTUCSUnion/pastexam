@@ -1,7 +1,7 @@
 <template>
   <div class="card">
-    <Menubar :model="menuItems">
-      <template #start>
+    <header class="app-header">
+      <div class="app-header-start">
         <Button
           v-if="$route.path === '/archive'"
           :icon="'pi pi-bars'"
@@ -26,8 +26,8 @@
           />
           交大資工考古題系統
         </span>
-      </template>
-      <template #end>
+      </div>
+      <div class="app-header-end">
         <div class="flex align-items-center gap-2">
           <div class="hidden md:flex align-items-center gap-2">
             <span
@@ -98,8 +98,8 @@
           />
         </div>
         <Menu ref="moreActionsMenu" :model="moreActions" :popup="true" />
-      </template>
-    </Menubar>
+      </div>
+    </header>
 
     <NotificationModal
       v-if="isAuthenticated && pendingNotification"
@@ -253,15 +253,6 @@ export default {
       immediate: true,
       handler() {
         this.checkAuthentication()
-        this.$nextTick(() => {
-          const focusedElements = document.querySelectorAll(
-            '.p-menubar .p-menuitem-content, .p-menubar .p-menuitem-link, .p-menubar .p-focus, .p-menubar .p-highlight'
-          )
-          focusedElements.forEach((el) => {
-            el.blur()
-            el.classList.remove('p-focus', 'p-highlight')
-          })
-        })
       },
     },
     loginVisible: {
@@ -749,10 +740,6 @@ export default {
       return this.viewportWidth >= 768
     },
 
-    menuItems() {
-      return []
-    },
-
     pendingNotification() {
       return this.notificationStore.latestUnseenNotification?.value || null
     },
@@ -846,87 +833,40 @@ export default {
   margin: auto 0;
 }
 
-:deep(.p-menubar-end) > div {
+/* Plain header with the look of the PrimeVue Menubar it replaces */
+.app-header {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0.5rem 1rem;
+  gap: 0.5rem;
+  background: var(--p-content-background);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: var(--p-content-border-radius);
+  color: var(--p-content-color);
+  line-height: var(--p-typography-line-height);
+}
+
+.app-header-start {
+  display: flex;
+  align-items: center;
+}
+
+.app-header-end {
+  margin-left: auto;
+  align-self: center;
+}
+
+.app-header-end > div {
   display: flex;
   align-items: center;
   height: 100%;
 }
 
-:deep(.p-menubar) {
-  width: 100%;
-  padding: 0.5rem 1rem;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content:hover) {
-  background: var(--highlight-bg) !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content:focus) {
-  outline: none !important;
-  box-shadow: none !important;
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content:active) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content.p-focus) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem-link) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem-link:focus) {
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-:deep(.p-menubar .p-menuitem) {
-  outline: none !important;
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menuitem:focus) {
-  background: transparent !important;
-  outline: none !important;
-}
-
-:deep(.p-menubar .p-menuitem:focus-visible) {
+/* Kept from the Menubar styles: focused header buttons show no background or focus ring */
+.app-header :deep(*:focus) {
   background: transparent !important;
   outline: none !important;
   box-shadow: none !important;
-}
-
-:deep(.p-menubar .p-menuitem.p-focus) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menuitem.p-highlight) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar) {
-  outline: none;
-}
-
-:deep(.p-menubar *:focus) {
-  background: transparent !important;
-  outline: none !important;
-  box-shadow: none !important;
-}
-
-:deep(.p-menubar *.p-focus) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar *.p-highlight) {
-  background: transparent !important;
 }
 </style>

@@ -185,66 +185,81 @@
                 >
                   <AccordionHeader>{{ group.year }} 年</AccordionHeader>
                   <AccordionContent>
-                    <DataTable :value="group.list">
-                      <Column header="教授" field="professor" style="width: 10%"></Column>
-                      <Column header="類型" style="width: 10%">
-                        <template #body="{ data }">
-                          <Tag :severity="archiveTypeConfig[data.type]?.severity || 'secondary'">
-                            {{ archiveTypeConfig[data.type]?.name || data.type }}
-                          </Tag>
-                        </template>
-                      </Column>
-                      <Column header="考試名稱" field="name" style="width: 15%"></Column>
-                      <Column header="解答" style="width: 10%">
-                        <template #body="{ data }">
-                          <Tag :severity="data.hasAnswers ? 'info' : 'secondary'">
-                            {{ data.hasAnswers ? '附解答' : '僅題目' }}
-                          </Tag>
-                        </template>
-                      </Column>
-                      <Column header="下載次數" style="width: 10%">
-                        <template #body="{ data }">
-                          <span>{{ formatDownloadCount(data.downloadCount) }}</span>
-                        </template>
-                      </Column>
-                      <Column header="操作" style="width: 35%">
-                        <template #body="{ data }">
-                          <div class="flex gap-2.5">
-                            <Button
-                              icon="pi pi-eye"
-                              @click="previewArchive(data)"
-                              size="small"
-                              severity="secondary"
-                              label="預覽"
-                            />
-                            <Button
-                              icon="pi pi-download"
-                              @click="downloadArchive(data)"
-                              size="small"
-                              severity="success"
-                              label="下載"
-                              :loading="downloadingId === data.id"
-                            />
-                            <Button
-                              v-if="canEditArchive(data)"
-                              icon="pi pi-pencil"
-                              @click="openEditDialog(data)"
-                              size="small"
-                              severity="warning"
-                              label="編輯"
-                            />
-                            <Button
-                              v-if="canDeleteArchive(data)"
-                              icon="pi pi-trash"
-                              @click="confirmDelete(data)"
-                              size="small"
-                              severity="danger"
-                              label="刪除"
-                            />
-                          </div>
-                        </template>
-                      </Column>
-                    </DataTable>
+                    <div class="archive-table">
+                      <div class="archive-table-container">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th
+                                v-for="column in ARCHIVE_COLUMNS"
+                                :key="column.label"
+                                :style="{ width: column.width }"
+                              >
+                                <div class="archive-table-header-content">
+                                  <span class="archive-table-column-title">{{ column.label }}</span>
+                                </div>
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr v-for="data in group.list" :key="data.id">
+                              <td style="width: 10%">{{ data.professor }}</td>
+                              <td style="width: 10%">
+                                <Tag
+                                  :severity="archiveTypeConfig[data.type]?.severity || 'secondary'"
+                                >
+                                  {{ archiveTypeConfig[data.type]?.name || data.type }}
+                                </Tag>
+                              </td>
+                              <td style="width: 15%">{{ data.name }}</td>
+                              <td style="width: 10%">
+                                <Tag :severity="data.hasAnswers ? 'info' : 'secondary'">
+                                  {{ data.hasAnswers ? '附解答' : '僅題目' }}
+                                </Tag>
+                              </td>
+                              <td style="width: 10%">
+                                <span>{{ formatDownloadCount(data.downloadCount) }}</span>
+                              </td>
+                              <td style="width: 35%">
+                                <div class="flex gap-2.5">
+                                  <Button
+                                    icon="pi pi-eye"
+                                    @click="previewArchive(data)"
+                                    size="small"
+                                    severity="secondary"
+                                    label="預覽"
+                                  />
+                                  <Button
+                                    icon="pi pi-download"
+                                    @click="downloadArchive(data)"
+                                    size="small"
+                                    severity="success"
+                                    label="下載"
+                                    :loading="downloadingId === data.id"
+                                  />
+                                  <Button
+                                    v-if="canEditArchive(data)"
+                                    icon="pi pi-pencil"
+                                    @click="openEditDialog(data)"
+                                    size="small"
+                                    severity="warning"
+                                    label="編輯"
+                                  />
+                                  <Button
+                                    v-if="canDeleteArchive(data)"
+                                    icon="pi pi-trash"
+                                    @click="confirmDelete(data)"
+                                    size="small"
+                                    severity="danger"
+                                    label="刪除"
+                                  />
+                                </div>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   </AccordionContent>
                 </AccordionPanel>
               </Accordion>
@@ -443,6 +458,16 @@ const coursesList = ref({
   interdisciplinary: [],
   general: [],
 })
+
+// Columns of the per-year archive tables
+const ARCHIVE_COLUMNS = [
+  { label: '教授', width: '10%' },
+  { label: '類型', width: '10%' },
+  { label: '考試名稱', width: '15%' },
+  { label: '解答', width: '10%' },
+  { label: '下載次數', width: '10%' },
+  { label: '操作', width: '35%' },
+]
 
 const archiveTypeConfig = {
   midterm: {
@@ -1391,6 +1416,60 @@ const mobileMenuItems = computed(() => {
   background: var(--highlight-bg);
 }
 
+/* Per-year archive tables, styled like the PrimeVue DataTable they replace */
+.archive-table {
+  position: relative;
+  display: block;
+  line-height: var(--p-typography-line-height);
+}
+
+.archive-table-container {
+  overflow: auto;
+}
+
+.archive-table table {
+  border-spacing: 0;
+  border-collapse: separate;
+  width: 100%;
+}
+
+.archive-table th {
+  padding: 0.5rem 0.875rem;
+  background: var(--p-content-background);
+  border-color: light-dark(var(--p-content-border-color), var(--p-surface-800));
+  border-style: solid;
+  border-width: 0 0 1px 0;
+  color: var(--p-content-color);
+  font-weight: normal;
+  text-align: start;
+}
+
+.archive-table-header-content {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.archive-table-column-title {
+  font-weight: 600;
+  font-size: var(--p-typography-font-size);
+  vertical-align: middle;
+}
+
+.archive-table tbody > tr {
+  background: var(--p-content-background);
+  color: var(--p-content-color);
+}
+
+.archive-table td {
+  text-align: start;
+  border-color: light-dark(var(--p-content-border-color), var(--p-surface-800));
+  border-style: solid;
+  border-width: 0 0 1px 0;
+  padding: 0.5rem 0.875rem;
+  font-size: var(--p-typography-font-size);
+}
+
 /* Ensure proper mobile responsiveness */
 @media (max-width: 768px) {
   .main-content {
@@ -1430,37 +1509,37 @@ const mobileMenuItems = computed(() => {
   }
 
   /* Table responsive design for mobile */
-  :deep(.p-accordioncontent-content .p-datatable) {
+  .archive-table {
     font-size: 0.75rem;
     width: 100%;
     max-width: 100%;
   }
 
-  :deep(.p-accordioncontent-content .p-datatable-table-container) {
+  .archive-table-container {
     width: 100%;
     max-width: 100%;
     overflow-x: auto;
   }
 
-  :deep(.p-datatable-table) {
+  .archive-table table {
     font-size: 0.75rem;
     min-width: 600px;
     width: 100%;
   }
 
-  :deep(.p-datatable .p-datatable-thead > tr > th) {
+  .archive-table th {
     font-size: 0.75rem;
     padding: 0.5rem 0.25rem;
     white-space: nowrap;
   }
 
-  :deep(.p-datatable .p-datatable-tbody > tr > td) {
+  .archive-table td {
     font-size: 0.75rem;
     padding: 0.5rem 0.25rem;
     white-space: nowrap;
   }
 
-  :deep(.p-datatable .p-button) {
+  .archive-table .p-button {
     font-size: 0.75rem;
     padding: 0.25rem 0.5rem;
     white-space: nowrap;
@@ -1478,13 +1557,8 @@ const mobileMenuItems = computed(() => {
     overflow-x: auto;
   }
 
-  /* Adjust button groups for mobile */
-  :deep(.p-datatable .p-column-header-content) {
-    justify-content: center;
-  }
-
   /* Ensure buttons don't wrap */
-  :deep(.p-datatable .flex.gap-2\.5) {
+  .archive-table .flex.gap-2\.5 {
     flex-wrap: nowrap;
     gap: 0.25rem;
   }
@@ -1501,28 +1575,28 @@ const mobileMenuItems = computed(() => {
 
 /* Desktop table overflow handling */
 @media (min-width: 769px) {
-  :deep(.p-accordioncontent-content .p-datatable) {
+  .archive-table {
     width: 100%;
     max-width: 100%;
   }
 
-  :deep(.p-accordioncontent-content .p-datatable-table-container) {
+  .archive-table-container {
     width: 100%;
     max-width: 100%;
     overflow-x: auto;
   }
 
-  :deep(.p-datatable-table) {
+  .archive-table table {
     min-width: 800px;
     width: 100%;
   }
 
-  :deep(.p-datatable .p-datatable-thead > tr > th),
-  :deep(.p-datatable .p-datatable-tbody > tr > td) {
+  .archive-table th,
+  .archive-table td {
     white-space: nowrap;
   }
 
-  :deep(.p-datatable .p-button) {
+  .archive-table .p-button {
     white-space: nowrap;
   }
 
@@ -1536,7 +1610,7 @@ const mobileMenuItems = computed(() => {
   }
 
   /* Ensure buttons don't wrap on desktop */
-  :deep(.p-datatable .flex.gap-2\.5) {
+  .archive-table .flex.gap-2\.5 {
     flex-wrap: nowrap;
     gap: 0.5rem;
   }

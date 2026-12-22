@@ -192,7 +192,7 @@ test.describe('User › Archive browsing', () => {
 
     await clickWhenVisible(page.getByRole('button', { name: '資料結構' }).first())
 
-    await expect(page.locator('.p-datatable')).toBeVisible()
+    await expect(page.locator('.archive-table')).toBeVisible()
     await expect(page.getByRole('row', { name: /期末考/ })).toBeVisible()
 
     const archiveRow = page.getByRole('row', { name: /期末考/ })
