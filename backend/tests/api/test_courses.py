@@ -16,14 +16,12 @@ from app.api.services.courses import (
     get_course_archives,
     list_all_courses,
     update_archive,
-    update_archive_course,
     update_course,
 )
 from app.main import app
 from app.models.models import (
     Archive,
     ArchiveType,
-    ArchiveUpdateCourse,
     Course,
     CourseCategory,
     CourseCreate,
@@ -170,9 +168,10 @@ async def test_get_archive_preview_url_returns_presigned_link(
 
     preview_url = "https://preview.example.com/resource"
 
-    def fake_presigned(obj_name, *, expires):
+    def fake_presigned(obj_name, *, download_name=None):
         assert obj_name == archive.object_name
-        assert expires.total_seconds() == 1800
+        # Shown inline in the preview, not saved
+        assert download_name is None
         return preview_url
 
     monkeypatch.setattr(
@@ -212,9 +211,13 @@ async def test_get_archive_download_url_increments_count(
 
     download_url = "https://download.example.com/file"
 
-    def fake_presigned(obj_name, *, expires):
+    def fake_presigned(obj_name, *, download_name=None):
         assert obj_name == archive.object_name
-        assert expires.total_seconds() == 3600
+        # The same name the site used to give the file it saved itself
+        assert download_name == (
+            f"{archive.academic_year}_{course.name}_{archive.professor}_"
+            f"{archive.name}.pdf"
+        )
         return download_url
 
     monkeypatch.setattr(
@@ -454,7 +457,7 @@ async def test_admin_course_endpoints_require_admin(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_transfers_to_existing_course(
+async def test_update_archive_move_transfers_to_existing_course(
     client: AsyncClient,
     session_maker,
     make_user,
@@ -472,12 +475,13 @@ async def test_update_archive_course_transfers_to_existing_course(
 
     try:
         response = await client.patch(
-            f"/courses/{course_a.id}/archives/{archive.id}/course",
-            json={"course_id": course_b.id},
+            f"/courses/{course_a.id}/archives/{archive.id}",
+            data={"target_course_id": course_b.id},
         )
         assert response.status_code == 200
         body = response.json()
-        assert body["new_course_id"] == course_b.id
+        assert body["course"]["id"] == course_b.id
+        assert body["course_created"] is False
 
         async with session_maker() as session:
             refreshed = await session.get(Archive, archive.id)
@@ -497,7 +501,7 @@ async def test_update_archive_course_transfers_to_existing_course(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_creates_new_course_when_missing(
+async def test_update_archive_move_creates_new_course_when_missing(
     client: AsyncClient,
     session_maker,
     make_user,
@@ -514,21 +518,24 @@ async def test_update_archive_course_creates_new_course_when_missing(
 
     try:
         response = await client.patch(
-            f"/courses/{original.id}/archives/{archive.id}/course",
-            json={
-                "course_name": "New Course",
-                "course_category": CourseCategory.GENERAL.value,
+            f"/courses/{original.id}/archives/{archive.id}",
+            data={
+                "name": "Renamed Together",
+                "target_course_name": "New Course",
+                "target_course_category": CourseCategory.GENERAL.value,
             },
         )
         assert response.status_code == 200
         body = response.json()
-        assert body["message"].startswith("Archive moved to course")
+        assert body["course_created"] is True
+        assert body["course"]["name"] == "New Course"
+        assert body["course"]["category"] == CourseCategory.GENERAL.value
+        assert body["name"] == "Renamed Together"
 
         async with session_maker() as session:
             refreshed = await session.get(Archive, archive.id)
-            assert refreshed.course_id != original.id
-            new_course = await session.get(Course, body["new_course_id"])
-            assert new_course.name == "New Course"
+            assert refreshed.course_id == body["course"]["id"] != original.id
+            assert refreshed.name == "Renamed Together"
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         async with session_maker() as session:
@@ -544,7 +551,7 @@ async def test_update_archive_course_creates_new_course_when_missing(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_rejects_same_course(
+async def test_update_archive_move_rejects_same_course(
     client: AsyncClient,
     session_maker,
     make_user,
@@ -561,11 +568,14 @@ async def test_update_archive_course_rejects_same_course(
 
     try:
         response = await client.patch(
-            f"/courses/{course.id}/archives/{archive.id}/course",
-            json={"course_id": course.id},
+            f"/courses/{course.id}/archives/{archive.id}",
+            data={"name": "Not Saved", "target_course_id": course.id},
         )
         assert response.status_code == 400
         assert "same course" in response.json()["detail"]
+        async with session_maker() as session:
+            # Nothing of a rejected edit is saved
+            assert (await session.get(Archive, archive.id)).name == archive.name
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         async with session_maker() as session:
@@ -706,10 +716,8 @@ async def test_archive_preview_and_download_direct(
     preview_url = "https://example.com/preview"
     download_url = "https://example.com/download"
 
-    def fake_presigned(object_name: str, *, expires):
-        if expires.total_seconds() == 1800:
-            return preview_url
-        return download_url
+    def fake_presigned(object_name: str, *, download_name=None):
+        return download_url if download_name else preview_url
 
     monkeypatch.setattr(
         "app.api.services.courses.presigned_get_url",
@@ -841,7 +849,7 @@ async def test_update_archive_direct_404_when_missing(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_keeps_no_new_course_when_the_move_fails(
+async def test_update_archive_move_keeps_no_new_course_when_the_move_fails(
     session_maker, make_user
 ):
     admin = await make_user(is_admin=True)
@@ -863,12 +871,11 @@ async def test_update_archive_course_keeps_no_new_course_when_the_move_fails(
 
         session.commit = commit_failing_on_move
         with pytest.raises(RuntimeError):
-            await update_archive_course(
+            await update_archive(
                 course_id=course.id,
                 archive_id=archive.id,
-                course_update=ArchiveUpdateCourse(
-                    course_name=new_name, course_category=CourseCategory.GENERAL
-                ),
+                target_course_name=new_name,
+                target_course_category=CourseCategory.GENERAL,
                 current_user=UserRoles(user_id=admin.id, is_admin=True),
                 db=session,
             )
@@ -890,7 +897,7 @@ async def test_update_archive_course_keeps_no_new_course_when_the_move_fails(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_requires_admin(
+async def test_update_archive_move_requires_admin(
     client: AsyncClient, session_maker, make_user
 ):
     user = await make_user()
@@ -903,8 +910,8 @@ async def test_update_archive_course_requires_admin(
     app.dependency_overrides[get_current_user] = _override_user(user)
     try:
         response = await client.patch(
-            f"/courses/{course.id}/archives/{archive.id}/course",
-            json={"course_id": other.id},
+            f"/courses/{course.id}/archives/{archive.id}",
+            data={"target_course_id": other.id},
         )
         assert response.status_code == 403
         async with session_maker() as session:
@@ -920,7 +927,7 @@ async def test_update_archive_course_requires_admin(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_missing_payload_raises(
+async def test_update_archive_move_missing_payload_raises(
     session_maker,
     make_user,
 ):
@@ -932,10 +939,11 @@ async def test_update_archive_course_missing_payload_raises(
 
     async with session_maker() as session:
         with pytest.raises(HTTPException) as exc:
-            await update_archive_course(
+            # A new course needs both a name and a category
+            await update_archive(
                 course_id=course.id,
                 archive_id=archive.id,
-                course_update=ArchiveUpdateCourse(),
+                target_course_name="Half a Target",
                 current_user=UserRoles(user_id=admin.id, is_admin=True),
                 db=session,
             )
@@ -948,7 +956,7 @@ async def test_update_archive_course_missing_payload_raises(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_target_course_missing(
+async def test_update_archive_move_target_course_missing(
     session_maker,
     make_user,
 ):
@@ -960,10 +968,10 @@ async def test_update_archive_course_target_course_missing(
 
     async with session_maker() as session:
         with pytest.raises(HTTPException) as exc:
-            await update_archive_course(
+            await update_archive(
                 course_id=course.id,
                 archive_id=archive.id,
-                course_update=ArchiveUpdateCourse(course_id=999999),
+                target_course_id=999999,
                 current_user=UserRoles(user_id=admin.id, is_admin=True),
                 db=session,
             )
@@ -976,7 +984,7 @@ async def test_update_archive_course_target_course_missing(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_same_course_by_name_rejected(
+async def test_update_archive_move_same_course_by_name_rejected(
     session_maker,
     make_user,
 ):
@@ -988,13 +996,11 @@ async def test_update_archive_course_same_course_by_name_rejected(
 
     async with session_maker() as session:
         with pytest.raises(HTTPException) as exc:
-            await update_archive_course(
+            await update_archive(
                 course_id=course.id,
                 archive_id=archive.id,
-                course_update=ArchiveUpdateCourse(
-                    course_name=course.name,
-                    course_category=course.category,
-                ),
+                target_course_name=course.name,
+                target_course_category=course.category,
                 current_user=UserRoles(user_id=admin.id, is_admin=True),
                 db=session,
             )
@@ -1007,7 +1013,7 @@ async def test_update_archive_course_same_course_by_name_rejected(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_archive_missing(
+async def test_update_archive_move_archive_missing(
     session_maker,
     make_user,
 ):
@@ -1016,10 +1022,10 @@ async def test_update_archive_course_archive_missing(
 
     async with session_maker() as session:
         with pytest.raises(HTTPException) as exc:
-            await update_archive_course(
+            await update_archive(
                 course_id=course.id,
                 archive_id=123456,
-                course_update=ArchiveUpdateCourse(course_id=course.id),
+                target_course_id=course.id,
                 current_user=UserRoles(user_id=admin.id, is_admin=True),
                 db=session,
             )

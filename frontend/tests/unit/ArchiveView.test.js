@@ -20,15 +20,13 @@ const getArchiveDownloadUrlMock = vi.hoisted(() => vi.fn())
 const getArchivePreviewUrlMock = vi.hoisted(() => vi.fn())
 const deleteArchiveMock = vi.hoisted(() => vi.fn())
 const updateArchiveMock = vi.hoisted(() => vi.fn())
-const updateArchiveCourseMock = vi.hoisted(() => vi.fn())
-const updateArchiveCourseByCategoryAndNameMock = vi.hoisted(() => vi.fn())
 
 const toastAddMock = vi.hoisted(() => vi.fn())
 const confirmRequireMock = vi.hoisted(() => vi.fn())
 
 let originalCreateObjectURL
 let originalRevokeObjectURL
-let originalFetch
+let clickedLinks
 let consoleErrorSpy
 
 const sampleCourses = {
@@ -82,8 +80,6 @@ vi.mock('@/api', () => ({
     getArchivePreviewUrl: getArchivePreviewUrlMock,
     deleteArchive: deleteArchiveMock,
     updateArchive: updateArchiveMock,
-    updateArchiveCourse: updateArchiveCourseMock,
-    updateArchiveCourseByCategoryAndName: updateArchiveCourseByCategoryAndNameMock,
   },
 }))
 
@@ -190,20 +186,17 @@ describe('ArchiveView', () => {
     })
     deleteArchiveMock.mockResolvedValue()
     updateArchiveMock.mockResolvedValue()
-    updateArchiveCourseMock.mockResolvedValue()
-    updateArchiveCourseByCategoryAndNameMock.mockResolvedValue()
     toastAddMock.mockReset()
     confirmRequireMock.mockReset()
     confirmRequireMock.mockImplementation(({ accept }) => accept && accept())
 
-    originalFetch = globalThis.fetch
     originalCreateObjectURL = window.URL.createObjectURL
     originalRevokeObjectURL = window.URL.revokeObjectURL
-    globalThis.fetch = vi.fn(() =>
-      Promise.resolve({
-        blob: () => Promise.resolve(new Blob(['dummy'])),
-      })
-    )
+    // Links the page clicks to start downloads, instead of jsdom navigating
+    clickedLinks = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      clickedLinks.push({ href: this.href, download: this.download })
+    })
     window.URL.createObjectURL = vi.fn(() => 'blob:url')
     window.URL.revokeObjectURL = vi.fn()
     window.innerWidth = 1024
@@ -213,7 +206,7 @@ describe('ArchiveView', () => {
     consoleErrorSpy?.mockRestore()
     vi.useRealTimers()
     vi.clearAllMocks()
-    globalThis.fetch = originalFetch
+    vi.restoreAllMocks()
     window.URL.createObjectURL = originalCreateObjectURL
     window.URL.revokeObjectURL = originalRevokeObjectURL
   })
@@ -279,14 +272,14 @@ describe('ArchiveView', () => {
     const archiveItem = vm.groupedArchives[0].list[0]
     const downloadsBefore = archiveItem.downloadCount
     const archiveRequestsBefore = getCourseArchivesMock.mock.calls.length
-    globalThis.fetch = vi.fn(() =>
-      Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(['pdf'])) })
-    )
     await vm.downloadArchive(archiveItem)
     await flushPromises()
 
     expect(getArchiveDownloadUrlMock).toHaveBeenCalled()
-    expect(toastAddMock).toHaveBeenCalled()
+    // The browser downloads the signed link itself; the page never holds the PDF
+    expect(clickedLinks).toEqual([{ href: 'https://example.com/archive.pdf', download: '' }])
+    expect(window.URL.createObjectURL).not.toHaveBeenCalled()
+    expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '開始下載' }))
     // The download is counted locally instead of reloading the list
     expect(vm.archives.find((a) => a.id === archiveItem.id).downloadCount).toBe(downloadsBefore + 1)
     expect(getCourseArchivesMock.mock.calls.length).toBe(archiveRequestsBefore)
@@ -307,9 +300,28 @@ describe('ArchiveView', () => {
     vm.handlePreviewError()
     expect(vm.previewError).toBe(true)
 
+    // The preview saves the PDF it already loaded and only asks the API to count it
+    clickedLinks = []
+    getArchiveDownloadUrlMock.mockClear()
+    const countBefore = vm.archives.find((a) => a.id === archiveItem.id).downloadCount
     const onDownloadComplete = vi.fn()
-    await vm.handlePreviewDownload(onDownloadComplete)
+    await vm.handlePreviewDownload(onDownloadComplete, () =>
+      Promise.resolve(new Uint8Array([37, 80, 68, 70]))
+    )
+    await flushPromises()
     expect(onDownloadComplete).toHaveBeenCalled()
+    expect(clickedLinks).toEqual([
+      { href: expect.stringContaining('blob:'), download: expect.stringMatching(/\.pdf$/) },
+    ])
+    expect(getArchiveDownloadUrlMock).toHaveBeenCalledTimes(1)
+    expect(vm.archives.find((a) => a.id === archiveItem.id).downloadCount).toBe(countBefore + 1)
+
+    // Without loaded bytes it falls back to the browser download
+    clickedLinks = []
+    const fallbackDone = vi.fn()
+    await vm.handlePreviewDownload(fallbackDone, () => Promise.resolve(null))
+    expect(fallbackDone).toHaveBeenCalled()
+    expect(clickedLinks.map((link) => link.href)).toEqual(['https://example.com/archive.pdf'])
 
     vm.closePreview()
     expect(vm.showPreview).toBe(false)
@@ -317,9 +329,13 @@ describe('ArchiveView', () => {
     const issueContextAfterClosePreview = getIssueContext()
     expect(issueContextAfterClosePreview.preview?.open).toBe(false)
 
+    const requestsBeforeDelete = getCourseArchivesMock.mock.calls.length
     vm.confirmDelete(archiveItem)
     await flushPromises()
     expect(deleteArchiveMock).toHaveBeenCalled()
+    // Removed locally instead of reloading the list
+    expect(vm.archives.some((a) => a.id === archiveItem.id)).toBe(false)
+    expect(getCourseArchivesMock.mock.calls.length).toBe(requestsBeforeDelete)
 
     // Editing opens the lazily loaded dialog and reloads the page data after saving
     vm.openEditDialog(archiveItem)
@@ -330,13 +346,43 @@ describe('ArchiveView', () => {
       expect.objectContaining({ action: 'open-dialog' })
     )
     const coursesRequestsBefore = listCoursesMock.mock.calls.length
-    await vm.refreshAfterEdit({ transferred: false })
-    expect(listCoursesMock.mock.calls.length).toBe(coursesRequestsBefore)
-    await vm.refreshAfterEdit({ transferred: true })
-    expect(listCoursesMock.mock.calls.length).toBe(coursesRequestsBefore + 1)
+    const archiveRequestsBeforeEdits = getCourseArchivesMock.mock.calls.length
+    const remaining = baseArchives.find((a) => vm.archives.some((item) => item.id === a.id))
+    vm.refreshAfterEdit({
+      ...remaining,
+      name: 'Renamed',
+      course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+      course_created: false,
+    })
+    expect(vm.archives.find((a) => a.id === remaining.id).name).toBe('Renamed')
 
-    await vm.handleUploadSuccess()
-    expect(listCoursesMock.mock.calls.length).toBeGreaterThanOrEqual(3)
+    // Moved to a new course: gone from this list, the course joins the menu
+    vm.refreshAfterEdit({
+      ...remaining,
+      course: { id: 'c9', name: 'Brand New', category: 'junior' },
+      course_created: true,
+    })
+    expect(vm.archives.some((a) => a.id === remaining.id)).toBe(false)
+    expect(vm.coursesList.junior).toEqual([{ id: 'c9', name: 'Brand New' }])
+
+    // An upload to the course shown appears at once
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a7', name: 'Quiz 1', professor: 'Prof. New' },
+      course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+      course_created: false,
+    })
+    expect(vm.archives[0]).toEqual(expect.objectContaining({ id: 'a7', name: 'Quiz 1' }))
+    expect(vm.professors.map((p) => p.code)).toContain('Prof. New')
+    // An upload to another, new course only adds that course
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a8' },
+      course: { id: 'c10', name: 'Other New', category: 'junior' },
+      course_created: true,
+    })
+    expect(vm.archives.some((a) => a.id === 'a8')).toBe(false)
+    expect(vm.coursesList.junior.map((c) => c.id)).toEqual(['c9', 'c10'])
+    expect(listCoursesMock.mock.calls.length).toBe(coursesRequestsBefore)
+    expect(getCourseArchivesMock.mock.calls.length).toBe(archiveRequestsBeforeEdits)
 
     expect(vm.getCategoryTag('大一課程')).toBe('大一')
     expect(vm.formatDownloadCount(0)).toBe('0')
@@ -501,9 +547,6 @@ describe('ArchiveView', () => {
     expect(vm.loading).toBe(false)
 
     // Closing the preview while its download is in flight still saves the right file
-    globalThis.fetch = vi.fn(() =>
-      Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(['pdf'])) })
-    )
     let resolveUrl
     getArchiveDownloadUrlMock.mockImplementationOnce(
       () => new Promise((resolve) => (resolveUrl = resolve))
@@ -519,10 +562,26 @@ describe('ArchiveView', () => {
     expect(done).toHaveBeenCalled()
     expect(toastAddMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        summary: '下載成功',
-        detail: '已下載 2022_Course B_Prof. Wang_Final.pdf',
+        summary: '開始下載',
+        detail: '正在下載 2022_Course B_Prof. Wang_Final.pdf',
       })
     )
+
+    // Saving the loaded preview keeps the name of the course it was opened in
+    toastAddMock.mockClear()
+    let resolveBytes
+    vm.selectedArchive = { id: 'a2', year: '2022', professor: 'Prof. Wang', name: 'Final' }
+    const pendingSave = vm.handlePreviewDownload(
+      vi.fn(),
+      () => new Promise((resolve) => (resolveBytes = resolve))
+    )
+    vm.closePreview()
+    vm.selectedSubject = 'Another Course'
+    resolveBytes(new Uint8Array([1]))
+    await pendingSave
+    expect(clickedLinks.at(-1).download).toBe('2022_Course B_Prof. Wang_Final.pdf')
+    expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '下載成功' }))
+    vm.selectedSubject = 'Course B'
 
     // A failed preview link still leaves a working 下載 button
     toastAddMock.mockClear()
@@ -532,7 +591,7 @@ describe('ArchiveView', () => {
     const afterFailure = vi.fn()
     await vm.handlePreviewDownload(afterFailure)
     expect(afterFailure).toHaveBeenCalled()
-    expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '下載成功' }))
+    expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '開始下載' }))
 
     // Without an archive the button still stops spinning
     vm.closePreview()

@@ -346,6 +346,7 @@ import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { setIssueContextProvider } from '../utils/issueContext'
+import { archiveFileName, saveBytes, startDownload } from '../utils/download'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('../components/PdfPreviewModal.vue'))
 const UploadArchiveDialog = defineAsyncComponent(
@@ -679,6 +680,56 @@ function clearArchives() {
   archiveTypes.value = []
 }
 
+function toListArchive(archive) {
+  return {
+    id: archive.id,
+    year: archive.academic_year,
+    name: archive.name,
+    type: archive.archive_type,
+    professor: archive.professor,
+    hasAnswers: archive.has_answers,
+    subject: selectedSubject.value,
+    isMine: archive.is_mine,
+    downloadCount: archive.download_count,
+  }
+}
+
+// Shows `list` and rebuilds the filter options from it
+function setArchives(list) {
+  archives.value = list
+
+  const uniqueYears = new Set()
+  const uniqueProfessors = new Set()
+  const uniqueTypes = new Set()
+
+  list.forEach((archive) => {
+    if (archive.year) uniqueYears.add(archive.year.toString())
+    if (archive.professor) uniqueProfessors.add(archive.professor)
+    if (archive.type) uniqueTypes.add(archive.type)
+  })
+
+  years.value = Array.from(uniqueYears)
+    .sort((a, b) => b - a)
+    .map((year) => ({
+      name: year,
+      code: year,
+    }))
+
+  professors.value = Array.from(uniqueProfessors)
+    .sort()
+    .map((professor) => ({
+      name: professor,
+      code: professor,
+    }))
+
+  archiveTypes.value = Array.from(uniqueTypes)
+    .sort()
+    .map((type) => ({
+      name: archiveTypeConfig[type]?.name || type,
+      code: type,
+    }))
+}
+
 // `pendingRequest` lets a request already started for this course be used instead of a new one
 async function fetchArchives(pendingRequest = null) {
   const requestId = ++archivesRequestSeq
@@ -688,48 +739,7 @@ async function fetchArchives(pendingRequest = null) {
     const response = await (pendingRequest ?? courseService.getCourseArchives(courseId))
     if (requestId !== archivesRequestSeq) return
     archivesCourseId = courseId
-    archives.value = response.data.map((archive) => ({
-      id: archive.id,
-      year: archive.academic_year,
-      name: archive.name,
-      type: archive.archive_type,
-      professor: archive.professor,
-      hasAnswers: archive.has_answers,
-      subject: selectedSubject.value,
-      isMine: archive.is_mine,
-      downloadCount: archive.download_count,
-    }))
-
-    const uniqueYears = new Set()
-    const uniqueProfessors = new Set()
-    const uniqueTypes = new Set()
-
-    archives.value.forEach((archive) => {
-      if (archive.year) uniqueYears.add(archive.year.toString())
-      if (archive.professor) uniqueProfessors.add(archive.professor)
-      if (archive.type) uniqueTypes.add(archive.type)
-    })
-
-    years.value = Array.from(uniqueYears)
-      .sort((a, b) => b - a)
-      .map((year) => ({
-        name: year,
-        code: year,
-      }))
-
-    professors.value = Array.from(uniqueProfessors)
-      .sort()
-      .map((professor) => ({
-        name: professor,
-        code: professor,
-      }))
-
-    archiveTypes.value = Array.from(uniqueTypes)
-      .sort()
-      .map((type) => ({
-        name: archiveTypeConfig[type]?.name || type,
-        code: type,
-      }))
+    setArchives(response.data.map(toListArchive))
   } catch (error) {
     if (requestId !== archivesRequestSeq) return
     console.error('Error fetching archives:', error)
@@ -771,33 +781,7 @@ function incrementDownloadCount(archiveId) {
   }
 }
 
-// Downloads take seconds, during which the user may close the preview or switch
-// courses, so everything is read once up front instead of from live state.
-async function downloadArchiveFile(archive, source) {
-  const courseId = selectedCourse.value
-  const courseName = selectedSubject.value
-  const { data } = await archiveService.getArchiveDownloadUrl(courseId, archive.id)
-
-  const response = await fetch(data.url)
-  if (!response.ok) {
-    throw new Error(`Download failed with status ${response.status}`)
-  }
-  const blob = await response.blob()
-  const url = window.URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-
-  const fileName = `${archive.year}_${courseName}_${archive.professor}_${archive.name}.pdf`
-  link.download = fileName
-  link.style.display = 'none'
-
-  document.body.appendChild(link)
-  link.click()
-  setTimeout(() => {
-    window.URL.revokeObjectURL(url)
-    link.remove()
-  }, 100)
-
+function trackArchiveDownload(archive, courseName, source) {
   trackEvent(EVENTS.DOWNLOAD_ARCHIVE, {
     archiveName: archive.name,
     year: archive.year,
@@ -806,7 +790,43 @@ async function downloadArchiveFile(archive, source) {
     courseName,
     source,
   })
+}
 
+// The user may close the preview or switch courses meanwhile, so everything is
+// read once up front instead of from live state.
+async function downloadArchiveFile(archive, source) {
+  const courseId = selectedCourse.value
+  const courseName = selectedSubject.value
+  const fileName = archiveFileName({ ...archive, courseName })
+  // The link counts the download and makes the browser save the file itself, with
+  // its own progress, instead of the page holding the whole PDF first
+  const { data } = await archiveService.getArchiveDownloadUrl(courseId, archive.id)
+  startDownload(data.url)
+
+  trackArchiveDownload(archive, courseName, source)
+  toast.add({
+    severity: 'success',
+    summary: '開始下載',
+    detail: `正在下載 ${fileName}`,
+    life: 3000,
+  })
+
+  if (selectedCourse.value === courseId) {
+    incrementDownloadCount(archive.id)
+  }
+}
+
+// The preview already holds the PDF: save those bytes instead of downloading it again
+async function saveArchiveFromPreview(archive, getPdfBytes) {
+  const courseId = selectedCourse.value
+  const courseName = selectedSubject.value
+  const bytes = await getPdfBytes().catch(() => null)
+  if (!bytes) return false
+
+  const fileName = archiveFileName({ ...archive, courseName })
+  saveBytes(bytes, fileName)
+
+  trackArchiveDownload(archive, courseName, 'preview-modal')
   toast.add({
     severity: 'success',
     summary: '下載成功',
@@ -814,9 +834,14 @@ async function downloadArchiveFile(archive, source) {
     life: 3000,
   })
 
-  if (selectedCourse.value === courseId) {
-    incrementDownloadCount(archive.id)
-  }
+  // Asking for the link is what counts a download; the link itself is not needed
+  archiveService
+    .getArchiveDownloadUrl(courseId, archive.id)
+    .then(() => {
+      if (selectedCourse.value === courseId) incrementDownloadCount(archive.id)
+    })
+    .catch((error) => console.error('Failed to count the download:', error))
+  return true
 }
 
 function showDownloadError(error) {
@@ -958,8 +983,9 @@ const confirmDelete = (archive) => {
 }
 
 const deleteArchive = async (archive) => {
+  const courseId = selectedCourse.value
   try {
-    await archiveService.deleteArchive(selectedCourse.value, archive.id)
+    await archiveService.deleteArchive(courseId, archive.id)
 
     trackEvent(EVENTS.DELETE_ARCHIVE, {
       archiveName: archive.name,
@@ -969,8 +995,11 @@ const deleteArchive = async (archive) => {
       courseName: selectedSubject.value,
     })
 
-    shouldResetPanels.value = true
-    await fetchArchives()
+    // The archive is gone; no need to reload the whole list
+    if (selectedCourse.value === courseId) {
+      shouldResetPanels.value = true
+      setArchives(archives.value.filter((item) => item.id !== archive.id))
+    }
     toast.add({
       severity: 'success',
       summary: '刪除成功',
@@ -1003,13 +1032,27 @@ const openEditDialog = (archive) => {
   showEditDialog.value = true
 }
 
-async function refreshAfterEdit({ transferred }) {
-  shouldResetPanels.value = true
-  await fetchArchives()
+// A course created by an upload or an edit joins the menu without reloading it
+function addCourseToList(course) {
+  const list = coursesList.value[course.category] || []
+  if (list.some((item) => item.id === course.id)) return
+  coursesList.value = {
+    ...coursesList.value,
+    [course.category]: [...list, { id: course.id, name: course.name }],
+  }
+}
 
-  // If transfer was performed, refresh the course list to show the new course
-  if (transferred) {
-    await fetchCourses()
+// `result` is the saved archive with the course it is now in
+function refreshAfterEdit(result) {
+  if (result.course_created) addCourseToList(result.course)
+  shouldResetPanels.value = true
+  if (result.course.id === selectedCourse.value) {
+    setArchives(
+      archives.value.map((item) => (item.id === result.id ? toListArchive(result) : item))
+    )
+  } else {
+    // Moved to another course
+    setArchives(archives.value.filter((item) => item.id !== result.id))
   }
 }
 
@@ -1066,15 +1109,16 @@ onMounted(async () => {
 
 watch(isDarkTheme, () => {})
 
-async function handleUploadSuccess() {
+// `result` holds the new archive and its course, so nothing has to be reloaded
+function handleUploadSuccess(result) {
   trackEvent(EVENTS.UPLOAD_ARCHIVE, {
     courseName: selectedSubject.value,
   })
 
-  await fetchCourses()
-  shouldResetPanels.value = true
-  if (selectedCourse.value) {
-    await fetchArchives()
+  if (result.course_created) addCourseToList(result.course)
+  if (result.course.id === selectedCourse.value) {
+    shouldResetPanels.value = true
+    setArchives([toListArchive(result.archive), ...archives.value])
   }
 }
 
@@ -1095,7 +1139,7 @@ function toggleSidebar() {
   sidebarVisible.value = !sidebarVisible.value
 }
 
-async function handlePreviewDownload(onComplete) {
+async function handlePreviewDownload(onComplete, getPdfBytes) {
   const archive = selectedArchive.value
   if (!archive) {
     onComplete()
@@ -1103,7 +1147,9 @@ async function handlePreviewDownload(onComplete) {
   }
 
   try {
-    await downloadArchiveFile({ ...archive }, 'preview-modal')
+    const saved = getPdfBytes ? await saveArchiveFromPreview({ ...archive }, getPdfBytes) : false
+    // Without a loaded PDF (e.g. the preview failed) let the browser download it
+    if (!saved) await downloadArchiveFile({ ...archive }, 'preview-modal')
   } catch (error) {
     showDownloadError(error)
   } finally {

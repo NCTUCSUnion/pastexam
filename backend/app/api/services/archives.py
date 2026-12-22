@@ -9,7 +9,15 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_session
-from app.models.models import Archive, ArchiveType, Course, CourseCategory, UserRoles
+from app.models.models import (
+    Archive,
+    ArchiveRead,
+    ArchiveType,
+    Course,
+    CourseCategory,
+    CourseSummary,
+    UserRoles,
+)
 from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
 from app.utils.rate_limit import hit
@@ -84,11 +92,13 @@ async def upload_archive(
         )
 
     course = await find_course(db, subject, category)
-    if not course:
+    course_created = course is None
+    if course_created:
         # Flush only to get an id; the course is committed together with the archive
         course = Course(name=subject, category=category)
         db.add(course)
         await db.flush()
+    course_summary = CourseSummary.model_validate(course)
 
     _, file_extension = os.path.splitext(file.filename)
     unique_filename = f"{uuid.uuid4()}{file_extension}"
@@ -124,18 +134,18 @@ async def upload_archive(
         await db.commit()
         await db.refresh(archive)
 
+        # Everything the page needs to show the new archive (and course) without
+        # reloading the lists
         return {
             "success": True,
             "message": "File uploaded successfully",
             "archive": {
-                "id": archive.id,
-                "name": archive.name,
-                "professor": archive.professor,
-                "archive_type": archive.archive_type,
-                "has_answers": archive.has_answers,
-                "created_at": archive.created_at,
+                **ArchiveRead.model_validate(archive).model_dump(),
+                "is_mine": True,
                 "file_size": file_size,
             },
+            "course": course_summary,
+            "course_created": course_created,
         }
 
     except HTTPException:
