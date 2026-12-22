@@ -108,6 +108,23 @@ def _access_token_response(
     }
 
 
+async def _start_session(
+    db: AsyncSession, user: User, password_hash: str | None
+) -> RefreshToken | None:
+    """A session for a user whose login was checked against `password_hash`.
+
+    None if the user was suspended or got a new password since: ending all sessions
+    then missed this one, which did not exist yet. So look again now that it does.
+    """
+    refresh = await create_session(user.id)
+    # Always a query, and at READ COMMITTED it sees what others committed meanwhile
+    await db.refresh(user)
+    if user.deleted_at is not None or user.password_hash != password_hash:
+        await revoke_session(refresh.session_id)
+        return None
+    return refresh
+
+
 def _login_callback_redirect(**params: str) -> RedirectResponse:
     return RedirectResponse(
         url=f"{settings.FRONTEND_URL}/login/callback?{urlencode(params)}"
@@ -181,24 +198,26 @@ async def login(
             headers={"Retry-After": str(retry_after)},
         )
 
+    invalid_credentials = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
     user = await authenticate_user(form_data.username, form_data.password, db)
     if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise invalid_credentials
+    password_hash = user.password_hash
 
     await reset(login_key)
 
     # Update last_login timestamp
     user.last_login = datetime.now(UTC)
     await db.commit()
-    await db.refresh(user)
 
-    return _access_token_response(
-        request, response, user, await create_session(user.id)
-    )
+    refresh = await _start_session(db, user, password_hash)
+    if refresh is None:
+        raise invalid_credentials
+    return _access_token_response(request, response, user, refresh)
 
 
 @router.get("/oauth/login")
@@ -414,13 +433,12 @@ async def oauth_exchange(
         if user_id and user_id.isdigit()
         else None
     )
-    if user is None:
+    refresh = await _start_session(db, user, user.password_hash) if user else None
+    if refresh is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid login code"
         )
-    return _access_token_response(
-        request, response, user, await create_session(user.id)
-    )
+    return _access_token_response(request, response, user, refresh)
 
 
 def _session_over(request: Request) -> JSONResponse:

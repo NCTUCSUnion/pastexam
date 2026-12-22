@@ -2,19 +2,24 @@ import asyncio
 import hashlib
 import json
 import logging
+import threading
 from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from starlette.websockets import WebSocketDisconnect
 
+from app.api.services import auth as auth_service
 from app.api.services import courses as courses_service
 from app.core.config import settings
 from app.main import app
 from app.models.models import Archive, ArchiveType, Course, CourseCategory, User
+from app.utils import auth as auth_utils
 from app.utils import sessions
 from app.utils.auth import jwt
 from app.utils.redis import get_redis
@@ -71,6 +76,18 @@ def _expired(access, ago=timedelta(minutes=5)):
     claims = _claims(access)
     claims["exp"] = int((datetime.now(UTC) - ago).timestamp())
     return jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+async def _change(client, admin, user, change):
+    headers = {"Authorization": f"Bearer {(await _login(admin))[0]}"}
+    url = f"/users/admin/users/{user.id}"
+    if change == "suspend":
+        response = await client.delete(url, headers=headers)
+    else:
+        response = await client.put(
+            url, headers=headers, json={"password": "AnotherPass456!"}
+        )
+    assert response.status_code == 200
 
 
 @pytest.fixture
@@ -295,22 +312,97 @@ async def test_suspending_or_a_new_password_ends_every_session(
     user = await make_user()
     admin_access, _ = await _login(admin)
     logins = [await _login(user), await _login(user)]
-    headers = {"Authorization": f"Bearer {admin_access}"}
-
-    if change == "suspend":
-        response = await client.delete(f"/users/admin/users/{user.id}", headers=headers)
-    else:
-        response = await client.put(
-            f"/users/admin/users/{user.id}",
-            headers=headers,
-            json={"password": "AnotherPass456!"},
-        )
-    assert response.status_code == 200
+    await _change(client, admin, user, change)
 
     for access, cookie in logins:
         assert (await _post("/auth/refresh", cookie=cookie)).status_code == 401
         assert await _me_status(client, access) == 401
     assert await _me_status(client, admin_access) == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["suspend", "password"])
+async def test_a_login_under_way_does_not_survive_the_change(
+    client, make_user, monkeypatch, change
+):
+    """The change lands while the login is still checking the old password."""
+    admin = await make_user(is_admin=True)
+    user = await make_user()
+    checking, go_on = threading.Event(), threading.Event()
+    verify_password = auth_utils.verify_password
+
+    def slow_verify(password, password_hash):
+        result = verify_password(password, password_hash)
+        if password == user.password and password_hash == user.password_hash:
+            checking.set()
+            go_on.wait(10)
+        return result
+
+    monkeypatch.setattr(auth_utils, "verify_password", slow_verify)
+    user_login = asyncio.create_task(
+        _post("/auth/login", data={"username": user.name, "password": user.password})
+    )
+    await asyncio.to_thread(checking.wait, 10)
+    await _change(client, admin, user, change)
+    go_on.set()
+
+    response = await user_login
+    assert response.status_code == 401
+    assert _set_cookie(response) is None
+    for sid in await get_redis().zrange(f"user_sessions:{user.id}", 0, -1):
+        assert not await get_redis().exists(f"session:{sid}")
+
+
+@pytest.mark.asyncio
+async def test_an_oauth_login_under_way_does_not_survive_a_suspension(
+    client, make_user, session_maker, monkeypatch
+):
+    admin = await make_user(is_admin=True)
+    user = await make_user(is_local=False)
+    create_session = auth_service.create_session
+
+    async def suspended_first(user_id):
+        # After the exchange looked the user up, before it has a session to revoke
+        monkeypatch.setattr(auth_service, "create_session", create_session)
+        await _change(client, admin, user, "suspend")
+        return await create_session(user_id)
+
+    monkeypatch.setattr(
+        auth_service,
+        "oauth_callback",
+        AsyncMock(
+            return_value={
+                "provider": "nycu",
+                "sub": f"sub-{user.id}",
+                "email": user.email,
+                "name": user.name,
+            }
+        ),
+    )
+    async with session_maker() as db:
+        row = await db.get(User, user.id)
+        row.oauth_provider, row.oauth_sub = "nycu", f"sub-{user.id}"
+        await db.commit()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as browser:
+        start = await browser.get("/auth/oauth/login")
+        state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+        callback = await browser.get(
+            "/auth/oauth/callback", params={"code": "c", "state": state}
+        )
+        code = parse_qs(urlparse(callback.headers["location"]).query)["code"][0]
+        monkeypatch.setattr(auth_service, "create_session", suspended_first)
+        response = await browser.post(
+            "/auth/oauth/exchange",
+            json={"code": code},
+            headers={"Origin": settings.FRONTEND_URL},
+        )
+    assert response.status_code == 400
+    assert _set_cookie(response) is None
+    for sid in await get_redis().zrange(f"user_sessions:{user.id}", 0, -1):
+        assert not await get_redis().exists(f"session:{sid}")
 
 
 @pytest.mark.asyncio
