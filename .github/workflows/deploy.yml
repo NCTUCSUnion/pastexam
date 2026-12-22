@@ -13,6 +13,13 @@ jobs:
     steps:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.2.5
+        env:
+          # Passed as environment variables (envs below) instead of being pasted
+          # into the script text
+          DEPLOY_DIRECTORY: ${{ secrets.DEPLOY_DIRECTORY }}
+          DEPLOY_SHA: ${{ github.sha }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
@@ -20,19 +27,28 @@ jobs:
           # SHA256 host key fingerprint of the ECDSA key (the type the action's SSH client prefers);
           # left empty, the host key is not checked
           fingerprint: ${{ secrets.DEPLOY_FINGERPRINT }}
+          envs: DEPLOY_DIRECTORY,DEPLOY_SHA,GHCR_USERNAME,GHCR_TOKEN
           script: |
             set -e
-            cd ${{ secrets.DEPLOY_DIRECTORY }}
+            cd "$DEPLOY_DIRECTORY"
             # Bring compose files, nginx config and scripts to the commit being deployed;
             # stops here if the server checkout has local changes
             REPO_DIR=$(git rev-parse --show-toplevel)
             git -C "$REPO_DIR" fetch --quiet origin main
-            git -C "$REPO_DIR" merge --ff-only --quiet ${{ github.sha }}
-            if [ -n "${{ secrets.GHCR_TOKEN }}" ]; then
-              echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
+            git -C "$REPO_DIR" merge --ff-only --quiet "$DEPLOY_SHA"
+            if [ -n "$GHCR_TOKEN" ]; then
+              echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
             fi
             docker compose pull
+            # Check the new proxy config with the compose nginx service (same image and
+            # mount) before any container is replaced; the running nginx keeps its old config
+            if ! docker compose run --rm --no-deps -T nginx nginx -t; then
+              echo "proxy/nginx.conf failed nginx -t; nothing was restarted"
+              exit 1
+            fi
             docker compose up -d
+            # proxy/nginx.conf is a single-file bind mount, so nginx only sees the new
+            # file after a restart
             docker compose restart nginx
             # Fail the deploy (instead of reporting success) if the backend does not come
             # up. Asks the container directly, so it works whatever compose file is on the
@@ -51,3 +67,21 @@ jobs:
               docker ps --filter name=pastexam-backend --format '{{.Names}}: {{.Status}}'
               exit 1
             fi
+            # Then the whole path the host nginx uses: proxy -> frontend and proxy -> backend
+            ok=no
+            for _ in $(seq 1 12); do
+              if curl -fsS -o /dev/null --max-time 10 http://127.0.0.1:8080/ &&
+                curl -fsS -o /dev/null --max-time 10 http://127.0.0.1:8080/api/statistics; then
+                ok=yes
+                break
+              fi
+              sleep 5
+            done
+            if [ "$ok" != yes ]; then
+              echo "The site did not respond through nginx after deploy"
+              docker ps --filter name=pastexam- --format '{{.Names}}: {{.Status}}'
+              exit 1
+            fi
+            # Drop the images the pull replaced (untagged ones only); rollback.sh pulls
+            # older images from GHCR again by commit
+            docker image prune -f

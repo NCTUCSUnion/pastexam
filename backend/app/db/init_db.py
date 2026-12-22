@@ -1,6 +1,7 @@
 import asyncio
 import os
 import subprocess
+import sys
 import unicodedata
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -18,6 +19,9 @@ from app.utils.auth import get_password_hash
 SEED_DATA_PATH = Path(__file__).with_name("seed_data.yaml")
 # Arbitrary id for the Postgres advisory lock guarding startup migrations
 MIGRATION_LOCK_ID = 7_319_2026
+# Set by the production image after it migrated and seeded before starting uvicorn,
+# so the uvicorn workers skip it
+SKIP_INIT_ENV = "SKIP_DB_INIT"
 
 
 @asynccontextmanager
@@ -43,10 +47,12 @@ def load_seed_data():
 
 
 async def _run_migrations():
-    # Run Alembic migrations instead of create_all
+    # Run Alembic migrations instead of create_all. Use this interpreter directly:
+    # `uv run` would first sync the environment, which installs the dev group from
+    # PyPI in the production image (and fails when PyPI is unreachable)
     result = await asyncio.to_thread(
         subprocess.run,
-        ["uv", "run", "alembic", "upgrade", "head"],
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
         capture_output=True,
         text=True,
@@ -71,7 +77,16 @@ async def _run_migrations():
 
 
 async def init_db():
-    # Every uvicorn worker runs this; the lock also keeps them from seeding twice
+    """Called on app startup."""
+    if os.environ.get(SKIP_INIT_ENV) == "1":
+        # Already done once for the container (python -m app.db.init_db)
+        return
+    await migrate_and_seed()
+
+
+async def migrate_and_seed():
+    # The lock keeps concurrent starters (several uvicorn workers, or the old and new
+    # container during a deploy) from migrating or seeding at the same time
     async with _migration_lock():
         await _run_migrations()
         await _seed_initial_data()
@@ -139,3 +154,15 @@ async def get_session():
     """
     async with AsyncSessionLocal() as session:
         yield session
+
+
+async def _main():
+    try:
+        await migrate_and_seed()
+    finally:
+        await engine.dispose()
+
+
+if __name__ == "__main__":
+    # Run once before uvicorn starts (see the backend Dockerfile)
+    asyncio.run(_main())

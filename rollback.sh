@@ -29,7 +29,8 @@ for service in backend frontend; do
 done
 
 docker compose -f $COMPOSE_FILE up -d
-# nginx caches upstream IPs, which change when containers are recreated
+# proxy/nginx.conf is a single-file bind mount: a running nginx keeps the file it
+# started with, so restart it to load the config of the current checkout
 docker compose -f $COMPOSE_FILE restart nginx
 
 echo "Rollback completed! Running images from $SHA"
