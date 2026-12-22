@@ -448,6 +448,54 @@ async def test_upload_archive_function_user_missing(
         assert exc.value.status_code == 404
 
 
+class _CountingFile(io.BytesIO):
+    """Records how many bytes the handler pulls out of the upload."""
+
+    def __init__(self, data: bytes):
+        super().__init__(data)
+        self.bytes_read = 0
+
+    def read(self, size=-1):
+        chunk = super().read(size)
+        self.bytes_read += len(chunk)
+        return chunk
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("declare_size", [True, False])
+async def test_upload_archive_does_not_read_oversized_files_whole(
+    session_maker, make_user, declare_size
+):
+    user = await make_user()
+    limit = 10 * 1024 * 1024
+    content = b"%PDF-1.4 " + b"x" * (3 * limit)
+    raw = _CountingFile(content)
+    upload = UploadFile(
+        filename="huge.pdf",
+        file=raw,
+        size=len(content) if declare_size else None,
+    )
+
+    async with session_maker() as session:
+        with pytest.raises(HTTPException) as exc:
+            await upload_archive(
+                file=upload,
+                subject="Huge Subject",
+                category=CourseCategory.GENERAL,
+                professor="Prof. Huge",
+                archive_type="midterm",
+                has_answers=False,
+                filename="Huge Archive",
+                academic_year=2024,
+                current_user=UserRoles(user_id=user.id, is_admin=True),
+                db=session,
+            )
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "File size exceeds 10MB limit"
+    # A known size is rejected without reading; otherwise at most one byte past the limit
+    assert raw.bytes_read == (0 if declare_size else limit + 1)
+
+
 @pytest.mark.asyncio
 async def test_upload_archive_function_rejects_non_pdf(
     session_maker,

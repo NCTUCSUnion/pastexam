@@ -72,14 +72,18 @@ async def upload_archive(
     professor = require_name(professor, "Professor")
     filename = require_name(filename, "Archive name")
 
-    file_content = await file.read()
+    too_large = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="File size exceeds 10MB limit",
+    )
+    # Reject before loading the file into memory, and never read past the limit
+    if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+        raise too_large
+    file_content = await file.read(MAX_UPLOAD_BYTES + 1)
     file_size = len(file_content)
 
     if file_size > MAX_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File size exceeds 10MB limit",
-        )
+        raise too_large
     # The PDF header may follow some junk bytes, but must be near the start
     if b"%PDF-" not in file_content[:1024]:
         raise HTTPException(
