@@ -5,17 +5,18 @@ const postMock = vi.hoisted(() => vi.fn())
 const putMock = vi.hoisted(() => vi.fn())
 const patchMock = vi.hoisted(() => vi.fn())
 const deleteMock = vi.hoisted(() => vi.fn())
-const tokenRef = vi.hoisted(() => ({ value: 'token-a' }))
+// The signed-in user; the token changes when it is refreshed, the user id does not
+const userRef = vi.hoisted(() => ({ value: { id: 1 } }))
 
 vi.mock('@/api/services/client', () => ({
   api: { get: getMock, post: postMock, put: putMock, patch: patchMock, delete: deleteMock },
 }))
 
 vi.mock('@/utils/auth', () => ({
-  getToken: () => tokenRef.value,
+  getCurrentUser: () => userRef.value,
 }))
 
-import { courseService, professorsOf } from '@/api/services/courses.js'
+import { courseService, professorsOf, COURSES_MAX_AGE_MS } from '@/api/services/courses.js'
 import { archiveService } from '@/api/services/archives.js'
 import * as adminService from '@/api/services/admin.js'
 
@@ -29,7 +30,7 @@ describe('course and archive cache', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
-    tokenRef.value = 'token-a'
+    userRef.value = { id: 1 }
     courseService.clearCache()
     for (const mock of [getMock, postMock, putMock, patchMock, deleteMock]) mock.mockReset()
     getMock.mockImplementation(async (url) => {
@@ -43,15 +44,64 @@ describe('course and archive cache', () => {
     vi.useRealTimers()
   })
 
-  it('loads the course menu once per login', async () => {
+  it('keeps the course menu for the same user and never shows it to another', async () => {
     const first = await courseService.listCourses()
+    // Same user after a token refresh
+    userRef.value = { id: 1, name: 'refreshed token' }
     const second = await courseService.listCourses()
     expect(second).toBe(first)
     expect(getMock).toHaveBeenCalledTimes(1)
 
-    tokenRef.value = 'token-b'
+    userRef.value = { id: 2 }
     await courseService.listCourses()
     expect(getMock).toHaveBeenCalledTimes(2)
+
+    userRef.value = null
+    await courseService.listCourses()
+    expect(getMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('shows an old menu at once and refreshes it in the background', async () => {
+    const first = await courseService.listCourses()
+
+    vi.advanceTimersByTime(COURSES_MAX_AGE_MS)
+    const onRefresh = vi.fn()
+    expect(await courseService.listCourses({ onRefresh })).toBe(first)
+    expect(getMock).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(1)
+    let resolve
+    getMock.mockImplementationOnce(() => new Promise((r) => (resolve = r)))
+    const otherOnRefresh = vi.fn()
+    // The old copy is shown while the newer one is on its way, for everyone who asks
+    expect(await courseService.listCourses({ onRefresh })).toBe(first)
+    expect(await courseService.listCourses({ onRefresh: otherOnRefresh })).toBe(first)
+    expect(getMock).toHaveBeenCalledTimes(2)
+
+    const newer = { data: { freshman: [{ id: 2, name: 'Linear Algebra' }] } }
+    resolve(newer)
+    await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledWith(newer))
+    expect(otherOnRefresh).toHaveBeenCalledWith(newer)
+    expect(await courseService.listCourses()).toBe(newer)
+    expect(getMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops a background refresh that was sent before the menu changed', async () => {
+    await courseService.listCourses()
+    vi.advanceTimersByTime(COURSES_MAX_AGE_MS + 1)
+
+    let resolve
+    getMock.mockImplementationOnce(() => new Promise((r) => (resolve = r)))
+    const onRefresh = vi.fn()
+    courseService.listCourses({ onRefresh })
+    courseService.forgetCourses()
+    resolve({ data: { stale: [] } })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(onRefresh).not.toHaveBeenCalled()
+    const fresh = await courseService.listCourses()
+    expect(fresh.data).toEqual({ freshman: [{ id: 1, name: 'Calculus' }] })
   })
 
   it('asks again after a failed load and after the menu was forgotten', async () => {
@@ -83,12 +133,15 @@ describe('course and archive cache', () => {
     })
   })
 
-  it('never shows a list kept for another login', async () => {
+  it('keeps archive lists for the same user only', async () => {
     await courseService.getCourseArchives(1)
-    tokenRef.value = 'token-b'
+    userRef.value = { id: 1, name: 'refreshed token' }
+    expect(courseService.peekCourseArchives(1)).not.toBeNull()
+
+    userRef.value = { id: 2 }
     expect(courseService.peekCourseArchives(1)).toBeNull()
 
-    tokenRef.value = 'token-a'
+    userRef.value = { id: 1 }
     courseService.clearCache()
     expect(courseService.peekCourseArchives(1)).toBeNull()
   })

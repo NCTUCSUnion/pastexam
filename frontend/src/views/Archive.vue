@@ -591,12 +591,16 @@ const groupedArchives = computed(() => {
   return Object.values(groups).sort((a, b) => b.year - a.year)
 })
 
+// Always take the new list: a rename keeps the count the same but must still show
+function showCourseMenu(response) {
+  coursesList.value = response.data
+}
+
 async function fetchCourses() {
   try {
     loading.value = true
-    const response = await courseService.listCourses()
-    // Always take the new list: a rename keeps the count the same but must still show
-    coursesList.value = response.data
+    // An old menu in memory shows at once; a newer one replaces it when it arrives
+    showCourseMenu(await courseService.listCourses({ onRefresh: showCourseMenu }))
   } catch (error) {
     notifyError(toast, error, {
       log: 'Error fetching courses:',
@@ -607,6 +611,12 @@ async function fetchCourses() {
     loading.value = false
   }
 }
+
+// The upload dialog offers the menu's courses: bring an old menu up to date when it opens
+watch(showUploadDialog, (open) => {
+  if (!open) return
+  courseService.listCourses({ onRefresh: showCourseMenu }).catch(() => {})
+})
 
 function filterBySubject(course) {
   trackEvent(EVENTS.SELECT_COURSE, {

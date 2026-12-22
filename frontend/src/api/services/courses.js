@@ -1,12 +1,20 @@
 import { api } from './client'
-import { getToken } from '../../utils/auth'
+import { getCurrentUser } from '../../utils/auth'
 
-// Answers are kept per login: an entry made with another token (another login, or after
-// logout) is never used.
+// Kept per user, not per token: a refreshed token still belongs to the same user
+const getCurrentUserId = () => getCurrentUser()?.id ?? null
 
-// The course menu changes rarely; one answer per login serves the archive page, the
-// upload dialog and the AI exam dialog
+// Answers are kept per user and never shown to another user.
+// clearCache() also drops them on login and logout.
+
+// The course menu changes rarely. It is shown from memory at once, and asked for again
+// in the background once the copy is older than this.
+export const COURSES_MAX_AGE_MS = 5 * 60 * 1000
+// { userId, request, receivedAt, refresh }: receivedAt is set once the answer arrived,
+// refresh is the background request in flight, shared by everyone who asks meanwhile
 let cachedCourses = null
+// Bumped when the menu is dropped, so an answer to an older request is not kept
+let coursesGeneration = 0
 
 // Archive lists of the courses opened most recently, oldest first. Each keeps the time
 // the server answered, since links signed in the list expire counting from then.
@@ -24,44 +32,88 @@ function rememberArchives(courseId, entry) {
   }
 }
 
+function requestCourses(userId) {
+  const request = api.get('/courses')
+  const entry = { userId, request, receivedAt: null, refresh: null }
+  request.then(
+    () => {
+      if (cachedCourses === entry) entry.receivedAt = Date.now()
+    },
+    () => {
+      if (cachedCourses === entry) cachedCourses = null
+    }
+  )
+  cachedCourses = entry
+  return entry
+}
+
+function refreshCourses(entry) {
+  if (!entry.refresh) {
+    const generation = coursesGeneration
+    entry.refresh = api
+      .get('/courses')
+      .then((response) => {
+        // Dropped or replaced meanwhile (a change, another user): the answer may be stale
+        if (cachedCourses !== entry || generation !== coursesGeneration) return null
+        cachedCourses = {
+          userId: entry.userId,
+          request: Promise.resolve(response),
+          receivedAt: Date.now(),
+          refresh: null,
+        }
+        return response
+      })
+      .catch(() => {
+        entry.refresh = null
+        return null
+      })
+  }
+  return entry.refresh
+}
+
 // Unique professor names in a course's archives, sorted
 export function professorsOf(archives) {
   return Array.from(new Set(archives.map((archive) => archive.professor).filter(Boolean))).sort()
 }
 
 export const courseService = {
-  listCourses() {
-    const token = getToken()
-    if (!cachedCourses || cachedCourses.token !== token) {
-      const request = api.get('/courses')
-      cachedCourses = { token, request }
-      request.catch(() => {
-        if (cachedCourses?.request === request) cachedCourses = null
+  // Resolves with the menu at once when it is in memory. If that copy is old, a newer
+  // one is asked for in the background and passed to `onRefresh` when it arrives.
+  listCourses({ onRefresh } = {}) {
+    const userId = getCurrentUserId()
+    if (!cachedCourses || cachedCourses.userId !== userId) {
+      return requestCourses(userId).request
+    }
+    const entry = cachedCourses
+    if (entry.receivedAt !== null && Date.now() - entry.receivedAt > COURSES_MAX_AGE_MS) {
+      refreshCourses(entry).then((response) => {
+        if (response) onRefresh?.(response)
       })
     }
-    return cachedCourses.request
+    return entry.request
   },
 
   // After a course was added, renamed or removed
   forgetCourses() {
+    coursesGeneration += 1
     cachedCourses = null
   },
 
   // Always asks the server, and keeps the answer for peekCourseArchives
   async getCourseArchives(courseId) {
-    const token = getToken()
+    const userId = getCurrentUserId()
     const generation = archivesGeneration
     const response = await api.get(`/courses/${courseId}/archives`)
-    if (generation === archivesGeneration && token === getToken()) {
-      rememberArchives(courseId, { token, data: response.data, receivedAt: Date.now() })
+    if (generation === archivesGeneration && userId === getCurrentUserId()) {
+      rememberArchives(courseId, { userId, data: response.data, receivedAt: Date.now() })
     }
     return response
   },
 
-  // The last list received for this course in this login: { data, receivedAt } or null
+  // The last list received for this course by this user: { data, receivedAt } or null
   peekCourseArchives(courseId) {
     const entry = cachedArchives.get(courseId)
-    if (!entry || entry.token !== getToken()) return null
+    if (!entry || entry.userId !== getCurrentUserId()) return null
     return { data: entry.data, receivedAt: entry.receivedAt }
   },
 
@@ -79,8 +131,9 @@ export const courseService = {
     return professorsOf(archives)
   },
 
+  // On login and logout
   clearCache() {
-    cachedCourses = null
+    this.forgetCourses()
     archivesGeneration += 1
     cachedArchives.clear()
   },
