@@ -344,6 +344,50 @@ describe('GenerateAIExamModal', () => {
     wrapper.unmount()
   })
 
+  it('saves the previewed archive without downloading it again', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    const clicked = []
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      clicked.push({ href: this.href, download: this.download })
+    })
+    const originalCreateObjectURL = window.URL.createObjectURL
+    const originalRevokeObjectURL = window.URL.revokeObjectURL
+    window.URL.createObjectURL = vi.fn(() => 'blob:preview')
+    window.URL.revokeObjectURL = vi.fn()
+    archiveServiceMock.getArchiveDownloadUrl.mockResolvedValue({
+      data: { url: 'https://example.com/download.pdf' },
+    })
+
+    vm.selectedCourseId = 'course-1'
+    vm.archivePreviewMeta = {
+      archiveId: 'arch-1',
+      title: 'Midterm',
+      academicYear: '2023',
+      archiveType: 'midterm',
+      courseName: 'Calculus I',
+      professorName: 'Prof. Lin',
+    }
+
+    const done = vi.fn()
+    await vm.downloadArchiveFromPreview(done, () => Promise.resolve(new Uint8Array([1])))
+    expect(done).toHaveBeenCalled()
+    expect(clicked).toEqual([
+      { href: 'blob:preview', download: '2023_Calculus I_Prof. Lin_Midterm.pdf' },
+    ])
+    // Still counted as a download
+    expect(archiveServiceMock.getArchiveDownloadUrl).toHaveBeenCalledWith('course-1', 'arch-1')
+
+    // Nothing loaded: the browser downloads the link in this tab
+    await vm.downloadArchiveFromPreview(vi.fn(), () => Promise.resolve(null))
+    expect(clicked.at(-1)).toEqual({ href: 'https://example.com/download.pdf', download: '' })
+
+    clickSpy.mockRestore()
+    window.URL.createObjectURL = originalCreateObjectURL
+    window.URL.revokeObjectURL = originalRevokeObjectURL
+    wrapper.unmount()
+  })
+
   it('reuses the archives fetched for the professor list', async () => {
     const wrapper = mountModal()
     const vm = wrapper.vm

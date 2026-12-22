@@ -134,6 +134,13 @@ function mountDialog() {
   })
 }
 
+const uploadResult = {
+  success: true,
+  archive: { id: 'a9', name: 'Final', is_mine: true, download_count: 0 },
+  course: { id: 'c1', name: 'Calculus', category: 'freshman' },
+  course_created: false,
+}
+
 describe('UploadArchiveDialog', () => {
   beforeAll(async () => {
     ensureDomMatrix()
@@ -143,7 +150,7 @@ describe('UploadArchiveDialog', () => {
   beforeEach(() => {
     trackEventMock.mockReset()
     toastAddMock.mockReset()
-    archiveServiceMock.uploadArchive.mockResolvedValue()
+    archiveServiceMock.uploadArchive.mockResolvedValue({ data: uploadResult })
     courseServiceMock.getCourseArchives.mockResolvedValue({
       data: [{ professor: 'Prof. Lin' }, { professor: 'Prof. Chen' }, { professor: 'Prof. Lin' }],
     })
@@ -213,7 +220,8 @@ describe('UploadArchiveDialog', () => {
     expect(toastAddMock).toHaveBeenCalledWith(
       expect.objectContaining({ severity: 'success', summary: '上傳成功' })
     )
-    expect(wrapper.emitted('upload-success')).toBeTruthy()
+    // The page adds the new archive from the response instead of reloading
+    expect(wrapper.emitted('upload-success')).toEqual([[uploadResult]])
 
     wrapper.unmount()
   })

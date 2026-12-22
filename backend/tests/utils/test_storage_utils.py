@@ -1,4 +1,3 @@
-from datetime import timedelta
 
 from app.utils import storage
 
@@ -14,7 +13,7 @@ class FakeStorage:
     def make_bucket(self, bucket):
         self.called_make_bucket = True
 
-    def presigned_get_object(self, bucket_name, object_name, expires):
+    def presigned_get_object(self, bucket_name, object_name, expires, **_kwargs):
         return (
             f"http://{storage.settings.RUSTFS_ENDPOINT}/{bucket_name}/"
             f"{object_name}?expires={int(expires.total_seconds())}"
@@ -35,10 +34,7 @@ def test_presigned_get_url_rewrites_endpoint(monkeypatch):
     fake = FakeStorage(exists=True)
     monkeypatch.setattr(storage, "_storage_client", fake)
 
-    url = storage.presigned_get_url(
-        "path/to/file.pdf",
-        expires=timedelta(minutes=10),
-    )
+    url = storage.presigned_get_url("path/to/file.pdf")
     assert url.startswith(storage.settings.EXTERNAL_ENDPOINT)
     assert "path/to/file.pdf" in url
 
@@ -51,5 +47,52 @@ def test_presigning_needs_no_request_to_storage(monkeypatch):
     # Nothing listens here, so any request would fail
     monkeypatch.setattr(storage.settings, "RUSTFS_ENDPOINT", "127.0.0.1:9")
 
-    url = storage.presigned_get_url("a.pdf", expires=timedelta(minutes=1))
+    url = storage.presigned_get_url("a.pdf")
     assert "a.pdf" in url
+
+
+def _signing_client(monkeypatch):
+    monkeypatch.setattr(storage, "_storage_client", None)
+    monkeypatch.setattr(storage.Minio, "bucket_exists", lambda *_a, **_k: True)
+
+
+def _query(url: str) -> dict[str, str]:
+    from urllib.parse import parse_qsl, urlsplit
+
+    return dict(parse_qsl(urlsplit(url).query))
+
+
+def test_signed_urls_stay_the_same_within_an_hour(monkeypatch):
+    from datetime import UTC, datetime
+
+    _signing_client(monkeypatch)
+    early = datetime(2026, 12, 23, 10, 0, 5, tzinfo=UTC)
+    late = datetime(2026, 12, 23, 10, 59, 59, tzinfo=UTC)
+    next_hour = datetime(2026, 12, 23, 11, 0, 0, tzinfo=UTC)
+
+    first = storage.presigned_get_url("archives/1/a.pdf", now=early)
+    # The browser can reuse what it already loaded for the same URL
+    assert storage.presigned_get_url("archives/1/a.pdf", now=late) == first
+    assert storage.presigned_get_url("archives/1/a.pdf", now=next_hour) != first
+
+    query = _query(first)
+    assert query["X-Amz-Date"] == "20261223T100000Z"
+    # Signed at the start of the hour and valid for two: at least an hour left
+    assert query["X-Amz-Expires"] == "7200"
+    assert query["response-cache-control"] == "private, max-age=3600"
+    assert "response-content-disposition" not in query
+
+
+def test_download_urls_ask_the_browser_to_save_the_file(monkeypatch):
+    _signing_client(monkeypatch)
+
+    url = storage.presigned_get_url(
+        "archives/1/a.pdf", download_name="2024_微積分 (一)_王教授_期中考.pdf"
+    )
+
+    disposition = _query(url)["response-content-disposition"]
+    assert disposition == (
+        "attachment; filename=\"archive.pdf\"; filename*=UTF-8''"
+        "2024_%E5%BE%AE%E7%A9%8D%E5%88%86%20%28%E4%B8%80%29_"
+        "%E7%8E%8B%E6%95%99%E6%8E%88_%E6%9C%9F%E4%B8%AD%E8%80%83.pdf"
+    )

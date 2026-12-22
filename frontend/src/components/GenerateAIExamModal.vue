@@ -408,6 +408,7 @@ import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import { isUnauthorizedError } from '../utils/http'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { getCurrentUser } from '../utils/auth'
+import { archiveFileName, saveBytes, startDownload } from '../utils/download'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
 
@@ -764,28 +765,41 @@ const closeArchivePreview = () => {
   }
 }
 
-const downloadArchiveFromPreview = async (done) => {
+const downloadArchiveFromPreview = async (done, getPdfBytes) => {
   const finish = typeof done === 'function' ? done : () => {}
   const courseId = selectedCourseId.value
-  const archiveId = archivePreviewMeta.value.archiveId
+  const meta = { ...archivePreviewMeta.value }
 
-  if (!courseId || !archiveId) {
+  if (!courseId || !meta.archiveId) {
     finish()
     return
   }
 
   try {
-    const { data } = await archiveService.getArchiveDownloadUrl(courseId, archiveId)
+    // The preview already holds the PDF: save it instead of downloading it again
+    const bytes = getPdfBytes ? await getPdfBytes().catch(() => null) : null
+    if (bytes) {
+      saveBytes(
+        bytes,
+        archiveFileName({
+          year: meta.academicYear,
+          courseName: meta.courseName,
+          professor: meta.professorName,
+          name: meta.title,
+        })
+      )
+      // Asking for the link is what counts a download
+      archiveService
+        .getArchiveDownloadUrl(courseId, meta.archiveId)
+        .catch((error) => console.error('Failed to count the download:', error))
+      return
+    }
+
+    const { data } = await archiveService.getArchiveDownloadUrl(courseId, meta.archiveId)
     const url = data?.url
     if (!url) throw new Error('Missing download url')
-
-    const link = document.createElement('a')
-    link.href = url
-    link.target = '_blank'
-    link.rel = 'noopener noreferrer'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    // The link makes the browser save the file
+    startDownload(url)
   } catch (error) {
     console.error('Download error:', error)
     if (!isUnauthorizedError(error)) {

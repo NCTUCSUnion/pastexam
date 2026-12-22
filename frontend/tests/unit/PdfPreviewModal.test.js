@@ -110,9 +110,16 @@ describe('PdfPreviewModal', () => {
     expect(vm.downloading).toBe(true)
     const downloadEmit = wrapper.emitted('download')
     expect(downloadEmit).toBeTruthy()
-    const complete = downloadEmit[0][0]
+    const [complete, getPdfBytes] = downloadEmit[0]
     complete()
     expect(vm.downloading).toBe(false)
+    // After a load error there are no bytes to save
+    vm.handlePdfError(new Error('failed'))
+    pdfState.pdfRef.value = { promise: Promise.resolve({ getData: () => new Uint8Array([1]) }) }
+    await expect(getPdfBytes()).resolves.toBeNull()
+    // The loaded PDF is handed over instead of being downloaded again
+    vm.handlePdfLoaded()
+    await expect(getPdfBytes()).resolves.toEqual(new Uint8Array([1]))
 
     unauthorizedCallbacks.forEach((cb) => cb())
     expect(wrapper.emitted('update:visible')).toBeTruthy()

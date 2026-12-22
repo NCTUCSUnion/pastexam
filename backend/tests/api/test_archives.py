@@ -67,6 +67,15 @@ async def test_upload_archive_creates_course_and_archive(
         archive_data = body["archive"]
         assert archive_data["name"] == f"Final Exam {unique}"
         assert archive_data["professor"] == "Prof. Test"
+        # The list entry the page can show without reloading the course
+        assert archive_data["academic_year"] == 2024
+        assert archive_data["archive_type"] == "final"
+        assert archive_data["is_mine"] is True
+        assert archive_data["download_count"] == 0
+        assert "uploader_id" not in archive_data
+        assert body["course_created"] is True
+        assert body["course"]["name"] == unique_course
+        assert body["course"]["category"] == CourseCategory.GENERAL.value
 
         async with session_maker() as session:
             result = await session.execute(
@@ -82,6 +91,7 @@ async def test_upload_archive_creates_course_and_archive(
             assert archive is not None
             assert archive.course_id == course.id
             assert archive.uploader_id == user_id
+            assert body["course"]["id"] == course.id
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 
@@ -179,6 +189,13 @@ async def test_upload_archive_reuses_existing_course(
             },
         )
         assert response.status_code == 200
+        body = response.json()
+        assert body["course_created"] is False
+        assert body["course"] == {
+            "id": course.id,
+            "name": subject,
+            "category": CourseCategory.GENERAL.value,
+        }
 
         async with session_maker() as session:
             count = await session.execute(
