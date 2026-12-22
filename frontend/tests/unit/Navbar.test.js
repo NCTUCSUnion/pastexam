@@ -456,6 +456,22 @@ describe('Navbar methods', () => {
     expect(ctx.googleLoginEnabled).toBe(false)
   })
 
+  it('asks for the login providers only when the login dialog first opens', () => {
+    const ctx = {
+      loginDialogMounted: false,
+      loginProvidersRequested: false,
+      loadLoginProviders: vi.fn(),
+    }
+    Navbar.watch.loginVisible.handler.call(ctx, false)
+    expect(ctx.loadLoginProviders).not.toHaveBeenCalled()
+    expect(ctx.loginDialogMounted).toBe(false)
+
+    Navbar.watch.loginVisible.handler.call(ctx, true)
+    Navbar.watch.loginVisible.handler.call(ctx, true)
+    expect(ctx.loginDialogMounted).toBe(true)
+    expect(ctx.loadLoginProviders).toHaveBeenCalledTimes(1)
+  })
+
   it('handles OAuth login shortcut', () => {
     const ctx = {
       loginVisible: true,
@@ -793,6 +809,8 @@ describe('Navbar methods', () => {
 
     expect(unauthWrapper.find('[data-icon="pi pi-sign-in"]').exists()).toBe(true)
     expect(unauthWrapper.find('[data-icon="pi pi-sign-out"]').exists()).toBe(false)
+    // Nothing asks for the providers until the login dialog is opened
+    expect(getLoginProvidersMock).not.toHaveBeenCalled()
     expect(unauthWrapper.findComponent({ name: 'NotificationCenterModal' }).exists()).toBe(false)
 
     unauthWrapper.unmount()

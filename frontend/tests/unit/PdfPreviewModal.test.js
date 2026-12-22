@@ -192,6 +192,39 @@ describe('PdfPreviewModal', () => {
     wrapper.unmount()
   })
 
+  it('only creates the discussion panel once it is opened', async () => {
+    localStorage.setItem('discussion-desktop-default-open', '0')
+    const wrapper = mount(PdfPreviewModal, {
+      props: {
+        visible: true,
+        previewUrl: '',
+        courseId: 1,
+        archiveId: 2,
+      },
+      global: {
+        stubs: {
+          Dialog: stubComponent,
+          ProgressSpinner: stubComponent,
+          Button: stubComponent,
+          ArchiveDiscussionPanel: { template: '<div class="discussion-panel-stub"></div>' },
+        },
+      },
+    })
+
+    // The stubbed dialogs render every slot, so look inside the desktop side panel only
+    expect(wrapper.find('.discussion-wrapper .discussion-panel-stub').exists()).toBe(false)
+    wrapper.vm.handleDiscussionClick()
+    await nextTick()
+    expect(wrapper.find('.discussion-wrapper .discussion-panel-stub').exists()).toBe(true)
+    // Collapsing keeps it, so the closing animation still has content
+    wrapper.vm.handleDiscussionClick()
+    await nextTick()
+    expect(wrapper.find('.discussion-wrapper .discussion-panel-stub').exists()).toBe(true)
+
+    localStorage.removeItem('discussion-desktop-default-open')
+    wrapper.unmount()
+  })
+
   it('renders discussion panel when enabled and ids present', async () => {
     const wrapper = mount(PdfPreviewModal, {
       props: {

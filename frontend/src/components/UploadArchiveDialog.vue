@@ -359,7 +359,6 @@
 import { ref, computed, watch, nextTick, defineAsyncComponent } from 'vue'
 import { useToast } from 'primevue/usetoast'
 import { courseService, archiveService } from '../api'
-import { PDFDocument } from 'pdf-lib'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { useMountOnce } from '../utils/useMountOnce'
@@ -401,6 +400,8 @@ const describeInvalidFile = (file) => {
 
 // Strip author and other metadata so uploads stay anonymous
 const prepareAnonymousPdf = async (file) => {
+  // pdf-lib is large and only needed at upload time
+  const { PDFDocument } = await import('pdf-lib')
   let pdfDoc
   try {
     pdfDoc = await PDFDocument.load(await file.arrayBuffer())
