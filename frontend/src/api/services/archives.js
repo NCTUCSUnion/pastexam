@@ -1,5 +1,6 @@
 import { api } from './client'
 import { courseService } from './courses'
+import { keepWsTicket } from './wsTickets'
 
 // The answer names the course the archive is in now; drop the cached lists it changed
 function forgetChangedCourses(response, ...courseIds) {
@@ -19,8 +20,11 @@ export const archiveService = {
     return response
   },
 
-  getArchivePreviewUrl(courseId, archiveId) {
-    return api.get(`/courses/${courseId}/archives/${archiveId}/preview`)
+  async getArchivePreviewUrl(courseId, archiveId) {
+    const response = await api.get(`/courses/${courseId}/archives/${archiveId}/preview`)
+    // Opens the preview's discussion socket without asking for a ticket
+    keepWsTicket(`discussion:${archiveId}`, response.data.ws_ticket)
+    return response
   },
 
   getArchiveDownloadUrl(courseId, archiveId) {

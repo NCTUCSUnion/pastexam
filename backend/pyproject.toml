@@ -16,6 +16,7 @@ dependencies = [
     "httpx>=0.28.1",
     "itsdangerous>=2.2.0",
     "minio>=7.2.15",
+    "pikepdf>=10.18.5",
     "psycopg2-binary>=2.9.12",
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.15.1",

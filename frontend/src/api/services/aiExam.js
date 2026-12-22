@@ -1,23 +1,22 @@
-import { api, bindUnauthorizedWebSocket, buildWebSocketUrl } from './client'
-import { getToken } from '../../utils/auth'
+import { api } from './client'
+import { keepWsTicket, openTicketedWebSocket } from './wsTickets'
 
 export const aiExamService = {
-  generateMockExam(params) {
-    return api.post('/ai-exam/generate', {
+  async generateMockExam(params) {
+    const response = await api.post('/ai-exam/generate', {
       archive_ids: params.archive_ids,
       prompt: params.prompt || null,
       // Only send a temperature when asked; Gemini 3 works best with its default
       temperature: params.temperature ?? null,
     })
+    // Opens the task's status socket without asking for a ticket
+    keepWsTicket(`task:${response.data.task_id}`, response.data.ws_ticket)
+    return response
   },
 
-  openTaskStatusWebSocket(taskId, { token } = {}) {
-    const authToken = token ?? getToken()
-    const url = buildWebSocketUrl(`/ai-exam/ws/task/${taskId}`, {
-      queryParams: authToken ? { token: authToken } : {},
-    })
-    if (!url) return null
-    return bindUnauthorizedWebSocket(new WebSocket(url))
+  // Resolves to the socket, or null
+  openTaskStatusWebSocket(taskId) {
+    return openTicketedWebSocket(`/ai-exam/ws/task/${taskId}`, `task:${taskId}`)
   },
 
   deleteTask(taskId) {

@@ -345,13 +345,37 @@ async function connect() {
   loading.value = true
   historyLoaded.value = false
 
-  const ws = discussionService.openArchiveDiscussionWebSocket(courseId, archiveId)
+  let ws
+  try {
+    // Asks for a ticket first unless the preview link brought one
+    ws = await discussionService.openArchiveDiscussionWebSocket(courseId, archiveId)
+  } catch (error) {
+    if (seq !== connectSeq) return
+    loading.value = false
+    connecting.value = false
+    // A logged-out user is sent to log in by the API client
+    if (error?.response?.status !== 401) scheduleReconnect()
+    return
+  }
+  if (seq !== connectSeq) {
+    // Superseded or closed while asking for the ticket
+    if (ws) {
+      ws.__manualClose = true
+      ws.close()
+    }
+    return
+  }
   if (!ws) {
     loading.value = false
     connecting.value = false
     return
   }
   socket = ws
+
+  // The server joins the discussion before it reads the history, so messages and
+  // deletions can arrive ahead of the history that may not reflect them yet
+  const early = []
+  const deletedIds = new Set()
 
   ws.onopen = () => {
     if (seq !== connectSeq) return
@@ -366,7 +390,17 @@ async function connect() {
       const data = JSON.parse(event.data)
       if (!data || typeof data !== 'object') return
       if (data.type === 'history' && Array.isArray(data.messages)) {
-        messages.value = data.messages
+        // The user's own name comes with the history instead of from /users/me
+        if (data.me) {
+          profile.value = {
+            nickname: (data.me.nickname || data.me.name || '').trim(),
+            name: (data.me.name || '').trim(),
+          }
+        }
+        const known = new Set(data.messages.map((m) => m.id))
+        messages.value = [...data.messages, ...early.filter((m) => !known.has(m.id))]
+          .filter((m) => !deletedIds.has(m.id))
+          .sort((a, b) => a.id - b.id)
         historyLoaded.value = true
         loading.value = false
         await nextTick()
@@ -388,6 +422,7 @@ async function connect() {
       }
       if (data.type === 'message' && data.message) {
         const incoming = data.message
+        if (!historyLoaded.value) early.push(incoming)
         if (messages.value.some((m) => m.id === incoming.id)) return
         const user = currentUser.value
         const preferredName = (profile.value.nickname || profile.value.name || '').trim()
@@ -404,6 +439,7 @@ async function connect() {
         return
       }
       if (data.type === 'delete' && data.message_id) {
+        if (!historyLoaded.value) deletedIds.add(data.message_id)
         messages.value = messages.value.filter((m) => m.id !== data.message_id)
       }
     } catch {
@@ -509,26 +545,14 @@ watch(
 )
 
 onMounted(() => {
-  loadMe()
   connect()
 })
 
 onBeforeUnmount(() => {
+  // A connect still waiting for its ticket must not open a socket afterwards
+  connectSeq += 1
   closeSocket()
 })
-
-async function loadMe() {
-  if (!currentUser.value) return
-  try {
-    const { data } = await userService.getMe()
-    profile.value = {
-      nickname: (data?.nickname || data?.name || '').trim(),
-      name: (data?.name || '').trim(),
-    }
-  } catch {
-    // ignore
-  }
-}
 
 function openNicknameDialog() {
   nicknameDraft.value = (profile.value.nickname || profile.value.name || '').trim()

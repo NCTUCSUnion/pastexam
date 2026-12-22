@@ -10,6 +10,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
+from app.db import session as db_session
 from app.db.session import get_session
 from app.models.models import (
     ApiKeyResponse,
@@ -20,8 +21,8 @@ from app.models.models import (
     User,
     UserRoles,
 )
-from app.utils.auth import get_active_user, get_current_user
-from app.utils.auth_ws import get_ws_token_payload
+from app.utils.auth import get_active_user, get_current_token, get_current_user
+from app.utils.auth_ws import get_ws_ticket_payload, issue_ws_ticket
 from app.utils.crypto import decrypt_secret, encrypt_secret
 
 logger = logging.getLogger(__name__)
@@ -90,14 +91,16 @@ async def _close_quietly(websocket: WebSocket, code: int) -> None:
 async def stream_task_status(websocket: WebSocket, task_id: str):
     await websocket.accept()
 
-    payload = await get_ws_token_payload(websocket)
+    payload = await get_ws_ticket_payload(websocket, f"task:{task_id}")
     if not payload:
         await websocket.close(code=4401)
         return
-    user_id = payload.get("uid")
-    if not user_id:
-        await websocket.close(code=4401)
-        return
+    user_id = payload["uid"]
+    # A suspended user's token is still valid until it expires
+    async with db_session.AsyncSessionLocal() as db:
+        if not await get_active_user(db, user_id):
+            await websocket.close(code=4401)
+            return
     exp = payload.get("exp")
     exp_ts = float(exp) if exp is not None else None
 
@@ -342,6 +345,7 @@ async def _claim_active_slot(redis, active_key: str, task_id: str) -> str | None
 async def submit_generate_task(
     request: GenerateExamRequest,
     current_user: UserRoles = Depends(get_current_user),
+    token: str = Depends(get_current_token),
 ):
     """Submit AI exam generation task"""
     from app.worker import get_redis_pool
@@ -402,6 +406,10 @@ async def submit_generate_task(
             task_id=job.job_id,
             status="pending",
             message="Task submitted, please check results later",
+            # The client opens the status socket right away
+            ws_ticket=await issue_ws_ticket(
+                token, current_user.user_id, f"task:{job.job_id}"
+            ),
         )
 
     except HTTPException:
