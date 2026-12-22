@@ -3,6 +3,7 @@
     class="h-full flex flex-column align-items-center justify-content-center code-background relative"
     :class="{ 'text-gray-100': isDarkTheme, 'text-gray-900': !isDarkTheme }"
   >
+    <span class="code-background-layer" aria-hidden="true"></span>
     <div
       class="text-left px-4 w-full max-w-2xl relative z-1 flex-1 flex align-items-center justify-content-center"
       style="margin-top: -10vh"
@@ -347,38 +348,12 @@ function formatNumber(num) {
 function setBg() {
   const el = document.querySelector('.code-background')
   if (el) {
-    el.style.setProperty('background-image', getCodeBgSvg())
+    el.style.setProperty('--code-bg-image', getCodeBgSvg())
   }
 }
 </script>
 
 <style scoped>
-.code-background {
-  position: relative;
-}
-
-.code-background::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-
-  animation: scrollBackground 120s linear infinite;
-  pointer-events: none;
-  z-index: 0;
-}
-
-@keyframes scrollBackground {
-  from {
-    background-position: 0 0;
-  }
-  to {
-    background-position: 300% 300%;
-  }
-}
-
 .code-container {
   height: 180px;
 }

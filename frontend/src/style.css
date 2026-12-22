@@ -79,18 +79,57 @@ html.dark {
   height: 64px !important;
 }
 
+/* Drifting code-pattern background (Home, NotFound, LoginCallback). The pattern is drawn on
+   a pseudo-element that moves with transform, so the browser only moves a layer each frame
+   instead of repainting the whole page. The tile is 300px, so moving by whole tiles loops
+   seamlessly. */
 .code-background {
   position: relative;
-  background-position: 0 0;
-  animation: scrollBackground 120s linear infinite;
+  isolation: isolate;
 }
 
-@keyframes scrollBackground {
-  from {
-    background-position: 0 0;
-  }
+.code-background-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.code-background-layer::before {
+  content: '';
+  position: absolute;
+  top: -300px;
+  left: -600px;
+  right: 0;
+  bottom: 0;
+  background-image: var(--code-bg-image);
+  will-change: transform;
+  animation: codeBackgroundDrift 21s linear infinite;
+}
+
+@keyframes codeBackgroundDrift {
   to {
-    background-position: 300% 300%;
+    transform: translate(600px, 300px);
+  }
+}
+
+/* Narrow screens drifted almost straight down before, so keep that */
+@media (max-width: 767px) {
+  .code-background-layer::before {
+    animation: codeBackgroundDriftDown 25s linear infinite;
+  }
+}
+
+@keyframes codeBackgroundDriftDown {
+  to {
+    transform: translate(0, 300px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-background-layer::before {
+    animation: none;
   }
 }
 
