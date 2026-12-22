@@ -344,6 +344,40 @@ describe('GenerateAIExamModal', () => {
     wrapper.unmount()
   })
 
+  it('reuses the archives fetched for the professor list', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    courseServiceMock.getCourseArchives.mockClear()
+    vm.form.category = 'freshman'
+    vm.form.course_name = 'Calculus I'
+    await vm.onCourseChange()
+    vm.form.professor = 'Prof. Lin'
+    await vm.goToArchiveSelection()
+
+    expect(courseServiceMock.getCourseArchives).toHaveBeenCalledTimes(1)
+    expect(vm.currentStep).toBe('selectArchives')
+    expect(vm.availableArchives.map((a) => a.id)).toEqual(['arch-1', 'arch-2'])
+    wrapper.unmount()
+  })
+
+  it('loads the exam renderer only once there is a result', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    expect(vm.renderedExam).toBe('')
+    vm.result = { generated_content: '# Title\n\n$x^2$' }
+    await flushPromises()
+    await vi.dynamicImportSettled()
+    expect(vm.renderedExam).toContain('<h1>Title</h1>')
+    expect(vm.renderedExam).toContain('katex')
+    wrapper.unmount()
+  })
+
   it('handles course and archive selection edge cases', async () => {
     const wrapper = mountModal()
     const vm = wrapper.vm

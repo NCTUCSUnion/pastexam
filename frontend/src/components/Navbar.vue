@@ -120,168 +120,31 @@
       @mark-seen="handleNotificationDetailSeen"
     />
 
-    <Dialog
-      :visible="loginVisible"
-      @update:visible="loginVisible = $event"
-      header="登入"
-      :modal="true"
-      :draggable="false"
-      :closeOnEscape="false"
-      :style="{ width: '350px', maxWidth: '85vw' }"
-      :autoFocus="false"
-    >
-      <div class="p-fluid w-full">
-        <div class="field mt-2 w-full">
-          <FloatLabel variant="on" class="w-full">
-            <InputText
-              id="username"
-              v-model="username"
-              class="w-full"
-              @keyup.enter="handleLocalLogin"
-            />
-            <label for="username">帳號</label>
-          </FloatLabel>
-        </div>
-        <div class="field mt-3 w-full">
-          <FloatLabel variant="on" class="w-full">
-            <Password
-              id="password"
-              v-model="password"
-              toggleMask
-              :feedback="false"
-              class="w-full"
-              inputClass="w-full"
-              @keyup.enter="handleLocalLogin"
-            />
-            <label for="password">密碼</label>
-          </FloatLabel>
-        </div>
-        <div class="field mt-4">
-          <Button
-            label="登入"
-            type="submit"
-            class="p-button-primary w-full"
-            @click="handleLocalLogin"
-            :loading="loading"
-          />
-        </div>
+    <LoginDialog
+      v-if="loginDialogMounted"
+      v-model:visible="loginVisible"
+      v-model:username="username"
+      v-model:password="password"
+      :loading="loading"
+      :googleLoginEnabled="googleLoginEnabled"
+      @local-login="handleLocalLogin"
+      @oauth-login="handleOAuthLogin"
+      @google-login="handleGoogleLogin"
+    />
 
-        <div class="field mt-3">
-          <Divider align="center">
-            <span class="text-sm text-600">OR</span>
-          </Divider>
-        </div>
-
-        <div class="flex justify-content-between mt-3">
-          <Button
-            icon="pi pi-graduation-cap"
-            label="NYCU OAuth"
-            class="p-button-secondary p-button-outlined w-full"
-            @click="handleOAuthLogin"
-          />
-        </div>
-        <div v-if="googleLoginEnabled" class="flex justify-content-between mt-2">
-          <Button
-            icon="pi pi-google"
-            label="Google OAuth"
-            class="p-button-secondary p-button-outlined w-full"
-            @click="handleGoogleLogin"
-          />
-        </div>
-      </div>
-    </Dialog>
-
-    <Dialog
+    <IssueReportDialog
+      v-if="issueReportMounted"
       :visible="issueReportVisible"
       @update:visible="handleIssueReportDialogClose"
-      :modal="true"
-      :draggable="false"
-      :closeOnEscape="true"
-      :style="{ width: '700px', maxWidth: '90vw' }"
-      class="issue-report-dialog"
-      :pt="{ root: { 'aria-label': '問題回報', 'aria-labelledby': null } }"
-    >
-      <template #header>
-        <div class="flex align-items-center gap-2.5">
-          <i class="pi pi-comments text-2xl" />
-          <div class="text-xl leading-tight font-semibold">問題回報</div>
-        </div>
-      </template>
-      <div class="p-fluid w-full">
-        <div class="field">
-          <label for="issue-type" class="font-semibold">問題類型</label>
-          <Select
-            id="issue-type"
-            v-model="issueForm.type"
-            :options="issueTypes"
-            optionLabel="label"
-            optionValue="value"
-            placeholder="選擇問題類型"
-            class="w-full mt-2"
-          />
-        </div>
-
-        <div class="field mt-3">
-          <label for="issue-title" class="font-semibold">問題標題</label>
-          <InputText
-            id="issue-title"
-            v-model="issueForm.title"
-            placeholder="簡短描述遇到的問題"
-            class="w-full mt-2"
-            :maxlength="100"
-          />
-          <small class="text-gray-500">{{ issueForm.title.length }}/100</small>
-        </div>
-
-        <div class="field mt-3">
-          <label for="issue-description" class="font-semibold">詳細描述</label>
-          <Textarea
-            id="issue-description"
-            v-model="issueForm.description"
-            placeholder="請詳細描述遇到的問題，包括：&#10;1. 操作步驟&#10;2. 預期結果&#10;3. 實際結果"
-            class="w-full mt-2"
-            rows="8"
-            :maxlength="2000"
-          />
-          <small class="text-gray-500">{{ issueForm.description.length }}/2000</small>
-        </div>
-
-        <div class="field mt-3">
-          <label for="user-info" class="font-semibold">聯絡方式 (選填)</label>
-          <InputText
-            id="user-info"
-            v-model="issueForm.contact"
-            placeholder="Email 或其他聯絡方式，方便我們回覆"
-            class="w-full mt-2"
-          />
-        </div>
-
-        <div class="flex justify-between gap-3 mt-4">
-          <Button
-            label="取消"
-            icon="pi pi-times"
-            severity="secondary"
-            outlined
-            @click="closeIssueReportDialog"
-            class="flex-1"
-          />
-          <Button
-            label="提交到 GitHub"
-            icon="pi pi-external-link"
-            @click="submitIssueReport"
-            :disabled="!canSubmitIssue"
-            class="flex-1"
-          />
-        </div>
-
-        <div class="mt-3 p-3 bg-blue-50 border-round text-sm flex align-items-center">
-          <i class="pi pi-info-circle text-blue-600 mr-2"></i>
-          <span class="text-blue-800">
-            點擊「提交到 GitHub」將會跳轉到 GitHub 頁面，您可以在那裡完成問題提交
-          </span>
-        </div>
-      </div>
-    </Dialog>
+      v-model:type="issueForm.type"
+      v-model:title="issueForm.title"
+      v-model:description="issueForm.description"
+      v-model:contact="issueForm.contact"
+      :issueTypes="issueTypes"
+      :canSubmit="Boolean(canSubmitIssue)"
+      @cancel="closeIssueReportDialog"
+      @submit="submitIssueReport"
+    />
 
     <GenerateAIExamModal
       v-if="aiExamDialogMounted"
@@ -296,7 +159,7 @@
 import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
-import { authService } from '../api'
+import { authService, courseService } from '../api'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
@@ -317,11 +180,15 @@ export default {
     GenerateAIExamModal: defineAsyncComponent(() => import('./GenerateAIExamModal.vue')),
     NotificationModal: defineAsyncComponent(() => import('./NotificationModal.vue')),
     NotificationCenterModal: defineAsyncComponent(() => import('./NotificationCenterModal.vue')),
+    LoginDialog: defineAsyncComponent(() => import('./LoginDialog.vue')),
+    IssueReportDialog: defineAsyncComponent(() => import('./IssueReportDialog.vue')),
   },
   emits: ['toggle-sidebar'],
   data() {
     return {
       loginVisible: false,
+      loginDialogMounted: false,
+      loginProvidersRequested: false,
       googleLoginEnabled: false,
       username: '',
       password: '',
@@ -329,6 +196,7 @@ export default {
       userData: null,
       loading: false,
       issueReportVisible: false,
+      issueReportMounted: false,
       issueForm: {
         type: '',
         title: '',
@@ -372,7 +240,6 @@ export default {
     if (this.isAuthenticated) {
       void this.initializeNotifications()
     }
-    void this.loadLoginProviders()
   },
 
   beforeUnmount() {
@@ -395,6 +262,24 @@ export default {
             el.classList.remove('p-focus', 'p-highlight')
           })
         })
+      },
+    },
+    loginVisible: {
+      immediate: true,
+      handler(value) {
+        if (!value) return
+        this.loginDialogMounted = true
+        // Only the login dialog needs to know which providers are enabled
+        if (!this.loginProvidersRequested) {
+          this.loginProvidersRequested = true
+          void this.loadLoginProviders()
+        }
+      },
+    },
+    issueReportVisible: {
+      immediate: true,
+      handler(value) {
+        if (value) this.issueReportMounted = true
       },
     },
     aiExamDialogVisible: {
@@ -625,7 +510,6 @@ export default {
       this.aiExamDialogVisible = true
       if (!this.coursesList) {
         try {
-          const { courseService } = await import('../api')
           const { data } = await courseService.listCourses()
           this.coursesList = data
         } catch (error) {
@@ -971,22 +855,6 @@ export default {
 :deep(.p-menubar) {
   width: 100%;
   padding: 0.5rem 1rem;
-}
-
-:deep(.p-password) {
-  width: 100%;
-}
-
-:deep(.p-password-input) {
-  width: 100%;
-}
-
-:deep(.p-inputtext) {
-  width: 100%;
-}
-
-:deep(.p-float-label) {
-  width: 100%;
 }
 
 :deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content) {

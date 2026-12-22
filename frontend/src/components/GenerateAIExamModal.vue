@@ -392,13 +392,21 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, inject, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import {
+  ref,
+  shallowRef,
+  computed,
+  watch,
+  inject,
+  onMounted,
+  onBeforeUnmount,
+  defineAsyncComponent,
+} from 'vue'
 import { aiExamService, courseService, archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import { isUnauthorizedError } from '../utils/http'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
-import { renderExamMarkdown, printExam } from '../utils/examMarkdown'
 import { getCurrentUser } from '../utils/auth'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
@@ -541,7 +549,11 @@ const toggleArchiveSelection = (archiveId) => {
   }
 }
 
+// Archives of the chosen course: fetched for the professor list, reused for the next step
+let courseArchivesCache = null
+
 const onCategoryChange = () => {
+  courseArchivesCache = null
   form.value.course_name = null
   form.value.professor = null
   selectedCourseId.value = null
@@ -555,6 +567,7 @@ const onCourseChange = async () => {
   availableArchives.value = []
   selectedArchiveIds.value = []
   selectedCourseId.value = null
+  courseArchivesCache = null
 
   if (!form.value.course_name) {
     availableProfessors.value = []
@@ -567,6 +580,7 @@ const onCourseChange = async () => {
     selectedCourseId.value = course.id
 
     const { data } = await courseService.getCourseArchives(course.id)
+    courseArchivesCache = { courseId: course.id, data }
 
     const professorsSet = new Set()
     data.forEach((archive) => {
@@ -603,7 +617,10 @@ const goToArchiveSelection = async () => {
     if (!course) return
     selectedCourseId.value = course.id
 
-    const { data } = await courseService.getCourseArchives(course.id)
+    const data =
+      courseArchivesCache?.courseId === course.id
+        ? courseArchivesCache.data
+        : (await courseService.getCourseArchives(course.id)).data
 
     availableArchives.value = data
       .filter((archive) => archive.professor === form.value.professor)
@@ -1227,8 +1244,37 @@ const copyContent = async () => {
   }
 }
 
+// The Markdown/KaTeX renderer is large, so it is only fetched once there is an exam to show
+const examMarkdown = shallowRef(null)
+let examMarkdownLoading = null
+const loadExamMarkdown = () => {
+  if (!examMarkdownLoading) {
+    examMarkdownLoading = import('../utils/examMarkdown')
+      .then((module) => {
+        examMarkdown.value = module
+        return module
+      })
+      .catch((error) => {
+        // Let a later call retry, e.g. after a network hiccup
+        examMarkdownLoading = null
+        throw error
+      })
+  }
+  return examMarkdownLoading
+}
+
+watch(
+  () => result.value?.generated_content,
+  (content) => {
+    if (content) loadExamMarkdown().catch((error) => console.error('Load renderer error:', error))
+  },
+  { immediate: true }
+)
+
 // Sanitized HTML of the exam; the AI writes Markdown with LaTeX math
-const renderedExam = computed(() => renderExamMarkdown(result.value?.generated_content))
+const renderedExam = computed(
+  () => examMarkdown.value?.renderExamMarkdown(result.value?.generated_content) ?? ''
+)
 
 const examTitle = () => {
   const parts = [form.value?.course_name, form.value?.professor].filter(Boolean)
@@ -1240,7 +1286,11 @@ const downloadResult = async () => {
   if (!result.value) return
 
   try {
-    await printExam({ title: examTitle(), html: renderedExam.value })
+    const { printExam, renderExamMarkdown } = await loadExamMarkdown()
+    await printExam({
+      title: examTitle(),
+      html: renderExamMarkdown(result.value.generated_content),
+    })
     trackEvent(EVENTS.DOWNLOAD_AI_EXAM, { format: 'pdf' })
   } catch (error) {
     console.error('Print exam error:', error)

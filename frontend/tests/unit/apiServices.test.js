@@ -212,12 +212,34 @@ describe('API service wrappers', () => {
     globalThis.WebSocket = originalWebSocket
   })
 
-  it('user service proxies', () => {
-    userService.getMe()
-    expect(getMock).toHaveBeenCalledWith('/users/me')
+  it('user service proxies and keeps the profile per login', async () => {
+    sessionStorage.setItem('auth-token', 'token-a')
+    getMock.mockResolvedValue({ data: { name: 'me' } })
+    patchMock.mockResolvedValue({ data: { nickname: 'Nick' } })
 
-    userService.updateMyNickname('Nick')
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledWith('/users/me')
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(1)
+
+    // Another login asks again
+    sessionStorage.setItem('auth-token', 'token-b')
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(2)
+
+    // A nickname change makes the stored profile stale
+    await userService.updateMyNickname('Nick')
     expect(patchMock).toHaveBeenCalledWith('/users/me/nickname', { nickname: 'Nick' })
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(3)
+
+    // A failed request is not kept
+    sessionStorage.setItem('auth-token', 'token-c')
+    getMock.mockRejectedValueOnce(new Error('offline'))
+    await expect(userService.getMe()).rejects.toThrow('offline')
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(5)
+    sessionStorage.clear()
   })
 
   it('admin service exports call API client', () => {

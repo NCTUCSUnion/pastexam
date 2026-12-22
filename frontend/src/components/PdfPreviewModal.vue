@@ -100,6 +100,7 @@
           :class="{ 'is-open': discussionOpen, 'is-closed': !discussionOpen }"
         >
           <ArchiveDiscussionPanel
+            v-if="discussionPanelMounted"
             :courseId="courseId"
             :archiveId="archiveId"
             width="100%"
@@ -178,8 +179,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { GlobalWorkerOptions } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+// No '@tato30/vue-pdf/style.css': it only styles the text and annotation layers,
+// which are turned off here, so pages render the same without its 130 kB
 import { VuePDF, usePDF } from '@tato30/vue-pdf/minimal'
-import '@tato30/vue-pdf/style.css'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
 import { getBooleanPreference } from '../utils/usePreferences'
@@ -256,9 +258,23 @@ const localVisible = computed({
   set: (value) => emit('update:visible', value),
 })
 
+const matchesMobile = () =>
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(max-width: 768px)').matches
+    : false
+
+const defaultDiscussionOpen = (mobile) =>
+  mobile ? false : getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
+
 const isMaximized = ref(false)
-const isMobile = ref(false)
-const discussionOpen = ref(false)
+const isMobile = ref(matchesMobile())
+const discussionOpen = ref(defaultDiscussionOpen(isMobile.value))
+// The side panel opens a WebSocket and loads the history, so it is only created once
+// it is shown, and kept while it is collapsed so the close animation still has content
+const discussionPanelMounted = ref(discussionOpen.value)
+watch(discussionOpen, (open) => {
+  if (open) discussionPanelMounted.value = true
+})
 const discussionModalVisible = ref(false)
 const discussionPanelRef = ref(null)
 const discussionEnabled = computed(
@@ -428,9 +444,8 @@ function onHide() {
   pdfLoading.value = false
   pdfError.value = false
   isMaximized.value = false
-  discussionOpen.value = isMobile.value
-    ? false
-    : getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
+  discussionOpen.value = defaultDiscussionOpen(isMobile.value)
+  discussionPanelMounted.value = discussionOpen.value
   discussionModalVisible.value = false
   emit('hide')
 }
@@ -466,10 +481,7 @@ function handleDesktopDefaultOpenChange(isOpen) {
 
 function updateIsMobile() {
   const prev = isMobile.value
-  const next =
-    typeof window !== 'undefined' && window.matchMedia
-      ? window.matchMedia('(max-width: 768px)').matches
-      : false
+  const next = matchesMobile()
 
   isMobile.value = next
   if (next) {
@@ -483,10 +495,6 @@ function updateIsMobile() {
 }
 
 onMounted(() => {
-  updateIsMobile()
-  discussionOpen.value = isMobile.value
-    ? false
-    : getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', updateIsMobile, { passive: true })
   }

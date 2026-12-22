@@ -34,7 +34,7 @@
             v-else
             class="font-mono text-sm sm:text-base md:text-lg whitespace-pre-wrap text-left p-4 border-round shadow-2 m-0 w-full overflow-hidden"
             :style="{ backgroundColor: 'var(--code-bg)', opacity: 0.8 }"
-          ><code class="typewriter" v-html="highlightedCode"></code></pre>
+          ><code ref="codeEl" class="typewriter"></code></pre>
 
           <div
             v-if="!isLoading"
@@ -103,16 +103,13 @@ defineOptions({
   name: 'HomeView',
 })
 
-import { ref, onMounted, computed, watch, onUnmounted } from 'vue'
-import { highlightCode } from '../utils/highlight'
-import 'highlight.js/styles/atom-one-dark.css'
+import { ref, onMounted, computed, watch, onUnmounted, nextTick } from 'vue'
 import { useTheme } from '../utils/useTheme'
 import { getCodeBgSvg } from '../utils/svgBg'
 import { memeService, statisticsService } from '../api'
 
 const { isDarkTheme } = useTheme()
-const displayedText = ref('')
-const highlightedCode = ref('')
+const codeEl = ref(null)
 const selectedMeme = ref({ code: '', language: '' })
 const fullText = computed(() => selectedMeme.value.code)
 const language = computed(() => selectedMeme.value.language)
@@ -177,15 +174,23 @@ const statistics = computed(() => [
   },
 ])
 
-let charIndex = 0
 let typingInterval
 let statsInterval = null
 let animationIntervals = {}
 
+// highlight.js is most of this page's code; fetch it alongside the API calls
+const loadHighlighter = () =>
+  import('../utils/highlight')
+    .then((module) => module.highlightCode)
+    .catch((error) => {
+      console.error('Error loading highlighter:', error)
+      return null
+    })
+
 onMounted(async () => {
-  await fetchRandomMeme()
-  await fetchStatistics()
   setBg()
+  const highlighter = loadHighlighter()
+  await Promise.all([fetchRandomMeme(highlighter), fetchStatistics()])
   // startStatsUpdates()
 })
 
@@ -199,7 +204,7 @@ watch(isDarkTheme, () => {
   setBg()
 })
 
-async function fetchRandomMeme() {
+async function fetchRandomMeme(highlighter) {
   isLoading.value = true
   try {
     const response = await memeService.getRandomMeme()
@@ -213,40 +218,68 @@ async function fetchRandomMeme() {
       console.error('Invalid API response format:', response.data)
       throw new Error('Invalid API response format')
     }
-
-    startTypewriter()
   } catch (error) {
     console.error('Error fetching meme:', error)
     selectedMeme.value = {
       code: "console.log('API connection failed');",
       language: 'javascript',
     }
-    startTypewriter()
-  } finally {
-    isLoading.value = false
   }
+
+  const highlightCode = await highlighter
+  isLoading.value = false
+  await nextTick()
+  startTypewriter(highlightCode)
 }
 
-function startTypewriter() {
+// Highlight the whole snippet once, then reveal it a character at a time by filling in
+// the text nodes of the highlighted markup, instead of re-highlighting on every tick
+function prepareTypewriterNodes(code, highlightCode) {
+  const template = document.createElement('template')
+  if (highlightCode) {
+    template.innerHTML = highlightCode(code, language.value)
+  } else {
+    template.content.append(document.createTextNode(code))
+  }
+
+  const nodes = []
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    nodes.push({ node: walker.currentNode, text: walker.currentNode.data })
+    walker.currentNode.data = ''
+  }
+  return { fragment: template.content, nodes }
+}
+
+function startTypewriter(highlightCode) {
   clearInterval(typingInterval)
-  charIndex = 0
-  displayedText.value = ''
-  highlightedCode.value = ''
+
+  const target = codeEl.value
+  if (!target) return
+  target.replaceChildren()
 
   if (!fullText.value) {
     console.error('fullText.value is undefined or empty')
     return
   }
 
-  typingInterval = setInterval(() => {
-    if (charIndex < fullText.value.length) {
-      displayedText.value += fullText.value.charAt(charIndex)
-      charIndex++
+  const { fragment, nodes } = prepareTypewriterNodes(fullText.value, highlightCode)
+  target.append(fragment)
 
-      highlightedCode.value = highlightCode(displayedText.value, language.value)
-    } else {
-      clearInterval(typingInterval)
+  let nodeIndex = 0
+  let charIndex = 0
+  typingInterval = setInterval(() => {
+    while (nodeIndex < nodes.length && charIndex >= nodes[nodeIndex].text.length) {
+      nodeIndex++
+      charIndex = 0
     }
+    if (nodeIndex >= nodes.length) {
+      clearInterval(typingInterval)
+      return
+    }
+    const { node, text } = nodes[nodeIndex]
+    node.data += text.charAt(charIndex)
+    charIndex++
   }, 30)
 }
 
@@ -436,6 +469,37 @@ function setBg() {
 
 :deep(.hljs-strong) {
   font-weight: bold !important;
+}
+
+/* The rest of the atom-one-dark theme that the rules above do not replace */
+:deep(.hljs-comment),
+:deep(.hljs-quote) {
+  font-style: italic;
+}
+
+:deep(.hljs-formula) {
+  color: #c678dd;
+}
+
+:deep(.hljs-deletion) {
+  color: #e06c75;
+}
+
+:deep(.hljs-addition) {
+  color: #98c379;
+}
+
+:deep(.hljs-attr),
+:deep(.hljs-variable),
+:deep(.hljs-template-variable),
+:deep(.hljs-selector-class),
+:deep(.hljs-selector-attr),
+:deep(.hljs-selector-pseudo) {
+  color: #d19a66;
+}
+
+:deep(.hljs-link) {
+  text-decoration: underline;
 }
 
 @keyframes blink {
