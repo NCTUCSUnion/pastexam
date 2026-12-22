@@ -208,3 +208,66 @@ async def test_admin_notifications_require_admin(
         async with session_maker() as session:
             await session.execute(delete(Notification))
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_notification_rejects_invalid_updates(
+    client: AsyncClient, session_maker, make_user
+):
+    admin = await make_user(is_admin=True)
+    app.dependency_overrides[get_current_user] = _override_user(
+        {"id": admin.id, "is_admin": True}
+    )
+    now = datetime.now(UTC)
+    notification = await _create_notification(
+        session_maker, starts_at=now, ends_at=now + timedelta(hours=1)
+    )
+    path = f"/notifications/admin/notifications/{notification.id}"
+
+    try:
+        # Columns that cannot be empty
+        for field in ("title", "body", "severity", "is_active"):
+            response = await client.put(path, json={field: None})
+            assert response.status_code == 422, field
+
+        # An end before the start it would be combined with
+        response = await client.put(
+            path, json={"ends_at": (now - timedelta(hours=1)).isoformat()}
+        )
+        assert response.status_code == 422
+
+        # Clearing the dates stays allowed
+        response = await client.put(path, json={"starts_at": None, "ends_at": None})
+        assert response.status_code == 200
+        assert response.json()["ends_at"] is None
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(
+                delete(Notification).where(Notification.id == notification.id)
+            )
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_create_notification_rejects_an_end_before_the_start(
+    client: AsyncClient, make_user
+):
+    admin = await make_user(is_admin=True)
+    app.dependency_overrides[get_current_user] = _override_user(
+        {"id": admin.id, "is_admin": True}
+    )
+    now = datetime.now(UTC)
+    try:
+        response = await client.post(
+            "/notifications/admin/notifications",
+            json={
+                "title": "Backwards",
+                "body": "Ends before it starts",
+                "starts_at": now.isoformat(),
+                "ends_at": (now - timedelta(minutes=1)).isoformat(),
+            },
+        )
+        assert response.status_code == 422
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from enum import Enum as PyEnum
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from pydantic import Field as PydanticField
 from sqlalchemy import Column, DateTime, Index, String, Text
 from sqlmodel import Field, Relationship, SQLModel
@@ -247,6 +247,14 @@ class NotificationUpdate(BaseModel):
     is_active: bool | None = None
     starts_at: datetime | None = None
     ends_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _no_null_for_required_columns(self):
+        # Leaving a field out keeps it; only the dates can be cleared with null
+        for field in ("title", "body", "severity", "is_active"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
 
 
 class NotificationRead(NotificationBase):
