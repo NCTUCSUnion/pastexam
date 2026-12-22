@@ -156,8 +156,6 @@ const componentStubs = {
   AccordionPanel: { template: slotDivTemplate },
   AccordionHeader: { template: slotDivTemplate },
   AccordionContent: { template: slotDivTemplate },
-  DataTable: { template: slotDivTemplate },
-  Column: { template: '<template />' },
   Tabs: { template: slotDivTemplate },
   TabList: { template: slotDivTemplate },
   TabPanels: { template: slotDivTemplate },
