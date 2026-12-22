@@ -40,26 +40,6 @@ describe('utils/toast', () => {
   })
 })
 
-describe('utils/svgBg', () => {
-  const originalGetComputedStyle = window.getComputedStyle
-
-  afterEach(() => {
-    window.getComputedStyle = originalGetComputedStyle
-  })
-
-  it('returns SVG background using computed style variable', async () => {
-    window.getComputedStyle = vi.fn(() => ({
-      getPropertyValue: vi.fn(() => 'rgba(10, 20, 30, 0.5)'),
-    }))
-
-    const module = await import('@/utils/svgBg.js')
-    const result = module.getCodeBgSvg()
-
-    expect(result).toContain('data:image/svg+xml')
-    expect(result).toContain(encodeURIComponent('rgba(10, 20, 30, 0.5)'))
-  })
-})
-
 describe('utils/time', () => {
   it('formats future dates as 剛剛', async () => {
     const { formatRelativeTime } = await import('@/utils/time.js')

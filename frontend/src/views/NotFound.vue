@@ -21,31 +21,10 @@
 </template>
 
 <script>
-import { useTheme } from '../utils/useTheme'
-import { getCodeBgSvg } from '../utils/svgBg'
-
 export default {
-  setup() {
-    const { isDarkTheme } = useTheme()
-    return { isDarkTheme }
-  },
   methods: {
     goToHome() {
       this.$router.push('/')
-    },
-    setBg() {
-      const el = document.querySelector('.code-background')
-      if (el) {
-        el.style.setProperty('--code-bg-image', getCodeBgSvg())
-      }
-    },
-  },
-  mounted() {
-    this.setBg()
-  },
-  watch: {
-    isDarkTheme() {
-      this.setBg()
     },
   },
 }

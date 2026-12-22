@@ -7,10 +7,6 @@ vi.mock('@/api', () => ({
   authService: { exchangeOAuthCode },
 }))
 
-vi.mock('@/utils/svgBg', () => ({
-  getCodeBgSvg: vi.fn(() => 'mocked-bg'),
-}))
-
 import LoginCallback from '@/views/LoginCallback.vue'
 
 const routerMock = {

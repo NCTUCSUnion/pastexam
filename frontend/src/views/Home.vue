@@ -104,9 +104,8 @@ defineOptions({
   name: 'HomeView',
 })
 
-import { ref, onMounted, computed, watch, onUnmounted, nextTick } from 'vue'
+import { ref, onMounted, computed, onUnmounted, nextTick } from 'vue'
 import { useTheme } from '../utils/useTheme'
-import { getCodeBgSvg } from '../utils/svgBg'
 import { memeService, statisticsService } from '../api'
 
 const { isDarkTheme } = useTheme()
@@ -189,7 +188,6 @@ const loadHighlighter = () =>
     })
 
 onMounted(async () => {
-  setBg()
   const highlighter = loadHighlighter()
   await Promise.all([fetchRandomMeme(highlighter), fetchStatistics()])
   // startStatsUpdates()
@@ -199,10 +197,6 @@ onUnmounted(() => {
   clearInterval(typingInterval)
   clearInterval(statsInterval)
   Object.values(animationIntervals).forEach(clearInterval)
-})
-
-watch(isDarkTheme, () => {
-  setBg()
 })
 
 async function fetchRandomMeme(highlighter) {
@@ -344,13 +338,6 @@ function formatNumber(num) {
 //     await fetchStatistics()
 //   }, 30000)
 // }
-
-function setBg() {
-  const el = document.querySelector('.code-background')
-  if (el) {
-    el.style.setProperty('--code-bg-image', getCodeBgSvg())
-  }
-}
 </script>
 
 <style scoped>
