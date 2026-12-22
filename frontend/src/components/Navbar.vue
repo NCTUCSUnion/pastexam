@@ -165,13 +165,8 @@ import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { useNotifications } from '../utils/useNotifications'
-import {
-  STORAGE_KEYS,
-  removeLocalItem,
-  getLocalJson,
-  getLocalItem,
-  getSessionJson,
-} from '../utils/storage'
+import { getIssueContext } from '../utils/issueContext'
+import { STORAGE_KEYS, removeLocalItem, getLocalJson, getLocalItem } from '../utils/storage'
 
 export default {
   name: 'AppNavbar',
@@ -195,6 +190,8 @@ export default {
       userData: null,
       loading: false,
       issueReportVisible: false,
+      // State of the open page, taken when the issue dialog opens
+      issueArchiveContext: null,
       issueReportMounted: false,
       issueForm: {
         type: '',
@@ -482,6 +479,7 @@ export default {
     },
 
     openIssueReportDialog() {
+      this.issueArchiveContext = getIssueContext()
       this.issueReportVisible = true
       trackEvent(EVENTS.OPEN_ISSUE_REPORT)
     },
@@ -595,11 +593,7 @@ export default {
         context.adminCurrentTab = null
       }
 
-      try {
-        context.archiveContext = getSessionJson(STORAGE_KEYS.session.ISSUE_CONTEXT)
-      } catch {
-        context.archiveContext = null
-      }
+      context.archiveContext = this.issueArchiveContext ?? null
 
       return context
     },

@@ -12,7 +12,6 @@ export const STORAGE_KEYS = {
   },
   session: {
     AUTH_TOKEN: 'auth-token',
-    ISSUE_CONTEXT: 'pastexam-issue-context',
   },
 }
 
@@ -26,7 +25,6 @@ const LEGACY_KEYS = {
   },
   session: {
     [STORAGE_KEYS.session.AUTH_TOKEN]: ['authToken'],
-    [STORAGE_KEYS.session.ISSUE_CONTEXT]: ['pastexam:issueContext'],
   },
 }
 

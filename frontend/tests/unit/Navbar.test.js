@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { setIssueContextProvider } from '@/utils/issueContext.js'
 import { nextTick } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Navbar from '@/components/Navbar.vue'
@@ -419,9 +420,17 @@ describe('Navbar methods', () => {
     Navbar.methods.handleNavigateAdmin.call(ctx)
     expect(routerPush).toHaveBeenCalledWith('/admin')
 
+    // The page context is taken when the dialog opens and used for the report
+    const unregister = setIssueContextProvider(() => ({ page: 'archive', course: { id: 7 } }))
     Navbar.methods.openIssueReportDialog.call(ctx)
+    unregister()
     expect(trackEventMock).toHaveBeenCalledWith('open-issue-report')
     expect(ctx.issueReportVisible).toBe(true)
+    expect(ctx.issueArchiveContext).toEqual({ page: 'archive', course: { id: 7 } })
+    expect(Navbar.methods.getIssuePageContext.call(ctx).archiveContext).toEqual({
+      page: 'archive',
+      course: { id: 7 },
+    })
 
     Navbar.methods.closeIssueReportDialog.call(ctx)
     expect(ctx.issueReportVisible).toBe(false)
@@ -608,22 +617,6 @@ describe('Navbar methods', () => {
   })
 
   it('collects system info and formats timestamps', () => {
-    sessionStorage.setItem(
-      'pastexam-issue-context',
-      JSON.stringify({
-        page: 'archive',
-        course: { id: 101, name: '資料結構' },
-        filters: {
-          year: '2024',
-          professor: null,
-          type: null,
-          hasAnswers: false,
-          searchQuery: null,
-        },
-        preview: { open: false, archiveId: null },
-      })
-    )
-
     const info = Navbar.methods.getSystemInfo.call({})
     expect(info).toMatchObject({
       userAgent: navigator.userAgent,

@@ -333,13 +333,8 @@ import { getCurrentUser, isAuthenticated } from '../utils/auth'
 import { useTheme } from '../utils/useTheme'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
-import {
-  STORAGE_KEYS,
-  getLocalJson,
-  setLocalJson,
-  removeLocalItem,
-  setSessionJson,
-} from '../utils/storage'
+import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
+import { setIssueContextProvider } from '../utils/issueContext'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('../components/PdfPreviewModal.vue'))
 const UploadArchiveDialog = defineAsyncComponent(
@@ -511,60 +506,38 @@ watch(searchQuery, (newValue) => {
   }
 })
 
-const ISSUE_CONTEXT_STORAGE_KEY = STORAGE_KEYS.session.ISSUE_CONTEXT
+// Describes this page for issue reports; the report dialog asks for it when it opens
+function buildIssueContext() {
+  const selectedSubjectStored = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
 
-function persistIssueContext() {
-  try {
-    if (typeof window === 'undefined') return
-
-    const selectedSubjectStored = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
-
-    const payload = {
-      page: 'archive',
-      timestamp: new Date().toISOString(),
-      course: {
-        id: selectedCourse.value ?? selectedSubjectStored?.id ?? null,
-        name: selectedSubject.value ?? selectedSubjectStored?.label ?? null,
-      },
-      filters: {
-        year: filters.value?.year || null,
-        professor: filters.value?.professor || null,
-        type: filters.value?.type || null,
-        hasAnswers: Boolean(filters.value?.hasAnswers),
-        searchQuery: searchQuery.value || null,
-      },
-      preview: {
-        open: Boolean(showPreview.value),
-        archiveId: selectedArchive.value?.id ?? null,
-        name: selectedArchive.value?.name ?? null,
-        year: selectedArchive.value?.year ?? null,
-        professor: selectedArchive.value?.professor ?? null,
-        type: selectedArchive.value?.type ?? null,
-        hasAnswers: selectedArchive.value?.hasAnswers ?? null,
-      },
-    }
-
-    setSessionJson(ISSUE_CONTEXT_STORAGE_KEY, payload)
-  } catch {
-    // ignore
+  return {
+    page: 'archive',
+    timestamp: new Date().toISOString(),
+    course: {
+      id: selectedCourse.value ?? selectedSubjectStored?.id ?? null,
+      name: selectedSubject.value ?? selectedSubjectStored?.label ?? null,
+    },
+    filters: {
+      year: filters.value?.year || null,
+      professor: filters.value?.professor || null,
+      type: filters.value?.type || null,
+      hasAnswers: Boolean(filters.value?.hasAnswers),
+      searchQuery: searchQuery.value || null,
+    },
+    preview: {
+      open: Boolean(showPreview.value),
+      archiveId: selectedArchive.value?.id ?? null,
+      name: selectedArchive.value?.name ?? null,
+      year: selectedArchive.value?.year ?? null,
+      professor: selectedArchive.value?.professor ?? null,
+      type: selectedArchive.value?.type ?? null,
+      hasAnswers: selectedArchive.value?.hasAnswers ?? null,
+    },
   }
 }
 
-watch(
-  () => [
-    selectedCourse.value,
-    selectedSubject.value,
-    showPreview.value,
-    selectedArchive.value?.id,
-    filters.value?.year,
-    filters.value?.professor,
-    filters.value?.type,
-    filters.value?.hasAnswers,
-    searchQuery.value,
-  ],
-  () => persistIssueContext(),
-  { immediate: true }
-)
+const unregisterIssueContext = setIssueContextProvider(buildIssueContext)
+onBeforeUnmount(unregisterIssueContext)
 
 const menuItems = computed(() => {
   if (!coursesList.value) return []
