@@ -24,33 +24,33 @@ async def _fetch_userinfo(
     Every provider failure is a 502, so the provider's own status (e.g. 400 for a
     reused or expired code) cannot read as our 400 for a bad state.
     """
-    try:
-        async with httpx.AsyncClient() as client:
+    # One client for both requests, so the profile request reuses the connection
+    async with httpx.AsyncClient() as client:
+        try:
             token_resp = await client.post(token_url, data=token_data)
-    except httpx.RequestError as e:
-        raise HTTPException(
-            status_code=502, detail=f"Failed to connect to {provider}: {e}"
-        )
-    if token_resp.status_code != 200:
-        raise HTTPException(
-            status_code=502,
-            detail=f"{provider} token exchange failed ({token_resp.status_code})",
-        )
-    access_token = token_resp.json().get("access_token")
-    if not access_token:
-        raise HTTPException(
-            status_code=502, detail=f"{provider} token response has no token"
-        )
+        except httpx.RequestError as e:
+            raise HTTPException(
+                status_code=502, detail=f"Failed to connect to {provider}: {e}"
+            )
+        if token_resp.status_code != 200:
+            raise HTTPException(
+                status_code=502,
+                detail=f"{provider} token exchange failed ({token_resp.status_code})",
+            )
+        access_token = token_resp.json().get("access_token")
+        if not access_token:
+            raise HTTPException(
+                status_code=502, detail=f"{provider} token response has no token"
+            )
 
-    try:
-        async with httpx.AsyncClient() as client:
+        try:
             profile_resp = await client.get(
                 userinfo_url, headers={"Authorization": f"Bearer {access_token}"}
             )
-    except httpx.RequestError as e:
-        raise HTTPException(
-            status_code=502, detail=f"Failed to fetch {provider} user info: {e}"
-        )
+        except httpx.RequestError as e:
+            raise HTTPException(
+                status_code=502, detail=f"Failed to fetch {provider} user info: {e}"
+            )
     if profile_resp.status_code != 200:
         raise HTTPException(
             status_code=502,
