@@ -532,14 +532,11 @@ const toggleArchiveSelection = (archiveId) => {
   }
 }
 
-// Archives of the chosen course: fetched for the professor list, reused for the next step
-let courseArchivesCache = null
 // Only the answer for the latest course choice may fill the professor list
 let courseRequestSeq = 0
 
 const onCategoryChange = () => {
   courseRequestSeq++
-  courseArchivesCache = null
   form.value.course_name = null
   form.value.professor = null
   selectedCourseId.value = null
@@ -554,7 +551,6 @@ const onCourseChange = async () => {
   availableArchives.value = []
   selectedArchiveIds.value = []
   selectedCourseId.value = null
-  courseArchivesCache = null
 
   if (!form.value.course_name) {
     availableProfessors.value = []
@@ -566,18 +562,10 @@ const onCourseChange = async () => {
     if (!course) return
     selectedCourseId.value = course.id
 
-    const { data } = await courseService.getCourseArchives(course.id)
+    // Reuses the list the archive page received if it is recent
+    const professors = await courseService.getCourseProfessors(course.id)
     if (requestSeq !== courseRequestSeq) return
-    courseArchivesCache = { courseId: course.id, data }
-
-    const professorsSet = new Set()
-    data.forEach((archive) => {
-      if (archive.professor) {
-        professorsSet.add(archive.professor)
-      }
-    })
-
-    availableProfessors.value = Array.from(professorsSet).sort()
+    availableProfessors.value = professors
   } catch (error) {
     if (requestSeq !== courseRequestSeq) return
     console.error('Error fetching professors:', error)
@@ -606,10 +594,8 @@ const goToArchiveSelection = async () => {
     if (!course) return
     selectedCourseId.value = course.id
 
-    const data =
-      courseArchivesCache?.courseId === course.id
-        ? courseArchivesCache.data
-        : (await courseService.getCourseArchives(course.id)).data
+    // The professor step usually just received this list
+    const data = await courseService.getRecentCourseArchives(course.id)
 
     availableArchives.value = data
       .filter((archive) => archive.professor === form.value.professor)

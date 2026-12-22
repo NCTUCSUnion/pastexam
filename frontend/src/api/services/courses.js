@@ -1,5 +1,6 @@
 import { api } from './client'
 import { getCurrentUser } from '../../utils/auth'
+import { professorsOf } from '../../utils/professors'
 
 // Kept per user, not per token: a refreshed token still belongs to the same user
 const getCurrentUserId = () => getCurrentUser()?.id ?? null
@@ -19,6 +20,8 @@ let coursesGeneration = 0
 // Archive lists of the courses opened most recently, oldest first. Each keeps the time
 // the server answered, since links signed in the list expire counting from then.
 const ARCHIVE_CACHE_SIZE = 10
+// Dialogs that only need a course's professors or archive names reuse a list this recent
+export const RECENT_ARCHIVES_MS = 5 * 60 * 1000
 const cachedArchives = new Map()
 // Bumped whenever cached lists are dropped, so an answer to a request sent before then
 // (which may predate an upload, edit or delete) is not stored
@@ -71,11 +74,6 @@ function refreshCourses(entry) {
   return entry.refresh
 }
 
-// Unique professor names in a course's archives, sorted
-export function professorsOf(archives) {
-  return Array.from(new Set(archives.map((archive) => archive.professor).filter(Boolean))).sort()
-}
-
 export const courseService = {
   // Resolves with the menu at once when it is in memory. If that copy is old, a newer
   // one is asked for in the background and passed to `onRefresh` when it arrives.
@@ -99,15 +97,17 @@ export const courseService = {
     cachedCourses = null
   },
 
-  // Always asks the server, and keeps the answer for peekCourseArchives
+  // Always asks the server, and keeps the answer for peekCourseArchives. The response's
+  // `receivedAt` is when it arrived, which is when its signed links start to age.
   async getCourseArchives(courseId) {
     const userId = getCurrentUserId()
     const generation = archivesGeneration
     const response = await api.get(`/courses/${courseId}/archives`)
+    const receivedAt = Date.now()
     if (generation === archivesGeneration && userId === getCurrentUserId()) {
-      rememberArchives(courseId, { userId, data: response.data, receivedAt: Date.now() })
+      rememberArchives(courseId, { userId, data: response.data, receivedAt })
     }
-    return response
+    return { ...response, receivedAt }
   },
 
   // The last list received for this course by this user: { data, receivedAt } or null
@@ -123,12 +123,16 @@ export const courseService = {
     courseIds.forEach((courseId) => cachedArchives.delete(courseId))
   },
 
-  // Professors who have archives in the course; the last list received is good enough
-  // for suggestions
-  async getCourseProfessors(courseId) {
+  // The course's archives, from memory when received in the last five minutes
+  async getRecentCourseArchives(courseId) {
     const cached = this.peekCourseArchives(courseId)
-    const archives = cached ? cached.data : (await this.getCourseArchives(courseId)).data
-    return professorsOf(archives)
+    if (cached && Date.now() - cached.receivedAt <= RECENT_ARCHIVES_MS) return cached.data
+    return (await this.getCourseArchives(courseId)).data
+  },
+
+  // Professors who have archives in the course
+  async getCourseProfessors(courseId) {
+    return professorsOf(await this.getRecentCourseArchives(courseId))
   },
 
   // On login and logout

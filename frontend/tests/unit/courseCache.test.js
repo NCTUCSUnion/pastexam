@@ -16,7 +16,8 @@ vi.mock('@/utils/auth', () => ({
   getCurrentUser: () => userRef.value,
 }))
 
-import { courseService, professorsOf, COURSES_MAX_AGE_MS } from '@/api/services/courses.js'
+import { courseService, COURSES_MAX_AGE_MS, RECENT_ARCHIVES_MS } from '@/api/services/courses.js'
+import { professorsOf } from '@/utils/professors'
 import { archiveService } from '@/api/services/archives.js'
 import * as adminService from '@/api/services/admin.js'
 
@@ -123,9 +124,10 @@ describe('course and archive cache', () => {
     const request = courseService.getCourseArchives(1)
     vi.advanceTimersByTime(5000)
     resolve({ data: archivesOf(1) })
-    await request
+    const response = await request
 
     const answeredAt = Date.now()
+    expect(response.receivedAt).toBe(answeredAt)
     vi.advanceTimersByTime(60_000)
     expect(courseService.peekCourseArchives(1)).toEqual({
       data: archivesOf(1),
@@ -218,10 +220,15 @@ describe('course and archive cache', () => {
     expect(getMock).toHaveBeenCalledTimes(5)
   })
 
-  it('derives professors from the last list received', async () => {
+  it('derives professors from a list received in the last five minutes', async () => {
     expect(await courseService.getCourseProfessors(1)).toEqual(['Prof. Chen', 'Prof. Lin'])
+    vi.advanceTimersByTime(RECENT_ARCHIVES_MS)
     expect(await courseService.getCourseProfessors(1)).toEqual(['Prof. Chen', 'Prof. Lin'])
     expect(getMock).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(1)
+    expect(await courseService.getRecentCourseArchives(1)).toEqual(archivesOf(1))
+    expect(getMock).toHaveBeenCalledTimes(2)
     expect(professorsOf([{ professor: '' }, { professor: 'B' }, { professor: 'A' }])).toEqual([
       'A',
       'B',
