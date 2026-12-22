@@ -313,7 +313,6 @@ import { professorsOf } from '../utils/professors'
 import { useMountOnce } from '../utils/useMountOnce'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
 import { notifyError } from '../utils/notifyError'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { setIssueContextProvider } from '../utils/issueContext'
@@ -911,17 +910,12 @@ async function previewArchive(archive, { useListUrl = true } = {}) {
 
     if (useListUrl) trackPreview(archive)
   } catch (error) {
-    console.error('Preview error:', error)
     if (selectedArchive.value?.id !== archive.id) return
     previewError.value = true
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Preview error:',
       summary: '預覽失敗',
       detail: '無法取得預覽連結',
-      life: 3000,
     })
   } finally {
     // An older request finishing must not hide the spinner of the current one

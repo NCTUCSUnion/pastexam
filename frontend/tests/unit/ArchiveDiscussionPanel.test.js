@@ -3,6 +3,12 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const sockets = vi.hoisted(() => [])
 
+const discussionToastAddMock = vi.hoisted(() => vi.fn())
+
+vi.mock('primevue/usetoast', () => ({
+  useToast: () => ({ add: discussionToastAddMock }),
+}))
+
 vi.mock('@/api', () => ({
   discussionService: {
     openArchiveDiscussionWebSocket: vi.fn(() => {

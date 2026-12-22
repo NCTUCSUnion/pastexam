@@ -32,7 +32,6 @@ export default {
     setGlobalToast(toast)
 
     provide('sidebarVisible', sidebarVisible)
-    provide('toast', toast)
     provide('confirm', confirm)
 
     const toggleSidebar = () => {

@@ -89,6 +89,10 @@ const archiveServiceMock = vi.hoisted(() => ({
   getArchiveDownloadUrl: vi.fn(),
 }))
 
+vi.mock('primevue/usetoast', () => ({
+  useToast: () => ({ add: toastAddMock }),
+}))
+
 vi.mock('@/api', () => ({
   aiExamService: aiExamServiceMock,
   courseService: courseServiceMock,
