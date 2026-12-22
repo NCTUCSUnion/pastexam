@@ -90,15 +90,6 @@ describe('utils/analytics', () => {
     expect(() => analyticsModule.trackEvent('test-event')).not.toThrow()
     expect(consoleErrorSpy).not.toHaveBeenCalled()
   })
-
-  it('delegates trackPageView to trackEvent when umami available', () => {
-    const trackSpy = vi.fn()
-    window.umami = { track: trackSpy }
-
-    analyticsModule.trackPageView('home')
-
-    expect(trackSpy).toHaveBeenCalledWith('pageview', { page: 'home' })
-  })
 })
 
 describe('utils/auth', () => {

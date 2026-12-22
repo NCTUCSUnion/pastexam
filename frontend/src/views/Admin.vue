@@ -1443,15 +1443,6 @@ watch(
   background: var(--p-tabs-tabpanel-background);
 }
 
-:deep(.p-tabview-header) {
-  background: var(--bg-primary);
-}
-
-:deep(.p-tabview-content) {
-  background: var(--bg-primary);
-  padding: 0;
-}
-
 :deep(.p-datatable) {
   background: var(--bg-primary);
 }

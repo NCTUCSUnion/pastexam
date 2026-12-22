@@ -737,18 +737,3 @@ function resetForm() {
   closeUploadPreview()
 }
 </script>
-
-<style scoped>
-.flex-wrap {
-  flex-wrap: wrap;
-}
-
-.ellipsis {
-  display: inline-block;
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-}
-</style>

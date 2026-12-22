@@ -119,10 +119,6 @@ vi.mock('@/utils/auth', () => ({
   isAuthenticated: isAuthenticatedMock,
 }))
 
-vi.mock('@/utils/useTheme', () => ({
-  useTheme: () => ({ isDarkTheme: ref(false) }),
-}))
-
 vi.mock('@/utils/analytics', () => ({
   trackEvent: trackEventMock,
   EVENTS: {
@@ -134,7 +130,6 @@ vi.mock('@/utils/analytics', () => ({
     EDIT_ARCHIVE: 'edit-archive',
     DELETE_ARCHIVE: 'delete-archive',
     UPLOAD_ARCHIVE: 'upload-archive',
-    TOGGLE_SIDEBAR: 'toggle-sidebar',
   },
 }))
 
@@ -391,10 +386,6 @@ describe('ArchiveView', () => {
     expect(vm.getCategoryTag('大一課程')).toBe('大一')
     expect(vm.formatDownloadCount(0)).toBe('0')
     expect(vm.formatDownloadCount(12)).toBe('12')
-
-    const initialSidebar = sidebarInjected.value
-    vm.toggleSidebar()
-    expect(sidebarInjected.value).toBe(!initialSidebar)
 
     wrapper.unmount()
   })

@@ -175,7 +175,6 @@ const statistics = computed(() => [
 ])
 
 let typingInterval
-let statsInterval = null
 let animationIntervals = {}
 
 // highlight.js is most of this page's code; fetch it alongside the API calls
@@ -190,12 +189,10 @@ const loadHighlighter = () =>
 onMounted(async () => {
   const highlighter = loadHighlighter()
   await Promise.all([fetchRandomMeme(highlighter), fetchStatistics()])
-  // startStatsUpdates()
 })
 
 onUnmounted(() => {
   clearInterval(typingInterval)
-  clearInterval(statsInterval)
   Object.values(animationIntervals).forEach(clearInterval)
 })
 
@@ -332,12 +329,6 @@ function formatNumber(num) {
   }
   return num.toString()
 }
-
-// function startStatsUpdates() {
-//   statsInterval = setInterval(async () => {
-//     await fetchStatistics()
-//   }, 30000)
-// }
 </script>
 
 <style scoped>

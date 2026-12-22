@@ -1,5 +1,5 @@
 <template>
-  <div class="h-full" ref="archiveView" @toggle-sidebar="toggleSidebar">
+  <div class="h-full">
     <div class="flex h-full relative">
       <!-- Desktop/Tablet Sidebar -->
       <div class="sidebar hidden md:block" :class="{ collapsed: !sidebarVisible }">
@@ -311,7 +311,6 @@ import { ref, computed, onMounted, watch, inject, onBeforeUnmount, defineAsyncCo
 import { courseService, archiveService } from '../api'
 import { useMountOnce } from '../utils/useMountOnce'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
-import { useTheme } from '../utils/useTheme'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { notifyError } from '../utils/notifyError'
@@ -328,7 +327,6 @@ const EditArchiveDialog = defineAsyncComponent(() => import('../components/EditA
 const toast = useToast()
 const confirm = inject('confirm')
 
-const { isDarkTheme } = useTheme()
 const sidebarVisible = inject('sidebarVisible')
 
 const { isMobile } = useBreakpoint()
@@ -1058,8 +1056,6 @@ onMounted(async () => {
   }
 })
 
-watch(isDarkTheme, () => {})
-
 // `result` holds the new archive and its course, so nothing has to be reloaded
 function handleUploadSuccess(result) {
   trackEvent(EVENTS.UPLOAD_ARCHIVE, {
@@ -1083,11 +1079,6 @@ function formatDownloadCount(count) {
     return '0'
   }
   return count.toString()
-}
-
-function toggleSidebar() {
-  trackEvent(EVENTS.TOGGLE_SIDEBAR, { visible: !sidebarVisible.value })
-  sidebarVisible.value = !sidebarVisible.value
 }
 
 async function handlePreviewDownload(onComplete, getPdfBytes) {
@@ -1155,24 +1146,6 @@ const mobileMenuItems = computed(() => {
   background-color: var(--bg-primary);
 }
 
-:deep(.p-sidebar) {
-  padding: 0;
-  background-color: var(--bg-primary);
-  z-index: 2;
-  border-right: 1px solid var(--border-color);
-}
-
-:deep(.p-sidebar-header) {
-  padding: 1rem;
-  border-bottom: 1px solid var(--border-color);
-  background-color: var(--bg-primary);
-}
-
-:deep(.p-sidebar-content) {
-  padding: 1rem;
-  background-color: var(--bg-primary);
-}
-
 :deep(.p-accordioncontent),
 :deep(.p-accordioncontent-wrapper),
 :deep(.p-accordioncontent-content) {
@@ -1180,26 +1153,6 @@ const mobileMenuItems = computed(() => {
   max-width: 100%;
   min-width: 0;
   overflow-x: hidden;
-}
-
-:deep(.p-input-icon-left) {
-  width: 100%;
-}
-
-:deep(.p-input-icon-left i) {
-  left: 0.75rem;
-}
-
-:deep(.p-input-icon-left input) {
-  padding-left: 2.5rem;
-  background: var(--bg-primary);
-  border-color: var(--border-color);
-  color: var(--text-color);
-}
-
-:deep(.p-input-icon-left input:focus) {
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 1px var(--primary-color);
 }
 
 .sidebar {
@@ -1277,46 +1230,6 @@ const mobileMenuItems = computed(() => {
   .mobile-drawer {
     display: block;
   }
-}
-
-:deep(.mobile-drawer .p-sidebar) {
-  z-index: 1000;
-}
-
-:deep(.mobile-drawer .p-sidebar-content) {
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-:deep(.mobile-drawer .p-sidebar-header) {
-  padding: 1rem;
-  border-bottom: 1px solid var(--border-color);
-  background-color: var(--bg-primary);
-  position: relative;
-}
-
-:deep(.mobile-drawer .p-sidebar-close) {
-  position: absolute;
-  top: 50%;
-  right: 1rem;
-  transform: translateY(-50%);
-  width: 2rem;
-  height: 2rem;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: 1px solid var(--border-color);
-  color: var(--text-color);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-:deep(.mobile-drawer .p-sidebar-close:hover) {
-  background: var(--highlight-bg);
 }
 
 /* Per-year archive tables, styled like the PrimeVue DataTable they replace */
