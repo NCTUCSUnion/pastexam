@@ -354,11 +354,11 @@
               v-model="courseForm.name"
               placeholder="輸入課程名稱"
               class="w-full"
-              :class="{ 'p-invalid': courseFormErrors.name }"
+              :invalid="!!courseFormErrors.name"
             />
-            <small v-if="courseFormErrors.name" class="p-error">
+            <Message v-if="courseFormErrors.name" severity="error" size="small" variant="simple">
               {{ courseFormErrors.name }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex flex-column gap-2">
@@ -370,11 +370,16 @@
               optionValue="value"
               placeholder="選擇分類"
               class="w-full"
-              :class="{ 'p-invalid': courseFormErrors.category }"
+              :invalid="!!courseFormErrors.category"
             />
-            <small v-if="courseFormErrors.category" class="p-error">
+            <Message
+              v-if="courseFormErrors.category"
+              severity="error"
+              size="small"
+              variant="simple"
+            >
               {{ courseFormErrors.category }}
-            </small>
+            </Message>
           </div>
         </div>
 
@@ -407,11 +412,11 @@
               v-model="userForm.name"
               placeholder="輸入使用者名稱"
               class="w-full"
-              :class="{ 'p-invalid': userFormErrors.name }"
+              :invalid="!!userFormErrors.name"
             />
-            <small v-if="userFormErrors.name" class="p-error">
+            <Message v-if="userFormErrors.name" severity="error" size="small" variant="simple">
               {{ userFormErrors.name }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex flex-column gap-2">
@@ -420,11 +425,11 @@
               v-model="userForm.email"
               placeholder="輸入電子郵件"
               class="w-full"
-              :class="{ 'p-invalid': userFormErrors.email }"
+              :invalid="!!userFormErrors.email"
             />
-            <small v-if="userFormErrors.email" class="p-error">
+            <Message v-if="userFormErrors.email" severity="error" size="small" variant="simple">
               {{ userFormErrors.email }}
-            </small>
+            </Message>
           </div>
 
           <div v-if="!editingUser" class="flex flex-column gap-2">
@@ -434,13 +439,13 @@
               placeholder="輸入密碼"
               class="w-full"
               inputClass="w-full"
-              :class="{ 'p-invalid': userFormErrors.password }"
+              :invalid="!!userFormErrors.password"
               toggleMask
               :feedback="false"
             />
-            <small v-if="userFormErrors.password" class="p-error">
+            <Message v-if="userFormErrors.password" severity="error" size="small" variant="simple">
               {{ userFormErrors.password }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex align-items-center gap-2">
@@ -478,11 +483,16 @@
               v-model="notificationForm.title"
               placeholder="輸入公告標題"
               class="w-full"
-              :class="{ 'p-invalid': notificationFormErrors.title }"
+              :invalid="!!notificationFormErrors.title"
             />
-            <small v-if="notificationFormErrors.title" class="p-error">
+            <Message
+              v-if="notificationFormErrors.title"
+              severity="error"
+              size="small"
+              variant="simple"
+            >
               {{ notificationFormErrors.title }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex flex-column md:flex-row gap-3">
@@ -511,11 +521,16 @@
               autoResize
               class="w-full"
               placeholder="輸入公告內容"
-              :class="{ 'p-invalid': notificationFormErrors.body }"
+              :invalid="!!notificationFormErrors.body"
             />
-            <small v-if="notificationFormErrors.body" class="p-error">
+            <Message
+              v-if="notificationFormErrors.body"
+              severity="error"
+              size="small"
+              variant="simple"
+            >
               {{ notificationFormErrors.body }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex flex-column gap-3">
@@ -539,11 +554,16 @@
                 :showIcon="true"
                 placeholder="選擇結束時間"
                 class="w-full"
-                :class="{ 'p-invalid': notificationFormErrors.ends_at }"
+                :invalid="!!notificationFormErrors.ends_at"
               />
-              <small v-if="notificationFormErrors.ends_at" class="p-error">
+              <Message
+                v-if="notificationFormErrors.ends_at"
+                severity="error"
+                size="small"
+                variant="simple"
+              >
                 {{ notificationFormErrors.ends_at }}
-              </small>
+              </Message>
             </div>
           </div>
         </div>

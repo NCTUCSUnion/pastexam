@@ -149,9 +149,7 @@
                     v-model="form.filename"
                     placeholder="輸入考試名稱"
                     class="w-full pr-8"
-                    :class="{
-                      'p-invalid': form.filename && !isFilenameValid,
-                    }"
+                    :invalid="!!(form.filename && !isFilenameValid)"
                     :maxlength="30"
                     @input="validateFilename"
                   />
@@ -164,9 +162,14 @@
                     class="pi pi-times text-red-500 absolute right-3 top-1/2 -mt-2"
                   />
                 </div>
-                <small v-if="form.filename && !isFilenameValid" class="p-error">
+                <Message
+                  v-if="form.filename && !isFilenameValid"
+                  severity="error"
+                  size="small"
+                  variant="simple"
+                >
                   名稱格式必須是小寫英文，如需加入數字需加在結尾（如：midterm1、final、quiz3）
-                </small>
+                </Message>
                 <small v-else class="text-gray-500">
                   請輸入小寫英文，如需加入數字需加在結尾（如：midterm1、final、quiz3）
                 </small>
