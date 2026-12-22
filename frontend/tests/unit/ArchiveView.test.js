@@ -395,6 +395,53 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
+  it('does not let a list answer from before an upload hide the upload', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm
+
+    // The list request is still out when the upload finishes
+    let answerOldList
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock
+      .mockImplementationOnce(() => new Promise((resolve) => (answerOldList = resolve)))
+      .mockResolvedValueOnce({ data: [{ ...baseArchives[0], id: 'a7', name: 'Quiz 1' }] })
+    vm.filterBySubject({ id: 'c1', label: 'Calculus I' })
+    await flushPromises()
+
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a7', name: 'Quiz 1' },
+      // Created by someone else after the menu loaded
+      course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+      course_created: false,
+    })
+    answerOldList({ data: baseArchives })
+    await flushPromises()
+
+    // The list is asked for again and the older answer is ignored
+    expect(getCourseArchivesMock).toHaveBeenCalledTimes(2)
+    expect(vm.archives.map((a) => a.id)).toEqual(['a7'])
+    expect(vm.loading).toBe(false)
+
+    // A course missing from the menu is added even when this upload did not create it
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a8' },
+      course: { id: 'c11', name: 'Made Elsewhere', category: 'senior' },
+      course_created: false,
+    })
+    expect(vm.coursesList.senior).toEqual([{ id: 'c11', name: 'Made Elsewhere' }])
+    wrapper.unmount()
+  })
+
   it('loads a saved course together with the course list', async () => {
     localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
     let resolveCourses

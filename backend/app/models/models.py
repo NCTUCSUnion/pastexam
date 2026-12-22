@@ -354,8 +354,6 @@ class CourseRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-
-
 # AI Exam related models
 
 
