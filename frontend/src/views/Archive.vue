@@ -158,8 +158,12 @@
                   showClear
                 />
                 <div class="flex align-items-center">
-                  <Checkbox v-model="filters.hasAnswers" :binary="true" />
-                  <label class="ml-2">附解答</label>
+                  <Checkbox
+                    v-model="filters.hasAnswers"
+                    :binary="true"
+                    inputId="archive-filter-has-answers"
+                  />
+                  <label for="archive-filter-has-answers" class="ml-2">附解答</label>
                 </div>
               </div>
             </template>
@@ -333,13 +337,8 @@ import { getCurrentUser, isAuthenticated } from '../utils/auth'
 import { useTheme } from '../utils/useTheme'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
-import {
-  STORAGE_KEYS,
-  getLocalJson,
-  setLocalJson,
-  removeLocalItem,
-  setSessionJson,
-} from '../utils/storage'
+import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
+import { setIssueContextProvider } from '../utils/issueContext'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('../components/PdfPreviewModal.vue'))
 const UploadArchiveDialog = defineAsyncComponent(
@@ -511,60 +510,38 @@ watch(searchQuery, (newValue) => {
   }
 })
 
-const ISSUE_CONTEXT_STORAGE_KEY = STORAGE_KEYS.session.ISSUE_CONTEXT
+// Describes this page for issue reports; the report dialog asks for it when it opens
+function buildIssueContext() {
+  const selectedSubjectStored = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
 
-function persistIssueContext() {
-  try {
-    if (typeof window === 'undefined') return
-
-    const selectedSubjectStored = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
-
-    const payload = {
-      page: 'archive',
-      timestamp: new Date().toISOString(),
-      course: {
-        id: selectedCourse.value ?? selectedSubjectStored?.id ?? null,
-        name: selectedSubject.value ?? selectedSubjectStored?.label ?? null,
-      },
-      filters: {
-        year: filters.value?.year || null,
-        professor: filters.value?.professor || null,
-        type: filters.value?.type || null,
-        hasAnswers: Boolean(filters.value?.hasAnswers),
-        searchQuery: searchQuery.value || null,
-      },
-      preview: {
-        open: Boolean(showPreview.value),
-        archiveId: selectedArchive.value?.id ?? null,
-        name: selectedArchive.value?.name ?? null,
-        year: selectedArchive.value?.year ?? null,
-        professor: selectedArchive.value?.professor ?? null,
-        type: selectedArchive.value?.type ?? null,
-        hasAnswers: selectedArchive.value?.hasAnswers ?? null,
-      },
-    }
-
-    setSessionJson(ISSUE_CONTEXT_STORAGE_KEY, payload)
-  } catch {
-    // ignore
+  return {
+    page: 'archive',
+    timestamp: new Date().toISOString(),
+    course: {
+      id: selectedCourse.value ?? selectedSubjectStored?.id ?? null,
+      name: selectedSubject.value ?? selectedSubjectStored?.label ?? null,
+    },
+    filters: {
+      year: filters.value?.year || null,
+      professor: filters.value?.professor || null,
+      type: filters.value?.type || null,
+      hasAnswers: Boolean(filters.value?.hasAnswers),
+      searchQuery: searchQuery.value || null,
+    },
+    preview: {
+      open: Boolean(showPreview.value),
+      archiveId: selectedArchive.value?.id ?? null,
+      name: selectedArchive.value?.name ?? null,
+      year: selectedArchive.value?.year ?? null,
+      professor: selectedArchive.value?.professor ?? null,
+      type: selectedArchive.value?.type ?? null,
+      hasAnswers: selectedArchive.value?.hasAnswers ?? null,
+    },
   }
 }
 
-watch(
-  () => [
-    selectedCourse.value,
-    selectedSubject.value,
-    showPreview.value,
-    selectedArchive.value?.id,
-    filters.value?.year,
-    filters.value?.professor,
-    filters.value?.type,
-    filters.value?.hasAnswers,
-    searchQuery.value,
-  ],
-  () => persistIssueContext(),
-  { immediate: true }
-)
+const unregisterIssueContext = setIssueContextProvider(buildIssueContext)
+onBeforeUnmount(unregisterIssueContext)
 
 const menuItems = computed(() => {
   if (!coursesList.value) return []
@@ -681,27 +658,8 @@ async function fetchCourses() {
   try {
     loading.value = true
     const response = await courseService.listCourses()
-
-    // Only update coursesList if the data has actually changed to prevent unnecessary re-renders
-    const newData = response.data
-    const currentData = coursesList.value
-
-    // Simple comparison - if structure looks the same, don't update
-    let hasChanged = false
-    if (!currentData || Object.keys(currentData).length === 0) {
-      hasChanged = true
-    } else {
-      for (const category of Object.keys(newData)) {
-        if (!currentData[category] || currentData[category].length !== newData[category].length) {
-          hasChanged = true
-          break
-        }
-      }
-    }
-
-    if (hasChanged) {
-      coursesList.value = newData
-    }
+    // Always take the new list: a rename keeps the count the same but must still show
+    coursesList.value = response.data
   } catch (error) {
     console.error('Error fetching courses:', error)
     if (isUnauthorizedError(error)) {

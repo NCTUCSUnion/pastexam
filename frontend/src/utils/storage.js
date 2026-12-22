@@ -6,12 +6,12 @@ export const STORAGE_KEYS = {
     SELECTED_SUBJECT: 'selected-subject',
     ADMIN_CURRENT_TAB: 'admin-current-tab',
     AI_EXAM_CURRENT_TASK: 'ai-exam-current-task',
-    AUTH_TOKEN: 'auth-token',
+    // Older versions kept a copy of the token here. It is never read, only cleared.
+    LEGACY_AUTH_TOKEN: 'auth-token',
     DISCUSSION_DESKTOP_DEFAULT_OPEN: 'discussion-desktop-default-open',
   },
   session: {
     AUTH_TOKEN: 'auth-token',
-    ISSUE_CONTEXT: 'pastexam-issue-context',
   },
 }
 
@@ -21,11 +21,10 @@ const LEGACY_KEYS = {
     [STORAGE_KEYS.local.SELECTED_SUBJECT]: ['selectedSubject'],
     [STORAGE_KEYS.local.ADMIN_CURRENT_TAB]: ['adminCurrentTab'],
     [STORAGE_KEYS.local.AI_EXAM_CURRENT_TASK]: ['aiExamCurrentTask'],
-    [STORAGE_KEYS.local.AUTH_TOKEN]: ['authToken'],
+    [STORAGE_KEYS.local.LEGACY_AUTH_TOKEN]: ['authToken'],
   },
   session: {
     [STORAGE_KEYS.session.AUTH_TOKEN]: ['authToken'],
-    [STORAGE_KEYS.session.ISSUE_CONTEXT]: ['pastexam:issueContext'],
   },
 }
 
@@ -102,6 +101,8 @@ export function removeStorageItem(type, key) {
   const store = getStore(type)
   if (!store) return
   store.removeItem(key)
+  // Otherwise the next read would migrate a legacy copy back in
+  cleanupLegacyKeys(type, key)
 }
 
 export function getStorageJson(type, key) {

@@ -72,15 +72,15 @@
       </div>
 
       <div class="flex align-items-center gap-2 mt-3">
-        <Checkbox v-model="editForm.hasAnswers" :binary="true" />
-        <label>附解答</label>
+        <Checkbox v-model="editForm.hasAnswers" :binary="true" inputId="edit-has-answers" />
+        <label for="edit-has-answers">附解答</label>
       </div>
 
       <Divider class="mt-3" />
 
       <div class="flex align-items-center gap-2">
-        <Checkbox v-model="editForm.shouldTransfer" :binary="true" />
-        <label class="font-semibold">轉移到其他課程</label>
+        <Checkbox v-model="editForm.shouldTransfer" :binary="true" inputId="edit-should-transfer" />
+        <label for="edit-should-transfer" class="font-semibold">轉移到其他課程</label>
       </div>
 
       <div v-if="editForm.shouldTransfer" class="flex flex-column pl-4 mt-3">

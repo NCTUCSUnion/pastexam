@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { setIssueContextProvider } from '@/utils/issueContext.js'
 import { nextTick } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Navbar from '@/components/Navbar.vue'
@@ -48,7 +49,8 @@ vi.mock('@/api', () => ({
   },
 }))
 
-vi.mock('@/utils/auth.js', () => ({
+vi.mock('@/utils/auth.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   getCurrentUser: getCurrentUserMock,
   isAuthenticated: isAuthenticatedMock,
   setToken: setTokenMock,
@@ -249,12 +251,14 @@ describe('Navbar methods', () => {
       userData: { name: 'Alice' },
     }
     sessionStorage.setItem('auth-token', 'abc')
+    localStorage.setItem('auth-token', 'legacy')
     localStorage.setItem('selected-subject', 'xyz')
 
     await Navbar.methods.handleLogout.call(ctx)
     expect(logoutMock).toHaveBeenCalled()
     expect(trackEventMock).toHaveBeenCalledWith('logout', { success: true })
     expect(sessionStorage.getItem('auth-token')).toBeNull()
+    expect(localStorage.getItem('auth-token')).toBeNull()
     expect(localStorage.getItem('selected-subject')).toBeNull()
     expect(routerPush).toHaveBeenCalledWith('/')
   })
@@ -416,9 +420,17 @@ describe('Navbar methods', () => {
     Navbar.methods.handleNavigateAdmin.call(ctx)
     expect(routerPush).toHaveBeenCalledWith('/admin')
 
+    // The page context is taken when the dialog opens and used for the report
+    const unregister = setIssueContextProvider(() => ({ page: 'archive', course: { id: 7 } }))
     Navbar.methods.openIssueReportDialog.call(ctx)
+    unregister()
     expect(trackEventMock).toHaveBeenCalledWith('open-issue-report')
     expect(ctx.issueReportVisible).toBe(true)
+    expect(ctx.issueArchiveContext).toEqual({ page: 'archive', course: { id: 7 } })
+    expect(Navbar.methods.getIssuePageContext.call(ctx).archiveContext).toEqual({
+      page: 'archive',
+      course: { id: 7 },
+    })
 
     Navbar.methods.closeIssueReportDialog.call(ctx)
     expect(ctx.issueReportVisible).toBe(false)
@@ -605,22 +617,6 @@ describe('Navbar methods', () => {
   })
 
   it('collects system info and formats timestamps', () => {
-    sessionStorage.setItem(
-      'pastexam-issue-context',
-      JSON.stringify({
-        page: 'archive',
-        course: { id: 101, name: '資料結構' },
-        filters: {
-          year: '2024',
-          professor: null,
-          type: null,
-          hasAnswers: false,
-          searchQuery: null,
-        },
-        preview: { open: false, archiveId: null },
-      })
-    )
-
     const info = Navbar.methods.getSystemInfo.call({})
     expect(info).toMatchObject({
       userAgent: navigator.userAgent,
@@ -831,6 +827,13 @@ describe('Navbar methods', () => {
     // Lazily loaded modals are stubbed by shallowMount, so match them by name
     expect(authWrapper.findComponent({ name: 'NotificationModal' }).exists()).toBe(true)
     expect(authWrapper.findComponent({ name: 'NotificationCenterModal' }).exists()).toBe(true)
+
+    // Icon-only buttons have names and the title can be reached with the keyboard
+    expect(authWrapper.find('[data-testid="切換課程列表"]').exists()).toBe(true)
+    expect(authWrapper.find('[data-testid$="色主題"]').exists()).toBe(true)
+    const title = authWrapper.find('button.clickable-title')
+    expect(title.attributes('type')).toBe('button')
+    expect(title.text()).toContain('交大資工考古題系統')
 
     const menuProps = authWrapper.getComponent({ name: 'MenuStub' }).props('model')
     expect(Array.isArray(menuProps)).toBe(true)

@@ -30,7 +30,8 @@ vi.mock('@/api/services/client', () => ({
     interceptors,
   },
   bindUnauthorizedWebSocket: (ws) => ws,
-  buildWebSocketUrl: (path) => `ws://localhost${path}`,
+  buildWebSocketUrl: (path, { queryParams } = {}) =>
+    `ws://localhost${path}${queryParams?.token ? `?token=${queryParams.token}` : ''}`,
 }))
 
 describe('API service wrappers', () => {
@@ -164,6 +165,19 @@ describe('API service wrappers', () => {
     )
     expect(ws.url).toContain(`/ai-exam/ws/task/${taskId}`)
 
+    // Only the session token is used; a copy left in localStorage by older versions is ignored
+    sessionStorage.clear()
+    localStorage.setItem('auth-token', 'legacy-token')
+    aiExamService.openTaskStatusWebSocket(taskId)
+    expect(webSocketMock).toHaveBeenLastCalledWith(`ws://localhost/ai-exam/ws/task/${taskId}`)
+    sessionStorage.setItem('auth-token', 'session-token')
+    aiExamService.openTaskStatusWebSocket(taskId)
+    expect(webSocketMock).toHaveBeenLastCalledWith(
+      `ws://localhost/ai-exam/ws/task/${taskId}?token=session-token`
+    )
+    localStorage.clear()
+    sessionStorage.clear()
+
     aiExamService.getApiKeyStatus()
     expect(getMock).toHaveBeenCalledWith('/ai-exam/api-key')
 
@@ -208,6 +222,14 @@ describe('API service wrappers', () => {
       expect.stringContaining('/courses/course-1/archives/arch-1/discussion/ws')
     )
     expect(ws.url).toContain('/courses/course-1/archives/arch-1/discussion/ws')
+
+    sessionStorage.clear()
+    localStorage.setItem('auth-token', 'legacy-token')
+    discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-1')
+    expect(webSocketMock).toHaveBeenLastCalledWith(
+      'ws://localhost/courses/course-1/archives/arch-1/discussion/ws'
+    )
+    localStorage.clear()
 
     globalThis.WebSocket = originalWebSocket
   })

@@ -9,9 +9,11 @@
           size="small"
           outlined
           class="mr-2"
+          aria-label="切換課程列表"
           @click="$emit('toggle-sidebar')"
         />
-        <span
+        <button
+          type="button"
           class="font-bold text-lg md:text-xl title-text clickable-title flex align-items-center"
           @click="handleTitleClick"
         >
@@ -25,7 +27,7 @@
             class="mr-2 inline-block align-middle w-[20px] h-[20px] md:w-[24px] md:h-[24px]"
           />
           交大資工考古題系統
-        </span>
+        </button>
       </div>
       <div class="app-header-end">
         <div class="flex align-items-center gap-2">
@@ -94,6 +96,7 @@
             severity="secondary"
             size="small"
             outlined
+            :aria-label="isDarkTheme ? '切換為淺色主題' : '切換為深色主題'"
             @click="handleToggleTheme"
           />
         </div>
@@ -157,7 +160,7 @@
 
 <script>
 import { defineAsyncComponent } from 'vue'
-import { getCurrentUser, isAuthenticated, setToken } from '../utils/auth.js'
+import { getCurrentUser, isAuthenticated, setToken, removeToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
 import { authService, courseService } from '../api'
 import { useRouter } from 'vue-router'
@@ -165,14 +168,8 @@ import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
 import { useNotifications } from '../utils/useNotifications'
-import {
-  STORAGE_KEYS,
-  removeLocalItem,
-  removeSessionItem,
-  getLocalJson,
-  getLocalItem,
-  getSessionJson,
-} from '../utils/storage'
+import { getIssueContext } from '../utils/issueContext'
+import { STORAGE_KEYS, removeLocalItem, getLocalJson, getLocalItem } from '../utils/storage'
 
 export default {
   name: 'AppNavbar',
@@ -196,6 +193,8 @@ export default {
       userData: null,
       loading: false,
       issueReportVisible: false,
+      // State of the open page, taken when the issue dialog opens
+      issueArchiveContext: null,
       issueReportMounted: false,
       issueForm: {
         type: '',
@@ -460,7 +459,7 @@ export default {
         trackEvent(EVENTS.LOGOUT, { success: false })
       }
 
-      removeSessionItem(STORAGE_KEYS.session.AUTH_TOKEN)
+      removeToken()
       removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
       removeLocalItem(STORAGE_KEYS.local.ADMIN_CURRENT_TAB)
       removeLocalItem(STORAGE_KEYS.local.AI_EXAM_CURRENT_TASK)
@@ -483,6 +482,7 @@ export default {
     },
 
     openIssueReportDialog() {
+      this.issueArchiveContext = getIssueContext()
       this.issueReportVisible = true
       trackEvent(EVENTS.OPEN_ISSUE_REPORT)
     },
@@ -596,11 +596,7 @@ export default {
         context.adminCurrentTab = null
       }
 
-      try {
-        context.archiveContext = getSessionJson(STORAGE_KEYS.session.ISSUE_CONTEXT)
-      } catch {
-        context.archiveContext = null
-      }
+      context.archiveContext = this.issueArchiveContext ?? null
 
       return context
     },
@@ -819,6 +815,12 @@ export default {
   transform: scale(1.02);
 }
 
+/* Visible only when reached with the keyboard */
+.clickable-title:focus-visible {
+  outline: 2px solid var(--p-primary-color);
+  outline-offset: 2px;
+}
+
 .card {
   height: var(--navbar-height);
   display: flex;
@@ -863,8 +865,9 @@ export default {
   height: 100%;
 }
 
-/* Kept from the Menubar styles: focused header buttons show no background or focus ring */
-.app-header :deep(*:focus) {
+/* Kept from the Menubar styles: focused header buttons show no background or focus ring.
+   The title is left out: its text is drawn with its background. */
+.app-header :deep(*:focus:not(.title-text)) {
   background: transparent !important;
   outline: none !important;
   box-shadow: none !important;

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { getIssueContext } from '@/utils/issueContext.js'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref, nextTick } from 'vue'
 import ArchiveView from '@/views/Archive.vue'
@@ -235,9 +236,9 @@ describe('ArchiveView', () => {
     vi.runAllTimers()
     await flushPromises()
 
-    const initialIssueContextRaw = sessionStorage.getItem('pastexam-issue-context')
-    expect(initialIssueContextRaw).toBeTruthy()
-    const initialIssueContext = JSON.parse(initialIssueContextRaw)
+    // The issue context is built on request, not written to storage on every change
+    expect(sessionStorage.getItem('pastexam-issue-context')).toBeNull()
+    const initialIssueContext = getIssueContext()
     expect(initialIssueContext.page).toBe('archive')
 
     const vm = wrapper.vm
@@ -251,7 +252,7 @@ describe('ArchiveView', () => {
     expect(vm.selectedSubject).toBe('Calculus I')
     expect(vm.groupedArchives.length).toBeGreaterThan(0)
 
-    const issueContextAfterSelect = JSON.parse(sessionStorage.getItem('pastexam-issue-context'))
+    const issueContextAfterSelect = getIssueContext()
     expect(issueContextAfterSelect.course).toEqual({ id: 'c1', name: 'Calculus I' })
 
     vm.filters.year = '2023'
@@ -264,7 +265,7 @@ describe('ArchiveView', () => {
     vi.runAllTimers()
     await flushPromises()
 
-    const issueContextAfterFilters = JSON.parse(sessionStorage.getItem('pastexam-issue-context'))
+    const issueContextAfterFilters = getIssueContext()
     expect(issueContextAfterFilters.filters).toEqual(
       expect.objectContaining({
         year: '2023',
@@ -295,7 +296,7 @@ describe('ArchiveView', () => {
     expect(vm.showPreview).toBe(true)
     expect(vm.selectedArchive.previewUrl).toContain('preview')
 
-    const issueContextAfterPreview = JSON.parse(sessionStorage.getItem('pastexam-issue-context'))
+    const issueContextAfterPreview = getIssueContext()
     expect(issueContextAfterPreview.preview).toEqual(
       expect.objectContaining({
         open: true,
@@ -313,9 +314,7 @@ describe('ArchiveView', () => {
     vm.closePreview()
     expect(vm.showPreview).toBe(false)
     await nextTick()
-    const issueContextAfterClosePreview = JSON.parse(
-      sessionStorage.getItem('pastexam-issue-context')
-    )
+    const issueContextAfterClosePreview = getIssueContext()
     expect(issueContextAfterClosePreview.preview?.open).toBe(false)
 
     vm.confirmDelete(archiveItem)
@@ -476,6 +475,59 @@ describe('ArchiveView', () => {
     const noArchive = vi.fn()
     await vm.handlePreviewDownload(noArchive)
     expect(noArchive).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('stops describing itself for issue reports once it is left', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    expect(getIssueContext()?.page).toBe('archive')
+
+    wrapper.unmount()
+    expect(getIssueContext()).toBeNull()
+  })
+
+  it('shows renamed courses even when the number of courses stays the same', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    expect(wrapper.vm.coursesList.freshman.map((c) => c.name)).toEqual([
+      'Calculus I',
+      'Linear Algebra',
+    ])
+
+    listCoursesMock.mockResolvedValueOnce({
+      data: {
+        ...sampleCourses,
+        freshman: [
+          { id: 'c1', name: 'Calculus (I)' },
+          { id: 'c2', name: 'Linear Algebra' },
+        ],
+      },
+    })
+    await wrapper.vm.fetchCourses()
+
+    expect(wrapper.vm.coursesList.freshman.map((c) => c.name)).toEqual([
+      'Calculus (I)',
+      'Linear Algebra',
+    ])
     wrapper.unmount()
   })
 
