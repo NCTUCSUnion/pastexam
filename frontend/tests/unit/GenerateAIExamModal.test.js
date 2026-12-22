@@ -473,9 +473,12 @@ describe('GenerateAIExamModal', () => {
 
     expect(vm.renderedExam).toBe('')
     vm.result = { generated_content: '# Title\n\n$x^2$' }
-    await flushPromises()
-    await vi.dynamicImportSettled()
-    expect(vm.renderedExam).toContain('<h1>Title</h1>')
+    // The renderer (marked, KaTeX, DOMPurify) loads on first use; the first load in a
+    // worker can take a while, and the module is stored only after the import settles,
+    // so wait for the rendered exam itself rather than for the import
+    await vi.waitFor(() => expect(vm.renderedExam).toContain('<h1>Title</h1>'), {
+      timeout: 10000,
+    })
     expect(vm.renderedExam).toContain('katex')
     wrapper.unmount()
   })
