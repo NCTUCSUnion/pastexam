@@ -9,9 +9,11 @@
           size="small"
           outlined
           class="mr-2"
+          aria-label="切換課程列表"
           @click="$emit('toggle-sidebar')"
         />
-        <span
+        <button
+          type="button"
           class="font-bold text-lg md:text-xl title-text clickable-title flex align-items-center"
           @click="handleTitleClick"
         >
@@ -25,7 +27,7 @@
             class="mr-2 inline-block align-middle w-[20px] h-[20px] md:w-[24px] md:h-[24px]"
           />
           交大資工考古題系統
-        </span>
+        </button>
       </div>
       <div class="app-header-end">
         <div class="flex align-items-center gap-2">
@@ -94,6 +96,7 @@
             severity="secondary"
             size="small"
             outlined
+            :aria-label="isDarkTheme ? '切換為淺色主題' : '切換為深色主題'"
             @click="handleToggleTheme"
           />
         </div>
@@ -812,6 +815,12 @@ export default {
   transform: scale(1.02);
 }
 
+/* Visible only when reached with the keyboard */
+.clickable-title:focus-visible {
+  outline: 2px solid var(--p-primary-color);
+  outline-offset: 2px;
+}
+
 .card {
   height: var(--navbar-height);
   display: flex;
@@ -856,8 +865,9 @@ export default {
   height: 100%;
 }
 
-/* Kept from the Menubar styles: focused header buttons show no background or focus ring */
-.app-header :deep(*:focus) {
+/* Kept from the Menubar styles: focused header buttons show no background or focus ring.
+   The title is left out: its text is drawn with its background. */
+.app-header :deep(*:focus:not(.title-text)) {
   background: transparent !important;
   outline: none !important;
   box-shadow: none !important;

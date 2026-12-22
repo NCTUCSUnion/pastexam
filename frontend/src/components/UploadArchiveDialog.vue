@@ -173,8 +173,8 @@
               </div>
 
               <div class="flex align-items-center gap-2">
-                <Checkbox v-model="form.hasAnswers" :binary="true" />
-                <label>附解答</label>
+                <Checkbox v-model="form.hasAnswers" :binary="true" inputId="upload-has-answers" />
+                <label for="upload-has-answers">附解答</label>
               </div>
             </div>
             <div class="flex pt-6 justify-between">

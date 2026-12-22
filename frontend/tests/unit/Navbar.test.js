@@ -828,6 +828,13 @@ describe('Navbar methods', () => {
     expect(authWrapper.findComponent({ name: 'NotificationModal' }).exists()).toBe(true)
     expect(authWrapper.findComponent({ name: 'NotificationCenterModal' }).exists()).toBe(true)
 
+    // Icon-only buttons have names and the title can be reached with the keyboard
+    expect(authWrapper.find('[data-testid="切換課程列表"]').exists()).toBe(true)
+    expect(authWrapper.find('[data-testid$="色主題"]').exists()).toBe(true)
+    const title = authWrapper.find('button.clickable-title')
+    expect(title.attributes('type')).toBe('button')
+    expect(title.text()).toContain('交大資工考古題系統')
+
     const menuProps = authWrapper.getComponent({ name: 'MenuStub' }).props('model')
     expect(Array.isArray(menuProps)).toBe(true)
     expect(menuProps.length).toBeGreaterThan(0)

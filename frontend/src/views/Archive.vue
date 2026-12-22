@@ -158,8 +158,12 @@
                   showClear
                 />
                 <div class="flex align-items-center">
-                  <Checkbox v-model="filters.hasAnswers" :binary="true" />
-                  <label class="ml-2">附解答</label>
+                  <Checkbox
+                    v-model="filters.hasAnswers"
+                    :binary="true"
+                    inputId="archive-filter-has-answers"
+                  />
+                  <label for="archive-filter-has-answers" class="ml-2">附解答</label>
                 </div>
               </div>
             </template>
