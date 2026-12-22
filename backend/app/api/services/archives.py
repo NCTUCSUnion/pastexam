@@ -5,13 +5,12 @@ import os
 import uuid
 
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_session
-from app.models.models import Archive, ArchiveType, Course, CourseCategory, User
-from app.utils.auth import get_current_user
+from app.models.models import Archive, ArchiveType, Course, CourseCategory, UserRoles
+from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
 from app.utils.rate_limit import hit
 from app.utils.storage import get_storage_client
@@ -33,19 +32,13 @@ async def upload_archive(
     has_answers: bool = Form(False),
     filename: str = Form(...),
     academic_year: int = Form(...),
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Upload a new archive and create course if not exists
     """
-    user_query = select(User).where(
-        User.id == current_user.user_id, User.deleted_at.is_(None)
-    )
-    user_result = await db.execute(user_query)
-    user = user_result.scalar_one_or_none()
-
-    if not user:
+    if not await get_active_user(db, current_user.user_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )

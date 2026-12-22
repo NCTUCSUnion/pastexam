@@ -14,9 +14,14 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_session
-from app.models.models import User
+from app.models.models import User, UserRoles
 from app.services.auth import GOOGLE_AUTHORIZE_URL, google_callback, oauth_callback
-from app.utils.auth import authenticate_user, blacklist_token, get_current_user
+from app.utils.auth import (
+    authenticate_user,
+    blacklist_token,
+    get_active_user,
+    get_current_user,
+)
 from app.utils.jwt import jwt
 from app.utils.rate_limit import hit, reset
 from app.utils.redis import get_redis
@@ -65,6 +70,28 @@ async def _finish_oauth_login(request: Request, user: User) -> RedirectResponse:
     )
     request.session["oauth_code"] = exchange_code
     return _login_callback_redirect(code=exchange_code)
+
+
+async def _sign_in(
+    request: Request, db: AsyncSession, user: User, *, new: bool = False
+) -> RedirectResponse:
+    """Save a new or returning OAuth user and finish the login with a redirect."""
+    if not new and user.deleted_at is not None:
+        return _login_callback_redirect(error="suspended")
+    user.last_login = datetime.now(UTC)
+    if new:
+        db.add(user)
+    try:
+        await db.commit()
+    except IntegrityError:
+        # A new account's name or email belongs to another (e.g. local) account,
+        # or the same Google account was bound to another row in the meantime.
+        # No identifiers in the log: the subject is the student's NYCU id.
+        await db.rollback()
+        logger.warning("An OAuth sign-in conflicts with an existing account")
+        return _login_callback_redirect(error="conflict")
+    await db.refresh(user)
+    return await _finish_oauth_login(request, user)
 
 
 async def _find_user_by_email(db: AsyncSession, email: str) -> User | None:
@@ -164,8 +191,6 @@ async def auth_callback_endpoint(
         logger.warning("OAuth provider returned no subject or email")
         return _login_callback_redirect(error="provider")
 
-    now = datetime.now(UTC)
-
     result = await db.execute(
         select(User).where(
             User.oauth_provider == info["provider"], User.oauth_sub == info["sub"]
@@ -183,33 +208,20 @@ async def auth_callback_endpoint(
             user.oauth_sub = info["sub"]
 
     if user is None:
-        user = User(
-            oauth_provider=info["provider"],
-            oauth_sub=info["sub"],
-            email=info["email"],
-            name=info["name"],
-            nickname=info["name"],
-            is_local=False,
-            last_login=now,
+        return await _sign_in(
+            request,
+            db,
+            User(
+                oauth_provider=info["provider"],
+                oauth_sub=info["sub"],
+                email=info["email"],
+                name=info["name"],
+                nickname=info["name"],
+                is_local=False,
+            ),
+            new=True,
         )
-        db.add(user)
-        try:
-            await db.commit()
-        except IntegrityError:
-            # Name or email already belongs to another (e.g. local) account
-            await db.rollback()
-            # No identifiers in the log: the subject is the student's NYCU id
-            logger.warning("A new OAuth user conflicts with an existing account")
-            return _login_callback_redirect(error="conflict")
-        await db.refresh(user)
-    elif user.deleted_at is not None:
-        return _login_callback_redirect(error="suspended")
-    else:
-        user.last_login = now
-        await db.commit()
-        await db.refresh(user)
-
-    return await _finish_oauth_login(request, user)
+    return await _sign_in(request, db, user)
 
 
 @router.get("/providers")
@@ -284,7 +296,6 @@ async def google_callback_endpoint(
     ):
         return _login_callback_redirect(error="domain")
 
-    now = datetime.now(UTC)
     result = await db.execute(select(User).where(User.google_sub == info["sub"]))
     user = result.scalar_one_or_none()
 
@@ -300,38 +311,23 @@ async def google_callback_endpoint(
 
     if user is None:
         local_part = email.split("@", 1)[0]
-        user = User(
-            oauth_provider=info["provider"],
-            oauth_sub=info["sub"],
-            google_sub=info["sub"],
-            email=email,
-            name=local_part,
-            # Like NYCU accounts (student id): discussions show this, not the real name
-            nickname=local_part,
-            is_local=False,
-            last_login=now,
+        return await _sign_in(
+            request,
+            db,
+            User(
+                oauth_provider=info["provider"],
+                oauth_sub=info["sub"],
+                google_sub=info["sub"],
+                email=email,
+                name=local_part,
+                # Like NYCU accounts (student id): discussions show this, not the
+                # real name
+                nickname=local_part,
+                is_local=False,
+            ),
+            new=True,
         )
-        db.add(user)
-        try:
-            await db.commit()
-        except IntegrityError:
-            await db.rollback()
-            logger.warning("A new Google user conflicts with an existing account")
-            return _login_callback_redirect(error="conflict")
-        await db.refresh(user)
-    elif user.deleted_at is not None:
-        return _login_callback_redirect(error="suspended")
-    else:
-        user.last_login = now
-        try:
-            await db.commit()
-        except IntegrityError:
-            # The same Google account was bound to another row in the meantime
-            await db.rollback()
-            return _login_callback_redirect(error="conflict")
-        await db.refresh(user)
-
-    return await _finish_oauth_login(request, user)
+    return await _sign_in(request, db, user)
 
 
 @router.post("/oauth/exchange")
@@ -361,17 +357,14 @@ async def oauth_exchange(request: Request, body: OAuthCodeExchange):
 @router.post("/logout")
 async def logout(
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Logout endpoint that blacklists the current token and updates logout time
     """
     # Update user's last logout time
-    result = await db.execute(
-        select(User).where(User.id == current_user.user_id, User.deleted_at.is_(None))
-    )
-    user = result.scalar_one_or_none()
+    user = await get_active_user(db, current_user.user_id)
     if user:
         user.last_logout = datetime.now(UTC)
         await db.commit()

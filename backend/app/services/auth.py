@@ -5,6 +5,59 @@ from fastapi import HTTPException
 
 from app.core.config import settings
 
+GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+
+
+def _check_state(state: str | None, stored_state: str | None) -> None:
+    """CSRF check: the state must be the one this browser session started with."""
+    if not state or not stored_state or not hmac.compare_digest(state, stored_state):
+        raise HTTPException(status_code=400, detail="Invalid state parameter")
+
+
+async def _fetch_userinfo(
+    provider: str, token_url: str, token_data: dict, userinfo_url: str
+) -> dict:
+    """Trade the authorization code for an access token and fetch the profile.
+
+    Every provider failure is a 502, so the provider's own status (e.g. 400 for a
+    reused or expired code) cannot read as our 400 for a bad state.
+    """
+    try:
+        async with httpx.AsyncClient() as client:
+            token_resp = await client.post(token_url, data=token_data)
+    except httpx.RequestError as e:
+        raise HTTPException(
+            status_code=502, detail=f"Failed to connect to {provider}: {e}"
+        )
+    if token_resp.status_code != 200:
+        raise HTTPException(
+            status_code=502,
+            detail=f"{provider} token exchange failed ({token_resp.status_code})",
+        )
+    access_token = token_resp.json().get("access_token")
+    if not access_token:
+        raise HTTPException(
+            status_code=502, detail=f"{provider} token response has no token"
+        )
+
+    try:
+        async with httpx.AsyncClient() as client:
+            profile_resp = await client.get(
+                userinfo_url, headers={"Authorization": f"Bearer {access_token}"}
+            )
+    except httpx.RequestError as e:
+        raise HTTPException(
+            status_code=502, detail=f"Failed to fetch {provider} user info: {e}"
+        )
+    if profile_resp.status_code != 200:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Cannot fetch {provider} user info ({profile_resp.status_code})",
+        )
+    return profile_resp.json()
+
 
 async def oauth_callback(
     code: str, state: str | None = None, stored_state: str | None = None
@@ -12,51 +65,19 @@ async def oauth_callback(
     """
     Verify CSRF token and handle OAuth callback for NYCU OAuth
     """
-    if not state or not stored_state or not hmac.compare_digest(state, stored_state):
-        raise HTTPException(status_code=400, detail="Invalid state parameter")
-    try:
-        async with httpx.AsyncClient() as client:
-            token_resp = await client.post(
-                settings.OAUTH_TOKEN_URL,
-                data={
-                    "grant_type": "authorization_code",
-                    "code": code,
-                    "client_id": settings.OAUTH_CLIENT_ID,
-                    "client_secret": settings.OAUTH_CLIENT_SECRET,
-                    "redirect_uri": settings.OAUTH_REDIRECT_URI,
-                },
-            )
-    except httpx.RequestError as e:
-        raise HTTPException(
-            status_code=502, detail=f"Failed to connect to OAuth server: {e}"
-        )
-
-    # 502 like the Google login: the provider's own status (400 for a reused or
-    # expired code) must not read as our 400 for a bad state
-    if token_resp.status_code != 200:
-        raise HTTPException(
-            status_code=502,
-            detail=f"OAuth token exchange failed ({token_resp.status_code})",
-        )
-    access_token = token_resp.json().get("access_token")
-    if not access_token:
-        raise HTTPException(status_code=502, detail="OAuth token response has no token")
-
-    try:
-        async with httpx.AsyncClient() as client:
-            profile_resp = await client.get(
-                settings.OAUTH_USERINFO_URL,
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-    except httpx.RequestError as e:
-        raise HTTPException(status_code=502, detail=f"Failed to fetch user info: {e}")
-
-    if profile_resp.status_code != 200:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Cannot fetch user info ({profile_resp.status_code})",
-        )
-    userinfo = profile_resp.json()
+    _check_state(state, stored_state)
+    userinfo = await _fetch_userinfo(
+        "NYCU OAuth",
+        settings.OAUTH_TOKEN_URL,
+        {
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": settings.OAUTH_CLIENT_ID,
+            "client_secret": settings.OAUTH_CLIENT_SECRET,
+            "redirect_uri": settings.OAUTH_REDIRECT_URI,
+        },
+        settings.OAUTH_USERINFO_URL,
+    )
     return {
         "provider": "nycu",
         "sub": userinfo.get("username"),
@@ -66,54 +87,25 @@ async def oauth_callback(
     }
 
 
-GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
-GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
-
-
 async def google_callback(
     code: str, state: str | None = None, stored_state: str | None = None
 ):
     """
     Verify CSRF token, exchange the code with Google and return the OpenID profile
     """
-    if not state or not stored_state or not hmac.compare_digest(state, stored_state):
-        raise HTTPException(status_code=400, detail="Invalid state parameter")
-    try:
-        async with httpx.AsyncClient() as client:
-            token_resp = await client.post(
-                GOOGLE_TOKEN_URL,
-                data={
-                    "grant_type": "authorization_code",
-                    "code": code,
-                    "client_id": settings.GOOGLE_CLIENT_ID,
-                    "client_secret": settings.GOOGLE_CLIENT_SECRET,
-                    "redirect_uri": settings.google_redirect_uri,
-                },
-            )
-    except httpx.RequestError as e:
-        raise HTTPException(status_code=502, detail=f"Failed to connect to Google: {e}")
-
-    if token_resp.status_code != 200:
-        raise HTTPException(status_code=502, detail="Google token exchange failed")
-    access_token = token_resp.json().get("access_token")
-    if not access_token:
-        raise HTTPException(
-            status_code=502, detail="Google token response has no token"
-        )
-
-    try:
-        async with httpx.AsyncClient() as client:
-            profile_resp = await client.get(
-                GOOGLE_USERINFO_URL,
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-    except httpx.RequestError as e:
-        raise HTTPException(status_code=502, detail=f"Failed to fetch user info: {e}")
-
-    if profile_resp.status_code != 200:
-        raise HTTPException(status_code=502, detail="Cannot fetch Google user info")
-    userinfo = profile_resp.json()
+    _check_state(state, stored_state)
+    userinfo = await _fetch_userinfo(
+        "Google",
+        GOOGLE_TOKEN_URL,
+        {
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": settings.GOOGLE_CLIENT_ID,
+            "client_secret": settings.GOOGLE_CLIENT_SECRET,
+            "redirect_uri": settings.google_redirect_uri,
+        },
+        GOOGLE_USERINFO_URL,
+    )
     return {
         "provider": "google",
         "sub": userinfo.get("sub"),

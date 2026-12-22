@@ -17,7 +17,12 @@ from app.models.models import (
     UserRoles,
     UserUpdate,
 )
-from app.utils.auth import get_current_user, get_password_hash
+from app.utils.auth import (
+    get_active_user,
+    get_current_user,
+    get_password_hash,
+    require_admin,
+)
 
 router = APIRouter()
 
@@ -63,17 +68,12 @@ async def get_users(
         Literal["active", "suspended", "all"], Query(alias="status")
     ] = "active",
     sort: str = Query("-is_admin,name", max_length=200),
-    current_user: UserRoles = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     List users one page at a time, with search, filtering and sorting (admin only)
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
-        )
-
     filters = []
     if status_filter == "active":
         filters.append(User.deleted_at.is_(None))
@@ -120,17 +120,12 @@ async def get_users(
 @router.post("/admin/users", response_model=UserRead)
 async def create_user(
     user_data: UserCreate,
-    current_user: UserRoles = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Create a new user (admin only)
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
-        )
-
     result = await db.execute(select(User).where(User.email == user_data.email))
     if result.scalar_one_or_none():
         raise HTTPException(
@@ -167,9 +162,7 @@ async def get_me(
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
-    user = await db.scalar(
-        select(User).where(User.id == current_user.user_id, User.deleted_at.is_(None))
-    )
+    user = await get_active_user(db, current_user.user_id)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
@@ -187,9 +180,7 @@ async def update_my_nickname(
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
-    user = await db.scalar(
-        select(User).where(User.id == current_user.user_id, User.deleted_at.is_(None))
-    )
+    user = await get_active_user(db, current_user.user_id)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
@@ -214,17 +205,12 @@ async def update_my_nickname(
 async def update_user(
     user_id: int,
     user_data: UserUpdate,
-    current_user: UserRoles = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Update a user (admin only)
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
-        )
-
     result = await db.execute(
         select(User).where(User.id == user_id, User.deleted_at.is_(None))
     )
@@ -273,18 +259,13 @@ async def update_user(
 @router.delete("/admin/users/{user_id}")
 async def delete_user(
     user_id: int,
-    current_user: UserRoles = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Suspend a user (admin only). The account is kept so it can be restored,
     but it cannot log in (local or OAuth) and its existing tokens stop working.
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
-        )
-
     if current_user.user_id == user_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot suspend yourself"
@@ -309,17 +290,12 @@ async def delete_user(
 @router.post("/admin/users/{user_id}/restore", response_model=UserRead)
 async def restore_user(
     user_id: int,
-    current_user: UserRoles = Depends(get_current_user),
+    current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Lift a suspension (admin only). The user comes back without admin rights.
     """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
-        )
-
     result = await db.execute(
         select(User).where(User.id == user_id, User.deleted_at.is_not(None))
     )

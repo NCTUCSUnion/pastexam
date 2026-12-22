@@ -1,14 +1,6 @@
-from datetime import UTC, datetime
+from fastapi import HTTPException, WebSocket
 
-import jwt
-from fastapi import WebSocket
-from jwt import PyJWTError
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.config import settings
-from app.models.models import User
-from app.utils.auth import is_token_blacklisted
+from app.utils.auth import decode_access_token
 
 
 def get_ws_token(websocket: WebSocket) -> str | None:
@@ -30,48 +22,7 @@ async def get_ws_token_payload(websocket: WebSocket) -> dict | None:
     token = get_ws_token(websocket)
     if not token:
         return None
-
-    if await is_token_blacklisted(token):
-        return None
-
     try:
-        payload = jwt.decode(
-            token,
-            settings.SECRET_KEY,
-            algorithms=[settings.ALGORITHM],
-        )
-
-        exp = payload.get("exp")
-        if exp is None or exp < datetime.now(UTC).timestamp():
-            return None
-
-        user_id: int | None = payload.get("uid")
-        if user_id is None:
-            return None
-
-        return payload
-    except PyJWTError:
+        return await decode_access_token(token)
+    except HTTPException:
         return None
-
-
-async def get_ws_user_id(websocket: WebSocket, db: AsyncSession) -> int | None:
-    payload = await get_ws_token_payload(websocket)
-    if not payload:
-        return None
-
-    user_id: int | None = payload.get("uid")
-    if user_id is None:
-        return None
-
-    return await db.scalar(
-        select(User.id).where(User.id == user_id, User.deleted_at.is_(None))
-    )
-
-
-async def get_ws_user(websocket: WebSocket, db: AsyncSession) -> User | None:
-    user_id = await get_ws_user_id(websocket, db)
-    if not user_id:
-        return None
-    return await db.scalar(
-        select(User).where(User.id == user_id, User.deleted_at.is_(None))
-    )

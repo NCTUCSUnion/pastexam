@@ -2,9 +2,9 @@ from datetime import UTC, datetime
 from enum import Enum as PyEnum
 from typing import Optional
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from pydantic import Field as PydanticField
-from sqlalchemy import Column, DateTime, Index, String, Text
+from sqlalchemy import Column, DateTime, Index, String, Text, text
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -32,6 +32,17 @@ class NotificationSeverity(str, PyEnum):
 
 class User(SQLModel, table=True):
     __tablename__ = "users"
+    __table_args__ = (
+        # OAuth sign-in looks users up by provider and subject
+        Index(
+            "ix_users_oauth_provider_oauth_sub",
+            "oauth_provider",
+            "oauth_sub",
+            unique=True,
+        ),
+        # Sign-in matches accounts by email ignoring case
+        Index("ix_users_email_lower", text("lower(email)")),
+    )
     id: int | None = Field(default=None, primary_key=True)
     oauth_provider: str | None = Field(default=None)
     oauth_sub: str | None = Field(default=None)
@@ -111,6 +122,10 @@ class Archive(SQLModel, table=True):
 
 class ArchiveDiscussionMessage(SQLModel, table=True):
     __tablename__ = "archive_discussion_messages"
+    # Discussion history pages through an archive's messages by id
+    __table_args__ = (
+        Index("ix_archive_discussion_messages_archive_id_id", "archive_id", "id"),
+    )
     id: int | None = Field(default=None, primary_key=True)
     archive_id: int = Field(foreign_key="archives.id", index=True)
     user_id: int = Field(foreign_key="users.id", index=True)
@@ -181,8 +196,7 @@ class UserRead(BaseModel):
         default=None, validation_alias="deleted_at"
     )
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserPage(BaseModel):
@@ -214,8 +228,7 @@ class UserRoles(BaseModel):
     user_id: int
     is_admin: bool = False
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MemeRead(BaseModel):
@@ -223,8 +236,7 @@ class MemeRead(BaseModel):
     content: str
     language: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class NotificationBase(BaseModel):
@@ -262,16 +274,14 @@ class NotificationRead(NotificationBase):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CourseInfo(BaseModel):
     id: int
     name: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CoursesByCategory(BaseModel):
@@ -283,8 +293,7 @@ class CoursesByCategory(BaseModel):
     interdisciplinary: list[CourseInfo] = []
     general: list[CourseInfo] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ArchiveRead(BaseModel):
@@ -299,8 +308,7 @@ class ArchiveRead(BaseModel):
     is_mine: bool = False
     download_count: int = 0
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ArchiveDiscussionMessageRead(BaseModel):
@@ -311,8 +319,7 @@ class ArchiveDiscussionMessageRead(BaseModel):
     content: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CourseCreate(BaseModel):
@@ -330,8 +337,7 @@ class CourseRead(BaseModel):
     name: str
     category: CourseCategory
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ArchiveUpdateCourse(BaseModel):

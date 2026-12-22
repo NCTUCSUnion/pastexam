@@ -12,7 +12,6 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_session
@@ -115,53 +114,76 @@ async def authenticate_user(name: str, password: str, db: AsyncSession) -> User 
     return user
 
 
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def decode_access_token(token: str) -> dict:
+    """Payload of a valid, unexpired, not logged-out access token that names a user.
+
+    Raises a 401 HTTPException otherwise.
+    """
+    if await is_token_blacklisted(token):
+        raise _unauthorized("Token has been invalidated")
+    try:
+        payload = jwt.decode(
+            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+        )
+    except PyJWTError:
+        raise _unauthorized("Cannot validate credentials")
+
+    exp = payload.get("exp")
+    if exp is None or exp < datetime.now(UTC).timestamp():
+        raise _unauthorized("Token has expired")
+    if payload.get("uid") is None:
+        raise _unauthorized("Cannot validate credentials")
+    return payload
+
+
+async def get_active_user(db: AsyncSession, user_id: int) -> User | None:
+    """The user's row unless deleted.
+
+    Within a request this is the row get_current_user already loaded into the
+    request's session, so it is read from the session without another query.
+    """
+    user = await db.get(User, user_id)
+    if user is None or user.deleted_at is not None:
+        return None
+    return user
+
+
 async def get_current_user(
     token: HTTPAuthorizationCredentials = Depends(oauth2_scheme),
-    db: Session = Depends(get_session),
+    db: AsyncSession = Depends(get_session),
 ) -> UserRoles:
     """
     Extract user_id from Bearer <token> in header and verify user's admin
     status from database.
     """
-    if await is_token_blacklisted(token.credentials):
+    payload = await decode_access_token(token.credentials)
+    user_id: int = payload["uid"]
+
+    user = await get_active_user(db, user_id)
+    if not user:
+        raise _unauthorized("Cannot validate credentials")
+    # The session's identity map only holds rows weakly; keep this one for the
+    # endpoint, which reads it with get_active_user instead of querying again
+    db.info["current_user"] = user
+
+    await record_activity(user_id)
+    return UserRoles(user_id=user_id, is_admin=user.is_admin)
+
+
+async def require_admin(
+    current_user: UserRoles = Depends(get_current_user),
+) -> UserRoles:
+    """The signed-in user, who must be an admin."""
+    if not current_user.is_admin:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token has been invalidated",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required"
         )
-
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Cannot validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    try:
-        payload = jwt.decode(
-            token.credentials,
-            settings.SECRET_KEY,
-            algorithms=[settings.ALGORITHM],
-        )
-
-        exp = payload.get("exp")
-        if exp is None or exp < datetime.now(UTC).timestamp():
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token has expired",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        user_id: int = payload.get("uid")
-        if user_id is None:
-            raise credentials_exception
-
-        result = await db.execute(
-            select(User).where(User.id == user_id, User.deleted_at.is_(None))
-        )
-        user = result.scalar_one_or_none()
-        if not user:
-            raise credentials_exception
-
-        await record_activity(user_id)
-        return UserRoles(user_id=user_id, is_admin=user.is_admin)
-    except PyJWTError:
-        raise credentials_exception
+    return current_user

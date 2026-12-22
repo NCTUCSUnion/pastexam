@@ -305,6 +305,10 @@ async def test_admin_update_archive_changes_fields(
         assert body["archive_type"] == ArchiveType.MIDTERM.value
         assert body["has_answers"] is True
         assert body["academic_year"] == 2025
+        # Same shape as the archive list: no uploader id or storage path
+        assert body["is_mine"] is True
+        assert "uploader_id" not in body
+        assert "object_name" not in body
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         async with session_maker() as session:
@@ -314,6 +318,40 @@ async def test_admin_update_archive_changes_fields(
             await session.execute(
                 delete(Course).where(Course.id == course.id)
             )
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_delete_course_soft_deletes_its_archives(
+    client: AsyncClient, session_maker, make_user
+):
+    admin = await make_user(is_admin=True)
+    course = await _create_course(session_maker)
+    live = [
+        await _create_archive(session_maker, course_id=course.id, uploader_id=admin.id)
+        for _ in range(2)
+    ]
+    already_deleted = await _create_archive(
+        session_maker, course_id=course.id, uploader_id=admin.id, deleted=True
+    )
+
+    app.dependency_overrides[get_current_user] = _override_user(admin)
+    try:
+        response = await client.delete(f"/courses/admin/courses/{course.id}")
+        assert response.status_code == 200
+        assert response.json()["deleted_archives"] == 2
+
+        async with session_maker() as session:
+            for archive in live:
+                assert (await session.get(Archive, archive.id)).deleted_at is not None
+            # An earlier deletion keeps its own time
+            earlier = await session.get(Archive, already_deleted.id)
+            assert earlier.deleted_at == already_deleted.deleted_at
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.course_id == course.id))
+            await session.execute(delete(Course).where(Course.id == course.id))
             await session.commit()
 
 
@@ -852,28 +890,33 @@ async def test_update_archive_course_keeps_no_new_course_when_the_move_fails(
 
 
 @pytest.mark.asyncio
-async def test_update_archive_course_requires_admin(session_maker, make_user):
+async def test_update_archive_course_requires_admin(
+    client: AsyncClient, session_maker, make_user
+):
     user = await make_user()
     course = await _create_course(session_maker)
+    other = await _create_course(session_maker)
     archive = await _create_archive(
         session_maker, course_id=course.id, uploader_id=user.id
     )
 
-    async with session_maker() as session:
-        with pytest.raises(HTTPException) as exc:
-            await update_archive_course(
-                course_id=course.id,
-                archive_id=archive.id,
-                course_update=ArchiveUpdateCourse(course_id=course.id + 1),
-                current_user=UserRoles(user_id=user.id, is_admin=False),
-                db=session,
+    app.dependency_overrides[get_current_user] = _override_user(user)
+    try:
+        response = await client.patch(
+            f"/courses/{course.id}/archives/{archive.id}/course",
+            json={"course_id": other.id},
+        )
+        assert response.status_code == 403
+        async with session_maker() as session:
+            assert (await session.get(Archive, archive.id)).course_id == course.id
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.id == archive.id))
+            await session.execute(
+                delete(Course).where(Course.id.in_([course.id, other.id]))
             )
-        assert exc.value.status_code == 403
-
-    async with session_maker() as session:
-        await session.execute(delete(Archive).where(Archive.id == archive.id))
-        await session.execute(delete(Course).where(Course.id == course.id))
-        await session.commit()
+            await session.commit()
 
 
 @pytest.mark.asyncio

@@ -34,8 +34,3 @@ async def reset(key: str) -> None:
         await get_redis().delete(f"{KEY_PREFIX}{key}")
     except Exception:
         logger.warning("Failed to reset rate limit %s", key, exc_info=True)
-
-
-async def consume(key: str, limit: int, window_seconds: int) -> int | None:
-    """Record a hit unless the limit is reached; return seconds to wait if limited."""
-    return await hit(key, limit, window_seconds)
