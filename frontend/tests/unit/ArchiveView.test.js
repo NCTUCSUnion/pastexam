@@ -479,6 +479,41 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
+  it('shows renamed courses even when the number of courses stays the same', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    expect(wrapper.vm.coursesList.freshman.map((c) => c.name)).toEqual([
+      'Calculus I',
+      'Linear Algebra',
+    ])
+
+    listCoursesMock.mockResolvedValueOnce({
+      data: {
+        ...sampleCourses,
+        freshman: [
+          { id: 'c1', name: 'Calculus (I)' },
+          { id: 'c2', name: 'Linear Algebra' },
+        ],
+      },
+    })
+    await wrapper.vm.fetchCourses()
+
+    expect(wrapper.vm.coursesList.freshman.map((c) => c.name)).toEqual([
+      'Calculus (I)',
+      'Linear Algebra',
+    ])
+    wrapper.unmount()
+  })
+
   it('handles error and unauthorized branches gracefully', async () => {
     const sidebarInjected = ref(true)
 
