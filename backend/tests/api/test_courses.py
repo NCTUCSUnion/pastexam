@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app.api.services.courses import (
     create_course,
@@ -800,6 +800,55 @@ async def test_update_archive_direct_404_when_missing(
     async with session_maker() as session:
         await session.execute(delete(Course).where(Course.id == course.id))
         await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_update_archive_course_keeps_no_new_course_when_the_move_fails(
+    session_maker, make_user
+):
+    admin = await make_user(is_admin=True)
+    course = await _create_course(session_maker)
+    archive = await _create_archive(
+        session_maker, course_id=course.id, uploader_id=admin.id
+    )
+    new_name = f"Orphan Course {uuid.uuid4().hex[:6]}"
+
+    async with session_maker() as session:
+        original_commit = session.commit
+
+        async def commit_failing_on_move():
+            # The archive move cannot be saved
+            if any(isinstance(obj, Archive) for obj in session.dirty):
+                await session.rollback()
+                raise RuntimeError("db down")
+            await original_commit()
+
+        session.commit = commit_failing_on_move
+        with pytest.raises(RuntimeError):
+            await update_archive_course(
+                course_id=course.id,
+                archive_id=archive.id,
+                course_update=ArchiveUpdateCourse(
+                    course_name=new_name, course_category=CourseCategory.GENERAL
+                ),
+                current_user=UserRoles(user_id=admin.id, is_admin=True),
+                db=session,
+            )
+
+    try:
+        # The new course is saved together with the move, or not at all
+        async with session_maker() as session:
+            result = await session.execute(
+                select(Course).where(Course.name == new_name)
+            )
+            assert result.scalar_one_or_none() is None
+    finally:
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.id == archive.id))
+            await session.execute(
+                delete(Course).where(Course.name.in_([course.name, new_name]))
+            )
+            await session.commit()
 
 
 @pytest.mark.asyncio
