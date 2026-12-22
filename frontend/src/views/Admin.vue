@@ -862,6 +862,7 @@ const loadCourses = async () => {
   try {
     const response = await getCourses()
     courses.value = response.data
+    return true
   } catch (error) {
     notifyError(toast, error, { log: '載入課程失敗:', summary: '錯誤', detail: '載入課程失敗' })
   } finally {
@@ -892,6 +893,7 @@ const loadUsers = async () => {
     if (requestId !== userRequestSeq) return
     users.value = response.data.items
     usersTotal.value = response.data.total
+    return true
   } catch (error) {
     notifyError(toast, error, { log: '載入使用者失敗:', summary: '錯誤', detail: '載入使用者失敗' })
   } finally {
@@ -930,6 +932,7 @@ const loadNotifications = async () => {
   try {
     const { data } = await notificationService.getAllAdmin()
     notifications.value = Array.isArray(data) ? data : []
+    return true
   } catch (error) {
     notifyError(toast, error, { log: '載入公告失敗:', summary: '錯誤', detail: '載入公告失敗' })
   } finally {
@@ -990,7 +993,8 @@ const saveCourse = async () => {
   saveLoading.value = true
   try {
     if (editingCourse.value) {
-      await updateCourse(editingCourse.value.id, courseForm.value)
+      const { data } = await updateCourse(editingCourse.value.id, courseForm.value)
+      courses.value = courses.value.map((course) => (course.id === data.id ? data : course))
       trackEvent(EVENTS.UPDATE_COURSE, {
         action: 'submit',
         courseName: courseForm.value.name,
@@ -1003,7 +1007,8 @@ const saveCourse = async () => {
         life: 3000,
       })
     } else {
-      await createCourse(courseForm.value)
+      const { data } = await createCourse(courseForm.value)
+      courses.value = [...courses.value, data]
       trackEvent(EVENTS.CREATE_COURSE, {
         action: 'submit',
         courseName: courseForm.value.name,
@@ -1017,7 +1022,6 @@ const saveCourse = async () => {
       })
     }
     closeCourseDialog()
-    await loadCourses()
   } catch (error) {
     notifyError(toast, error, {
       log: '儲存課程失敗:',
@@ -1059,7 +1063,7 @@ const deleteCourseAction = async (course) => {
           : '課程刪除成功',
       life: 3000,
     })
-    await loadCourses()
+    courses.value = courses.value.filter((item) => item.id !== course.id)
   } catch (error) {
     notifyError(toast, error, { log: '刪除課程失敗:', summary: '錯誤', detail: '課程刪除失敗' })
   }
@@ -1303,7 +1307,9 @@ const saveNotification = async () => {
 
   try {
     if (editingNotification.value) {
-      await notificationService.update(editingNotification.value.id, payload)
+      const { data } = await notificationService.update(editingNotification.value.id, payload)
+      // Newest change first, as the server lists them
+      notifications.value = [data, ...notifications.value.filter((item) => item.id !== data.id)]
       trackEvent(EVENTS.UPDATE_NOTIFICATION, {
         action: 'submit',
         notificationId: editingNotification.value.id,
@@ -1315,7 +1321,8 @@ const saveNotification = async () => {
         life: 3000,
       })
     } else {
-      await notificationService.create(payload)
+      const { data } = await notificationService.create(payload)
+      notifications.value = [data, ...notifications.value]
       trackEvent(EVENTS.CREATE_NOTIFICATION, { action: 'submit' })
       toast.add({
         severity: 'success',
@@ -1325,7 +1332,6 @@ const saveNotification = async () => {
       })
     }
     closeNotificationDialog()
-    await loadNotifications()
   } catch (error) {
     notifyError(toast, error, {
       log: '儲存公告失敗:',
@@ -1360,7 +1366,7 @@ const deleteNotificationAction = async (notification) => {
       detail: '公告刪除成功',
       life: 3000,
     })
-    await loadNotifications()
+    notifications.value = notifications.value.filter((item) => item.id !== notification.id)
   } catch (error) {
     notifyError(toast, error, { log: '刪除公告失敗:', summary: '錯誤', detail: '公告刪除失敗' })
   }
@@ -1387,22 +1393,16 @@ const saveTabToStorage = (tabValue) => {
   }
 }
 
+// Each tab loads once while the page is open; changes made here update the lists from
+// the server's answers, so switching back shows them without asking again
+const loadedTabs = new Set()
+const tabLoaders = { 0: loadCourses, 1: loadUsers, 2: loadNotifications }
+
 const loadTabData = async (value) => {
   const tab = String(value)
-
-  if (tab === '0') {
-    await loadCourses()
-    return
-  }
-
-  if (tab === '1') {
-    await loadUsers()
-    return
-  }
-
-  if (tab === '2') {
-    await loadNotifications()
-  }
+  const load = tabLoaders[tab]
+  if (!load || loadedTabs.has(tab)) return
+  if (await load()) loadedTabs.add(tab)
 }
 
 const handleTabChange = (value) => {

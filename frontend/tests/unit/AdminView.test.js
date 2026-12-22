@@ -124,8 +124,9 @@ describe('AdminView', () => {
     vi.useFakeTimers()
     vi.setSystemTime(now)
     getCoursesMock.mockResolvedValue({ data: sampleCourses })
-    createCourseMock.mockResolvedValue()
-    updateCourseMock.mockResolvedValue()
+    // The server answers with the saved course
+    createCourseMock.mockImplementation(async (payload) => ({ data: { id: 100, ...payload } }))
+    updateCourseMock.mockImplementation(async (id, payload) => ({ data: { id, ...payload } }))
     deleteCourseMock.mockResolvedValue()
 
     getUsersMock.mockResolvedValue({
@@ -137,8 +138,10 @@ describe('AdminView', () => {
     restoreUserMock.mockResolvedValue()
 
     notificationGetAllMock.mockResolvedValue({ data: sampleNotifications })
-    notificationCreateMock.mockResolvedValue()
-    notificationUpdateMock.mockResolvedValue()
+    notificationCreateMock.mockImplementation(async (payload) => ({
+      data: { id: 500, ...payload },
+    }))
+    notificationUpdateMock.mockImplementation(async (id, payload) => ({ data: { id, ...payload } }))
     notificationRemoveMock.mockResolvedValue()
 
     trackEventMock.mockReset()
@@ -238,11 +241,21 @@ describe('AdminView', () => {
       category: 'freshman',
     })
     expect(trackEventMock).toHaveBeenCalledWith('create-course', expect.any(Object))
+    expect(wrapper.vm.courses.map((course) => course.name)).toEqual([
+      'Algorithms',
+      'Calculus',
+      'Discrete Math',
+    ])
 
     wrapper.vm.openEditDialog(sampleCourses[0])
     wrapper.vm.courseForm.name = 'Algorithms Advanced'
     await wrapper.vm.saveCourse()
     expect(updateCourseMock).toHaveBeenCalled()
+    expect(wrapper.vm.courses[0]).toEqual({
+      id: 1,
+      name: 'Algorithms Advanced',
+      category: 'junior',
+    })
 
     deleteCourseMock.mockResolvedValueOnce({ data: { deleted_archives: 12 } })
     wrapper.vm.confirmDeleteCourse(sampleCourses[0])
@@ -254,6 +267,9 @@ describe('AdminView', () => {
     expect(toastAddMock).toHaveBeenCalledWith(
       expect.objectContaining({ detail: '課程已刪除，連同 12 份考古題' })
     )
+    expect(wrapper.vm.courses.map((course) => course.id)).toEqual([2, 100])
+    // The list was updated from the answers, not loaded again
+    expect(getCoursesMock).toHaveBeenCalledTimes(1)
 
     wrapper.vm.openCreateUserDialog()
     wrapper.vm.userForm.name = 'Charlie'
@@ -288,6 +304,10 @@ describe('AdminView', () => {
     wrapper.vm.confirmRestoreUser(sampleUsers[1])
     expect(restoreUserMock).toHaveBeenCalledWith(sampleUsers[1].id)
 
+    await wrapper.vm.handleTabChange('2')
+    await flushPromises()
+    expect(wrapper.vm.notifications.length).toBe(2)
+
     wrapper.vm.openNotificationCreateDialog()
     wrapper.vm.notificationForm.title = '新公告'
     wrapper.vm.notificationForm.body = '內容'
@@ -295,8 +315,11 @@ describe('AdminView', () => {
     wrapper.vm.notificationForm.ends_at = new Date(now.getTime() + 1000)
     await wrapper.vm.saveNotification()
     expect(notificationCreateMock).toHaveBeenCalled()
-    expect(wrapper.vm.notifications.length).toBe(2)
-    expect(wrapper.vm.filteredNotifications.length).toBe(2)
+    expect(wrapper.vm.notifications.map((item) => item.id)).toEqual([
+      500,
+      ...sampleNotifications.map((item) => item.id),
+    ])
+    expect(wrapper.vm.filteredNotifications.length).toBe(3)
 
     wrapper.vm.openNotificationEditDialog(sampleNotifications[0])
     wrapper.vm.notificationForm.body = '更新內容'
@@ -305,10 +328,24 @@ describe('AdminView', () => {
       sampleNotifications[0].id,
       expect.objectContaining({ body: '更新內容' })
     )
+    // The edited notice moves to the top, as the server orders by last change
+    expect(wrapper.vm.notifications[0]).toEqual(
+      expect.objectContaining({ id: sampleNotifications[0].id, body: '更新內容' })
+    )
+    expect(wrapper.vm.notifications.length).toBe(3)
 
     wrapper.vm.confirmDeleteNotification(sampleNotifications[0])
     expect(notificationRemoveMock).toHaveBeenCalledWith(sampleNotifications[0].id)
-    expect(notificationGetAllMock).toHaveBeenCalled()
+    await flushPromises()
+    expect(wrapper.vm.notifications.map((item) => item.id)).not.toContain(sampleNotifications[0].id)
+    expect(notificationGetAllMock).toHaveBeenCalledTimes(1)
+
+    // Tabs keep their data while the page is open
+    await wrapper.vm.handleTabChange('0')
+    await wrapper.vm.handleTabChange('2')
+    await flushPromises()
+    expect(getCoursesMock).toHaveBeenCalledTimes(1)
+    expect(notificationGetAllMock).toHaveBeenCalledTimes(1)
 
     expect(wrapper.vm.getCategoryName('freshman')).toBe('大一課程')
     expect(wrapper.vm.getCategorySeverity('graduate')).toBe('contrast')
@@ -319,6 +356,21 @@ describe('AdminView', () => {
     expect(wrapper.vm.formatNotificationDate('invalid')).toBe('invalid')
     expect(wrapper.vm.formatNotificationDate(now.toISOString())).not.toBe('—')
 
+    wrapper.unmount()
+  })
+
+  it('loads a tab again when its first load failed', async () => {
+    getCoursesMock.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = createWrapper()
+    await flushPromises()
+    expect(wrapper.vm.courses).toEqual([])
+
+    await wrapper.vm.handleTabChange('2')
+    await wrapper.vm.handleTabChange('0')
+    await flushPromises()
+
+    expect(getCoursesMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.courses.length).toBe(2)
     wrapper.unmount()
   })
 
