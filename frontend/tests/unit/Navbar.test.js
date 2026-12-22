@@ -15,6 +15,7 @@ const getCurrentUserMock = vi.hoisted(() => vi.fn())
 const isAuthenticatedMock = vi.hoisted(() => vi.fn())
 const toastAddMock = vi.hoisted(() => vi.fn())
 const courseServiceListMock = vi.hoisted(() => vi.fn())
+const courseServiceClearCacheMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 const notificationStoreMock = vi.hoisted(() => ({
   state: {
@@ -47,6 +48,7 @@ vi.mock('@/api', () => ({
   },
   courseService: {
     listCourses: courseServiceListMock,
+    clearCache: courseServiceClearCacheMock,
   },
 }))
 
@@ -519,16 +521,19 @@ describe('Navbar methods', () => {
     await Navbar.methods.openAIExamDialog.call(unauthorizedCtx)
     expect(toastAddMock).not.toHaveBeenCalled()
 
-    const cachedCtx = {
+    // The service keeps the list per login, so the dialog asks it every time it opens
+    const reopenCtx = {
       aiExamDialogVisible: false,
       coursesList: { freshman: [{ id: 1, name: 'Calc' }] },
       toast: { add: toastAddMock },
     }
     toastAddMock.mockClear()
     courseServiceListMock.mockClear()
-    await Navbar.methods.openAIExamDialog.call(cachedCtx)
-    expect(courseServiceListMock).not.toHaveBeenCalled()
-    expect(cachedCtx.aiExamDialogVisible).toBe(true)
+    courseServiceListMock.mockResolvedValueOnce({ data: { freshman: [{ id: 2, name: 'New' }] } })
+    await Navbar.methods.openAIExamDialog.call(reopenCtx)
+    expect(courseServiceListMock).toHaveBeenCalledTimes(1)
+    expect(reopenCtx.coursesList).toEqual({ freshman: [{ id: 2, name: 'New' }] })
+    expect(reopenCtx.aiExamDialogVisible).toBe(true)
   })
 
   it('formats issue body with system information', () => {
@@ -721,12 +726,15 @@ describe('Navbar methods', () => {
       initializeNotifications: initSpy,
     }
 
+    courseServiceClearCacheMock.mockClear()
     await Navbar.watch.isAuthenticated.call(ctx, true)
     expect(initSpy).toHaveBeenCalled()
+    expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(1)
     expect(notificationStoreMock.resetNotifications).not.toHaveBeenCalled()
 
     await Navbar.watch.isAuthenticated.call(ctx, false)
     expect(notificationStoreMock.resetNotifications).toHaveBeenCalledTimes(1)
+    expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(2)
   })
 
   it('renders template states for authentication transitions', async () => {

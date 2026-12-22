@@ -510,21 +510,13 @@ async function fetchProfessorsForSubject(subjectId) {
   }
 
   try {
-    const response = await courseService.getCourseArchives(subjectId)
+    const professors = await courseService.getCourseProfessors(subjectId)
     if (requestSeq !== professorsRequestSeq) return
-    const archiveData = response.data
 
-    const uniqueProfessors = new Set()
-    archiveData.forEach((archive) => {
-      if (archive.professor) uniqueProfessors.add(archive.professor)
-    })
-
-    uploadFormProfessors.value = Array.from(uniqueProfessors)
-      .sort()
-      .map((professor) => ({
-        name: professor,
-        code: professor,
-      }))
+    uploadFormProfessors.value = professors.map((professor) => ({
+      name: professor,
+      code: professor,
+    }))
   } catch (error) {
     if (requestSeq !== professorsRequestSeq) return
     console.error('Error fetching professors for subject:', error)

@@ -1,19 +1,28 @@
 import { api } from './client'
+import { courseService } from './courses'
 
 export const getCourses = () => {
   return api.get('/courses/admin/courses')
 }
 
-export const createCourse = (courseData) => {
-  return api.post('/courses/admin/courses', courseData)
+// Course changes also change the course menu cached for the archive page
+export const createCourse = async (courseData) => {
+  const response = await api.post('/courses/admin/courses', courseData)
+  courseService.forgetCourses()
+  return response
 }
 
-export const updateCourse = (courseId, courseData) => {
-  return api.put(`/courses/admin/courses/${courseId}`, courseData)
+export const updateCourse = async (courseId, courseData) => {
+  const response = await api.put(`/courses/admin/courses/${courseId}`, courseData)
+  courseService.forgetCourses()
+  return response
 }
 
-export const deleteCourse = (courseId) => {
-  return api.delete(`/courses/admin/courses/${courseId}`)
+export const deleteCourse = async (courseId) => {
+  const response = await api.delete(`/courses/admin/courses/${courseId}`)
+  courseService.forgetCourses()
+  courseService.forgetCourseArchives(courseId)
+  return response
 }
 export const getUsers = (params) => {
   return api.get('/users/admin/users', { params })

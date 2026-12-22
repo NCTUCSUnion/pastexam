@@ -44,6 +44,8 @@ describe('API service wrappers', () => {
   })
 
   it('courseService proxies to API client', () => {
+    courseService.clearCache()
+    getMock.mockResolvedValue({ data: {} })
     courseService.listCourses()
     expect(getMock).toHaveBeenCalledWith('/courses')
 

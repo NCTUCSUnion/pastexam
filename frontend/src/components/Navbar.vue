@@ -279,6 +279,8 @@ export default {
       },
     },
     isAuthenticated(newValue) {
+      // Courses and archive lists were loaded for the previous login
+      courseService.clearCache()
       if (newValue) {
         void this.initializeNotifications()
       } else {
@@ -485,17 +487,16 @@ export default {
 
     async openAIExamDialog() {
       this.aiExamDialogVisible = true
-      if (!this.coursesList) {
-        try {
-          const { data } = await courseService.listCourses()
-          this.coursesList = data
-        } catch (error) {
-          notifyError(this.toast, error, {
-            log: 'Failed to load courses:',
-            summary: '載入失敗',
-            detail: '無法載入課程列表',
-          })
-        }
+      try {
+        // Shared with the archive page, so usually already loaded
+        const { data } = await courseService.listCourses()
+        this.coursesList = data
+      } catch (error) {
+        notifyError(this.toast, error, {
+          log: 'Failed to load courses:',
+          summary: '載入失敗',
+          detail: '無法載入課程列表',
+        })
       }
     },
 
