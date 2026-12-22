@@ -18,7 +18,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.init_db import engine
-from app.models.models import Archive, ArchiveType, Course
+from app.models.models import Archive, ArchiveType, Course, User
 from app.utils.crypto import decrypt_secret
 from app.utils.storage import get_storage_client
 
@@ -66,15 +66,9 @@ async def generate_exam_content(
     Returns:
         dict: Generation result with success status, content, and archives used
     """
-    # logger.info(
-    #     f"[AI Exam] Starting generation for archive_ids: {archive_ids}, "
-    #     f"user_id: {user_id}"
-    # )
-
+    # Read what the job needs and close the session before the slow storage and
+    # Gemini calls, so no transaction stays open for the length of the job
     async with AsyncSession(engine) as db:
-        # Get user's API key
-        from app.models.models import User
-
         user_query = select(User).where(User.id == user_id, User.deleted_at.is_(None))
         user_result = await db.execute(user_query)
         user = user_result.scalar_one_or_none()
@@ -97,90 +91,81 @@ async def generate_exam_content(
         )
 
         result = await db.execute(query)
-        archives_with_courses = result.all()
+        archives = [
+            (
+                archive.object_name,
+                {
+                    "id": archive.id,
+                    "name": archive.name,
+                    "course": course.name,
+                    "professor": archive.professor,
+                    "academic_year": archive.academic_year,
+                    # The plain value: str.format on the enum prints "ArchiveType.FINAL"
+                    "archive_type": ArchiveType(archive.archive_type).value,
+                },
+            )
+            for archive, course in result.all()
+        ]
 
-        if not archives_with_courses:
-            raise ValueError("Archives not found")
+    if not archives:
+        raise ValueError("Archives not found")
 
-        client = genai.Client(api_key=api_key)
-        storage_client = await asyncio.to_thread(get_storage_client)
+    client = genai.Client(api_key=api_key)
+    storage_client = await asyncio.to_thread(get_storage_client)
 
-        uploaded_files = []
-        archives_info = []
+    uploaded_files = []
+    archives_info = []
 
-        try:
-            # logger.info(
-            #     "[AI Exam] Uploading %s PDFs to Gemini",
-            #     len(archives_with_courses),
-            # )
-            for idx, (archive, course) in enumerate(archives_with_courses, 1):
-                # Storage and Gemini SDK calls are blocking; keep them off the event loop
-                pdf_data = await asyncio.to_thread(
-                    _read_object, storage_client, archive.object_name
-                )
-
-                upload_config = UploadFileConfig(mime_type="application/pdf")
-                uploaded_file = await asyncio.to_thread(
-                    client.files.upload, file=io.BytesIO(pdf_data), config=upload_config
-                )
-                uploaded_files.append(uploaded_file)
-
-                archives_info.append(
-                    {
-                        "id": archive.id,
-                        "name": archive.name,
-                        "course": course.name,
-                        "professor": archive.professor,
-                        "academic_year": archive.academic_year,
-                        # The plain value: str.format on the enum prints "ArchiveType.FINAL"
-                        "archive_type": ArchiveType(archive.archive_type).value,
-                    }
-                )
-
-            course_name = archives_info[0]["course"]
-            professor = archives_info[0]["professor"]
-
-            archives_details = "\n".join(
-                [
-                    "- {academic_year} {name} ({archive_type})".format(**info)
-                    for info in archives_info
-                ]
+    try:
+        for object_name, info in archives:
+            # Storage and Gemini SDK calls are blocking; keep them off the event loop
+            pdf_data = await asyncio.to_thread(
+                _read_object, storage_client, object_name
             )
 
-            default_prompt = load_default_prompt_template().format(
-                professor=professor,
-                course_name=course_name,
-                archives_count=len(archives_info),
-                archives_details=archives_details,
+            upload_config = UploadFileConfig(mime_type="application/pdf")
+            uploaded_file = await asyncio.to_thread(
+                client.files.upload, file=io.BytesIO(pdf_data), config=upload_config
             )
+            uploaded_files.append(uploaded_file)
+            archives_info.append(info)
 
-            final_prompt = prompt if prompt else default_prompt
-            content = uploaded_files + [final_prompt]
+        course_name = archives_info[0]["course"]
+        professor = archives_info[0]["professor"]
 
-            # logger.info(
-            #     "[AI Exam] Calling Gemini API (temperature=%s)",
-            #     temperature,
-            # )
-            response = await asyncio.to_thread(
-                client.models.generate_content,
-                model=settings.GEMINI_MODEL,
-                contents=content,
-                config={"temperature": temperature}
-                if temperature is not None
-                else None,
-            )
+        archives_details = "\n".join(
+            [
+                "- {academic_year} {name} ({archive_type})".format(**info)
+                for info in archives_info
+            ]
+        )
 
-            # logger.info(f"[AI Exam] Generation completed successfully")
+        default_prompt = load_default_prompt_template().format(
+            professor=professor,
+            course_name=course_name,
+            archives_count=len(archives_info),
+            archives_details=archives_details,
+        )
 
-            # The exam is ready; a failed cleanup must not throw it away
-            await _delete_uploaded_files(client, uploaded_files)
-            uploaded_files.clear()
+        final_prompt = prompt if prompt else default_prompt
+        content = uploaded_files + [final_prompt]
 
-            if not response.text:
-                raise EmptyGenerationError("Gemini returned no text")
+        response = await asyncio.to_thread(
+            client.models.generate_content,
+            model=settings.GEMINI_MODEL,
+            contents=content,
+            config={"temperature": temperature} if temperature is not None else None,
+        )
 
-            # Markdown, like the exam itself, so it renders as a callout above it
-            disclaimer = """> ⚠️ **注意事項 / NOTICE**
+        # The exam is ready; a failed cleanup must not throw it away
+        await _delete_uploaded_files(client, uploaded_files)
+        uploaded_files.clear()
+
+        if not response.text:
+            raise EmptyGenerationError("Gemini returned no text")
+
+        # Markdown, like the exam itself, so it renders as a callout above it
+        disclaimer = """> ⚠️ **注意事項 / NOTICE**
 > 此試題由 AI 自動生成，僅供參考練習使用。答案可能有誤，請務必自行確認正確性。
 > This exam is AI-generated for reference and practice only. Answers may contain errors. Please verify the correctness yourself.
 
@@ -188,18 +173,18 @@ async def generate_exam_content(
 
 """
 
-            generated_content = disclaimer + response.text
+        generated_content = disclaimer + response.text
 
-            return {
-                "success": True,
-                "generated_content": generated_content,
-                "archives_used": archives_info,
-            }
+        return {
+            "success": True,
+            "generated_content": generated_content,
+            "archives_used": archives_info,
+        }
 
-        except (Exception, asyncio.CancelledError):
-            # CancelledError is how ARQ stops a job at job_timeout
-            await _delete_uploaded_files(client, uploaded_files)
-            raise
+    except (Exception, asyncio.CancelledError):
+        # CancelledError is how ARQ stops a job at job_timeout
+        await _delete_uploaded_files(client, uploaded_files)
+        raise
 
 
 class EmptyGenerationError(Exception):
