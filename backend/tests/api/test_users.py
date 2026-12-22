@@ -742,3 +742,42 @@ async def test_list_users_filters_by_account_type(client, session_maker):
         async with session_maker() as session:
             await session.execute(delete(User).where(User.name.like(f"{prefix}-%")))
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_password_hashing_runs_off_the_event_loop(monkeypatch, session_maker):
+    import threading
+
+    hashing_threads = []
+
+    def recording_hash(password):
+        hashing_threads.append(threading.current_thread())
+        return f"hashed-{password}"
+
+    monkeypatch.setattr("app.api.services.users.get_password_hash", recording_hash)
+    suffix = uuid.uuid4().hex[:8]
+    admin = UserRoles(user_id=1, is_admin=True)
+
+    async with session_maker() as session:
+        created = await create_user(
+            user_data=UserCreate(
+                name=f"thread-{suffix}",
+                email=f"thread-{suffix}@example.com",
+                password="SecretPass1!",
+                is_admin=False,
+            ),
+            current_user=admin,
+            db=session,
+        )
+        await update_user(
+            user_id=created.id,
+            user_data=UserUpdate(password="NewPass1!"),
+            current_user=admin,
+            db=session,
+        )
+        await session.delete(created)
+        await session.commit()
+
+    # bcrypt takes a few hundred ms; it must not block the event loop thread
+    assert len(hashing_threads) == 2
+    assert threading.main_thread() not in hashing_threads

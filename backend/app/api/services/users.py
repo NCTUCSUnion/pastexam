@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -143,7 +144,8 @@ async def create_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User with this name already exists",
         )
-    hashed_password = get_password_hash(user_data.password)
+    # bcrypt takes a few hundred ms; keep it off the event loop
+    hashed_password = await asyncio.to_thread(get_password_hash, user_data.password)
     user = User(
         name=user_data.name,
         nickname=user_data.name,
@@ -255,7 +257,9 @@ async def update_user(
         user.email = user_data.email
 
     if user_data.password is not None:
-        user.password_hash = get_password_hash(user_data.password)
+        user.password_hash = await asyncio.to_thread(
+            get_password_hash, user_data.password
+        )
 
     if user_data.is_admin is not None:
         user.is_admin = user_data.is_admin
