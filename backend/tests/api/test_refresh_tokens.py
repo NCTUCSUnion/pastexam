@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
 from starlette.websockets import WebSocketDisconnect
 
 from app.api.services import auth as auth_service
@@ -31,8 +33,9 @@ def _set_cookie(response):
     """The refresh cookie a response sets, with its attributes; None without one."""
     for header in response.headers.get_list("set-cookie"):
         cookie = SimpleCookie(header)
-        if "refresh_token" in cookie:
-            return cookie["refresh_token"]
+        for name in ("refresh_token", "__Host-refresh_token"):
+            if name in cookie:
+                return cookie[name]
     return None
 
 
@@ -108,16 +111,10 @@ async def test_login_sets_the_refresh_cookie(make_user, monkeypatch):
     user = await make_user()
     form = {"username": user.name, "password": user.password}
 
-    # As behind the proxy, which serves the app under /api
-    async with AsyncClient(
-        transport=ASGITransport(app=app, root_path="/api"),
-        base_url="http://testserver/api",
-    ) as browser:
-        response = await browser.post(
-            "/auth/login", data=form, headers={"Origin": settings.FRONTEND_URL}
-        )
+    response = await _post("/auth/login", data=form)
     cookie = _set_cookie(response)
-    assert cookie["path"] == "/api/auth"
+    assert cookie.key == "refresh_token"
+    assert cookie["path"] == "/"
     assert cookie["httponly"] is True
     assert cookie["samesite"] == "strict"
     assert not cookie["secure"]
@@ -132,7 +129,75 @@ async def test_login_sets_the_refresh_cookie(make_user, monkeypatch):
 
     monkeypatch.setattr(settings, "FRONTEND_URL", "https://pastexam.example")
     secure = await _post("/auth/login", data=form, origin="https://pastexam.example")
-    assert _set_cookie(secure)["secure"] is True
+    # Browsers take a __Host- cookie from this host only, and only with these
+    cookie = _set_cookie(secure)
+    assert cookie.key == "__Host-refresh_token"
+    assert cookie["secure"] is True
+    assert cookie["path"] == "/"
+    assert not cookie["domain"]
+
+
+@pytest.mark.asyncio
+async def test_a_cookie_planted_by_a_sibling_site_changes_nothing(
+    make_user, monkeypatch
+):
+    """Any host under the same parent domain can set a plain `refresh_token`."""
+    origin = "https://pastexam.example"
+    monkeypatch.setattr(settings, "FRONTEND_URL", origin)
+    user = await make_user()
+    login = await _post(
+        "/auth/login",
+        origin=origin,
+        data={"username": user.name, "password": user.password},
+    )
+    cookie = _set_cookie(login)
+    # In whichever order the browser sends them
+    for header in (
+        f"{cookie.key}={{}}; refresh_token=planted",
+        f"refresh_token=planted; {cookie.key}={{}}",
+    ):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as browser:
+            response = await browser.post(
+                "/auth/refresh",
+                headers={"Origin": origin, "Cookie": header.format(cookie.value)},
+            )
+        assert response.status_code == 200
+        cookie = _set_cookie(response)
+
+
+@pytest.mark.asyncio
+async def test_a_planted_oauth_session_is_ignored(monkeypatch):
+    """Else an attacker's half-finished OAuth login could be finished by a victim."""
+    from starlette.middleware.sessions import SessionMiddleware
+
+    from app.utils.cookies import session_cookie_options
+
+    used = next(m for m in app.user_middleware if m.cls is SessionMiddleware)
+    assert used.kwargs.items() >= session_cookie_options().items()
+
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://pastexam.example")
+
+    async def echo(scope, receive, send):
+        request = Request(scope)
+        seen = request.session.get("oauth_code", "nothing")
+        request.session["oauth_code"] = "own"
+        await PlainTextResponse(seen)(scope, receive, send)
+
+    secured = SessionMiddleware(echo, secret_key="k", **session_cookie_options())
+    async with AsyncClient(
+        transport=ASGITransport(app=secured), base_url="https://testserver"
+    ) as browser:
+        first = await browser.get("/")
+        header = first.headers["set-cookie"]
+        assert header.startswith("__Host-session=")
+        assert "; path=/;" in header and "secure" in header
+        assert "domain" not in header
+        value = header.split("=", 1)[1].split(";", 1)[0]
+        browser.cookies.clear()
+        planted = await browser.get("/", headers={"Cookie": f"session={value}"})
+        assert planted.text == "nothing"
 
 
 @pytest.mark.asyncio

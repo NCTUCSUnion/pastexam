@@ -25,6 +25,11 @@ from app.utils.auth import (
     read_expired_access_token,
 )
 from app.utils.auth_ws import is_ws_ticket_purpose, issue_ws_ticket
+from app.utils.cookies import (
+    delete_refresh_cookie,
+    read_refresh_cookie,
+    set_refresh_cookie,
+)
 from app.utils.jwt import jwt
 from app.utils.rate_limit import hit, reset
 from app.utils.redis import get_redis
@@ -46,8 +51,6 @@ router = APIRouter()
 # started the login (prevents login CSRF with someone else's token).
 OAUTH_CODE_TTL_SECONDS = 60
 OAUTH_CODE_KEY_PREFIX = "oauth_code:"
-
-REFRESH_COOKIE = "refresh_token"
 
 
 class OAuthCodeExchange(BaseModel):
@@ -78,29 +81,13 @@ def _is_from_frontend(request: Request) -> bool:
     return request.headers.get("Origin") == f"{frontend.scheme}://{frontend.netloc}"
 
 
-def _refresh_cookie_options(request: Request) -> dict:
-    return {
-        # The auth endpoints as the browser sees them: the proxy serves this app
-        # under /api, which uvicorn passes on as root_path
-        "path": f"{request.scope.get('root_path', '').rstrip('/')}/auth",
-        "httponly": True,
-        "samesite": "strict",
-        "secure": urlsplit(settings.FRONTEND_URL).scheme == "https",
-    }
-
-
 def _access_token_response(
     request: Request, response: Response, user: User, refresh: RefreshToken
 ) -> dict:
     """The access token for the page; the refresh token goes in its cookie only."""
     # Not for other sites: a login form posted from one must not plant its cookie
     if _is_from_frontend(request):
-        response.set_cookie(
-            REFRESH_COOKIE,
-            refresh.token,
-            max_age=refresh.ttl,
-            **_refresh_cookie_options(request),
-        )
+        set_refresh_cookie(response, refresh.token, refresh.ttl)
     response.headers["Cache-Control"] = "no-store"
     return {
         "access_token": _issue_access_token(user, refresh.session_id),
@@ -441,11 +428,11 @@ async def oauth_exchange(
     return _access_token_response(request, response, user, refresh)
 
 
-def _session_over(request: Request) -> JSONResponse:
+def _session_over() -> JSONResponse:
     response = JSONResponse(
         {"detail": "Login session is over"}, status_code=status.HTTP_401_UNAUTHORIZED
     )
-    response.delete_cookie(REFRESH_COOKIE, **_refresh_cookie_options(request))
+    delete_refresh_cookie(response)
     return response
 
 
@@ -464,10 +451,10 @@ async def refresh_access_token(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Invalid origin"
         )
-    token = request.cookies.get(REFRESH_COOKIE)
+    token = read_refresh_cookie(request)
     session = await find_session(token) if token else None
     if session is None:
-        return _session_over(request)
+        return _session_over()
     session_id, user_id = session
 
     retry_after = await hit(
@@ -483,7 +470,7 @@ async def refresh_access_token(
     user = await get_active_user(db, user_id)
     if user is None:
         await revoke_user_sessions(user_id)
-        return _session_over(request)
+        return _session_over()
 
     result = await rotate_refresh_token(token)
     if result.status == "superseded":
@@ -496,7 +483,7 @@ async def refresh_access_token(
                 "A used refresh token came back; ended the session (user_id=%s)",
                 user_id,
             )
-        return _session_over(request)
+        return _session_over()
     return _access_token_response(request, response, user, result.refresh)
 
 
@@ -515,12 +502,12 @@ async def logout(
     user_id = claims.get("uid") if claims else None
 
     if _is_from_frontend(request):
-        cookie = request.cookies.get(REFRESH_COOKIE)
+        cookie = read_refresh_cookie(request)
         session = await find_session(cookie) if cookie else None
         # Tabs can be logged in as different users, but the browser has one cookie:
         # leave it alone if it is another user's
         if session is None or user_id in (None, session[1]):
-            response.delete_cookie(REFRESH_COOKIE, **_refresh_cookie_options(request))
+            delete_refresh_cookie(response)
             if session is not None:
                 await revoke_session(session[0])
                 user_id = session[1]
