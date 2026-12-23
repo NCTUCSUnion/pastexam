@@ -53,6 +53,22 @@ describe('HomeView', () => {
     vi.useRealTimers()
   })
 
+  it('links to the repository with the version it was built from', async () => {
+    const version = async () => {
+      vi.resetModules()
+      const { default: View } = await import('@/views/Home.vue')
+      const wrapper = mount(View)
+      await flushPromises()
+      const link = wrapper.get('a.repository-link')
+      expect(link.attributes('href')).toBe('https://github.com/NCTUCSUnion/pastexam')
+      return link.text()
+    }
+    expect(await version()).toBe('dev')
+    vi.stubEnv('VITE_APP_VERSION', 'v3.0.0')
+    expect(await version()).toBe('v3.0.0')
+    vi.unstubAllEnvs()
+  })
+
   it('renders fetched meme text and statistics', async () => {
     const wrapper = mount(HomeView)
 
