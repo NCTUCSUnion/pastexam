@@ -81,7 +81,7 @@ docker compose -f docker/docker-compose.dev.yml up -d
 
 ## 參與貢獻
 我們歡迎任何形式的貢獻與回饋，包含錯誤回報與功能建議：
-1. 請先查閱 [Issues](https://github.com/NCTUCSUnion/pastexam/issues)，確認是否已有相關討論。
+1. 使用上的問題與建議請登入網站後由「問題回報」送出；程式相關討論請至 [Issues](https://github.com/NCTUCSUnion/pastexam/issues)。
 2. Fork 此專案並建立功能分支。
 3. 提交 Pull Request 供維護者審查。
 

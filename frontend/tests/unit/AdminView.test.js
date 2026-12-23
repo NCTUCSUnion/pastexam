@@ -94,7 +94,10 @@ vi.mock('@/utils/analytics', () => ({
   },
 }))
 
+const getPendingCountMock = vi.hoisted(() => vi.fn(async () => ({ data: { count: 0 } })))
+
 vi.mock('@/api', () => ({
+  reportService: { getPendingCount: getPendingCountMock },
   getCourses: getCoursesMock,
   createCourse: createCourseMock,
   updateCourse: updateCourseMock,

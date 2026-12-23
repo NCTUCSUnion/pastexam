@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
 from enum import Enum as PyEnum
-from typing import Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from pydantic import Field as PydanticField
 from sqlalchemy import Column, DateTime, Index, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -212,6 +213,140 @@ class Notification(SQLModel, table=True):
             nullable=False,
         )
     )
+
+
+class ReviewItemType(str, PyEnum):
+    # Reported by users
+    WRONG_ARCHIVE = "wrong_archive"
+    MISSING_ARCHIVE = "missing_archive"
+    SITE_ISSUE = "site_issue"
+
+
+class ReviewItem(SQLModel, table=True):
+    """Something an admin has to look at"""
+
+    __tablename__ = "review_items"
+    __table_args__ = (
+        Index("ix_review_items_reporter_id_created_at", "reporter_id", "created_at"),
+        Index("ix_review_items_handled_at_created_at", "handled_at", "created_at"),
+    )
+    id: int | None = Field(default=None, primary_key=True)
+    type: str = Field(sa_column=Column(String(32), nullable=False))
+    # What is wrong with the archive, or the kind of site issue
+    reason: str | None = Field(default=None, max_length=32)
+    title: str = Field(max_length=200)
+    description: str = Field(default="", sa_column=Column(Text, nullable=False))
+    details: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+    # Empty for what the site noticed itself
+    reporter_id: int | None = Field(
+        default=None, foreign_key="users.id", ondelete="SET NULL"
+    )
+    archive_id: int | None = Field(
+        default=None, foreign_key="archives.id", index=True, ondelete="SET NULL"
+    )
+    created_at: datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            default=lambda: datetime.now(UTC),
+            nullable=False,
+        )
+    )
+    handled_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    handled_by_id: int | None = Field(
+        default=None, foreign_key="users.id", ondelete="SET NULL"
+    )
+    # Shown to the reporter
+    result: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+
+
+class WrongArchiveReason(str, PyEnum):
+    YEAR_OR_TYPE = "year_or_type"
+    UNCLEAR = "unclear"
+    PAGES = "pages"
+    OTHER = "other"
+
+
+class SiteIssueKind(str, PyEnum):
+    BUG = "bug"
+    ENHANCEMENT = "enhancement"
+    PERFORMANCE = "performance"
+    UI_UX = "ui-ux"
+    QUESTION = "question"
+
+
+ReportText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+]
+ReportNote = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+ReportName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
+]
+
+
+class WrongArchiveReport(BaseModel):
+    type: Literal[ReviewItemType.WRONG_ARCHIVE]
+    archive_id: int
+    reason: WrongArchiveReason
+    description: ReportNote = ""
+
+
+class MissingArchiveReport(BaseModel):
+    type: Literal[ReviewItemType.MISSING_ARCHIVE]
+    course: ReportName
+    professor: ReportName
+    year: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] = ""
+    archive_type: ArchiveType | None = None
+    description: ReportNote = ""
+
+
+class SiteIssueReport(BaseModel):
+    type: Literal[ReviewItemType.SITE_ISSUE]
+    reason: SiteIssueKind
+    title: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+    ]
+    description: ReportText
+    # Where it happened, to find the cause
+    page: Annotated[str, StringConstraints(max_length=300)] = ""
+
+
+ReportCreate = Annotated[
+    WrongArchiveReport | MissingArchiveReport | SiteIssueReport,
+    PydanticField(discriminator="type"),
+]
+
+
+class ReportRead(BaseModel):
+    id: int
+    type: str
+    reason: str | None
+    title: str
+    created_at: datetime
+    handled_at: datetime | None
+    result: str | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ReviewItemRead(ReportRead):
+    description: str
+    details: dict
+    reporter_name: str | None = None
+    handled_by_name: str | None = None
+    # Only while the archive exists
+    archive_id: int | None = None
+    course_id: int | None = None
+
+
+class ReviewItemPage(BaseModel):
+    items: list[ReviewItemRead]
+    total: int
+
+
+class ReviewItemResult(BaseModel):
+    result: ReportText
 
 
 class UserRead(BaseModel):

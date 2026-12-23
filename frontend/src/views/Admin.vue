@@ -6,6 +6,10 @@
           <Tab value="0">課程管理</Tab>
           <Tab value="1">使用者管理</Tab>
           <Tab value="2">公告管理</Tab>
+          <Tab value="3">
+            待處理事項
+            <Badge v-if="pendingCount" :value="pendingCount" severity="danger" class="ml-2" />
+          </Tab>
         </TabList>
         <TabPanels>
           <TabPanel value="0">
@@ -334,6 +338,10 @@
               </DataTable>
             </div>
           </TabPanel>
+
+          <TabPanel value="3">
+            <ReviewItems v-if="currentTab === '3'" @pending-count="pendingCount = $event" />
+          </TabPanel>
         </TabPanels>
       </Tabs>
 
@@ -594,7 +602,7 @@ defineOptions({
   name: 'AdminView',
 })
 
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, onMounted } from 'vue'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import { getCurrentUser } from '../utils/auth'
@@ -611,7 +619,9 @@ import {
   deleteUser,
   restoreUser,
   notificationService,
+  reportService,
 } from '../api'
+import ReviewItems from '../components/ReviewItems.vue'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { STORAGE_KEYS, getLocalItem, setLocalItem } from '../utils/storage'
 
@@ -706,7 +716,7 @@ const TAB_STORAGE_KEY = STORAGE_KEYS.local.ADMIN_CURRENT_TAB
 const getInitialTab = () => {
   try {
     const savedTab = getLocalItem(TAB_STORAGE_KEY)
-    if (savedTab && ['0', '1', '2'].includes(savedTab)) {
+    if (savedTab && ['0', '1', '2', '3'].includes(savedTab)) {
       return savedTab
     }
   } catch (e) {
@@ -716,6 +726,19 @@ const getInitialTab = () => {
 }
 
 const currentTab = ref(getInitialTab())
+
+// Review items that wait, shown on their tab
+const pendingCount = ref(0)
+
+onMounted(async () => {
+  // The tab itself counts them when it is open
+  if (currentTab.value === '3') return
+  try {
+    pendingCount.value = (await reportService.getPendingCount()).data.count
+  } catch (error) {
+    console.error('Error counting review items:', error)
+  }
+})
 
 const categoryOptions = CATEGORY_OPTIONS
 
@@ -1457,6 +1480,7 @@ const handleTabChange = (value) => {
     0: 'courses',
     1: 'users',
     2: 'notifications',
+    3: 'review-items',
   }
 
   trackEvent(EVENTS.SWITCH_TAB, {

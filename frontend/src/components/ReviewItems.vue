@@ -1,0 +1,418 @@
+<template>
+  <div class="p-2 md:p-4">
+    <div class="flex flex-column md:flex-row gap-3 mb-4">
+      <Select
+        v-model="type"
+        :options="TYPE_OPTIONS"
+        optionLabel="name"
+        optionValue="value"
+        placeholder="篩選類型"
+        showClear
+        class="w-full md:w-14rem"
+      />
+      <Select
+        v-model="state"
+        :options="STATE_OPTIONS"
+        optionLabel="name"
+        optionValue="value"
+        aria-label="篩選狀態"
+        class="w-full md:w-14rem"
+      />
+    </div>
+
+    <DataTable
+      :value="items"
+      lazy
+      :loading="loading"
+      :totalRecords="total"
+      :first="first"
+      paginator
+      :rows="rows"
+      :rowsPerPageOptions="[5, 10, 15, 25, 50]"
+      tableStyle="min-width: 50rem"
+      scrollable
+      scrollHeight="65vh"
+      @page="onPage"
+    >
+      <template #empty>{{ state === 'pending' ? '目前沒有待處理事項' : '沒有資料' }}</template>
+      <Column header="類型" style="width: 12%">
+        <template #body="{ data }">
+          <Tag :severity="getReviewItemType(data.type).severity" class="text-sm">
+            {{ getReviewItemType(data.type).label }}
+          </Tag>
+        </template>
+      </Column>
+      <Column header="對象" style="width: 24%">
+        <template #body="{ data }">
+          <a
+            v-if="data.archive_id"
+            :href="sharedArchiveLink(data.course_id, data.archive_id)"
+            target="_blank"
+            rel="noopener"
+            class="item-link item-text"
+          >
+            {{ data.title }}
+          </a>
+          <span v-else class="item-text">{{ subjectOf(data) }}</span>
+        </template>
+      </Column>
+      <Column header="內容" style="width: 26%">
+        <template #body="{ data }">
+          <span class="item-text">{{ contentOf(data) }}</span>
+        </template>
+      </Column>
+      <Column header="來源" style="width: 12%">
+        <template #body="{ data }">{{ data.reporter_name || '系統' }}</template>
+      </Column>
+      <Column header="建立時間" style="width: 14%">
+        <template #body="{ data }">
+          <span class="text-sm">{{ formatDateTime(data.created_at) }}</span>
+        </template>
+      </Column>
+      <Column header="操作" style="width: 12%">
+        <template #body="{ data }">
+          <Button
+            v-if="data.handled_at"
+            icon="pi pi-eye"
+            severity="secondary"
+            size="small"
+            label="檢視"
+            @click="openItem(data)"
+          />
+          <Button
+            v-else
+            icon="pi pi-pencil"
+            severity="secondary"
+            size="small"
+            label="處理"
+            @click="openItem(data)"
+          />
+        </template>
+      </Column>
+    </DataTable>
+
+    <Dialog
+      v-model:visible="dialogVisible"
+      modal
+      :draggable="false"
+      :header="opened?.handled_at ? '回報內容' : '處理回報'"
+      :style="{ width: '36rem', maxWidth: '90vw' }"
+      :autoFocus="false"
+    >
+      <template v-if="opened">
+        <dl class="item-details">
+          <template v-for="row in detailRows" :key="row.label">
+            <dt>{{ row.label }}</dt>
+            <dd>
+              <a v-if="row.href" :href="row.href" target="_blank" rel="noopener" class="item-link">
+                {{ row.value }}
+              </a>
+              <template v-else>{{ row.value }}</template>
+            </dd>
+          </template>
+        </dl>
+        <template v-if="!opened.handled_at">
+          <label for="review-result" class="font-semibold">處理結果</label>
+          <Textarea
+            id="review-result"
+            v-model="result"
+            class="w-full mt-2"
+            rows="3"
+            :maxlength="2000"
+          />
+        </template>
+      </template>
+      <template #footer>
+        <Button
+          v-if="opened?.archive_id && !opened.handled_at"
+          label="編輯考古題"
+          icon="pi pi-pencil"
+          severity="secondary"
+          class="mr-auto"
+          :loading="editPreparing"
+          @click="editArchive"
+        />
+        <Button
+          :label="opened?.handled_at ? '關閉' : '取消'"
+          severity="secondary"
+          @click="dialogVisible = false"
+        />
+        <Button
+          v-if="!opened?.handled_at"
+          label="完成"
+          icon="pi pi-check"
+          :loading="saving"
+          :disabled="!result.trim()"
+          @click="finish"
+        />
+      </template>
+    </Dialog>
+
+    <EditArchiveDialog
+      v-if="editMounted"
+      v-model:visible="editVisible"
+      :archive="editing.archive"
+      :courseId="editing.courseId"
+      :coursesList="editing.coursesList"
+      :categoryOptions="CATEGORY_OPTIONS"
+      :professors="editing.professors"
+      :refresh="refreshAfterEdit"
+    />
+  </div>
+</template>
+
+<script setup>
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { useToast } from 'primevue/usetoast'
+import { courseService, reportService } from '../api'
+import { CATEGORY_OPTIONS } from '../constants/archive'
+import {
+  MISSING_ARCHIVE,
+  REVIEW_ITEM_TYPES,
+  SITE_ISSUE,
+  WRONG_ARCHIVE,
+  getReportReason,
+  getReviewItemType,
+} from '../constants/report'
+import { notifyError } from '../utils/notifyError'
+import { professorsOf } from '../utils/professors'
+import { sharedArchiveLink } from '../utils/sharedArchive'
+import { formatDateTime } from '../utils/time'
+import { useMountOnce } from '../utils/useMountOnce'
+
+const EditArchiveDialog = defineAsyncComponent(() => import('./EditArchiveDialog.vue'))
+
+// How many items wait, for the badge on the tab
+const emit = defineEmits(['pending-count'])
+
+const TYPE_OPTIONS = Object.entries(REVIEW_ITEM_TYPES).map(([value, { label }]) => ({
+  name: label,
+  value,
+}))
+const STATE_OPTIONS = [
+  { name: '待處理', value: 'pending' },
+  { name: '已處理', value: 'handled' },
+]
+
+const toast = useToast()
+
+const items = ref([])
+const total = ref(0)
+const loading = ref(false)
+const type = ref(null)
+const state = ref('pending')
+const first = ref(0)
+const rows = ref(10)
+// An answer to an earlier filter or page is dropped
+let requestSeq = 0
+
+const subjectOf = (item) => (item.type === SITE_ISSUE ? getReportReason(item) : item.title)
+
+function contentOf(item) {
+  if (item.type === SITE_ISSUE) return item.title
+  if (item.type === WRONG_ARCHIVE) return getReportReason(item)
+  return item.description || '—'
+}
+
+async function load() {
+  const request = ++requestSeq
+  loading.value = true
+  try {
+    const { data } = await reportService.getReviewItems({
+      state: state.value,
+      type: type.value || undefined,
+      page: first.value / rows.value + 1,
+      page_size: rows.value,
+    })
+    if (request !== requestSeq) return
+    // The last item of the last page was handled
+    if (!data.items.length && first.value > 0) {
+      first.value = Math.max(0, first.value - rows.value)
+      await load()
+      return
+    }
+    items.value = data.items
+    total.value = data.total
+    if (state.value === 'pending' && !type.value) emit('pending-count', data.total)
+  } catch (error) {
+    if (request !== requestSeq) return
+    notifyError(toast, error, {
+      log: '載入待處理事項失敗:',
+      summary: '錯誤',
+      detail: '載入待處理事項失敗',
+    })
+  } finally {
+    if (request === requestSeq) loading.value = false
+  }
+}
+
+function onPage(event) {
+  first.value = event.first
+  rows.value = event.rows
+  load()
+}
+
+watch([type, state], () => {
+  first.value = 0
+  load()
+})
+
+onMounted(load)
+
+const opened = ref(null)
+const dialogVisible = ref(false)
+const result = ref('')
+const saving = ref(false)
+
+const detailRows = computed(() => {
+  const item = opened.value
+  if (!item) return []
+  const isIssue = item.type === SITE_ISSUE
+  return [
+    { label: '類型', value: getReviewItemType(item.type).label },
+    {
+      label: isIssue ? '標題' : '考古題',
+      value: item.title,
+      href: item.archive_id && sharedArchiveLink(item.course_id, item.archive_id),
+    },
+    item.type !== MISSING_ARCHIVE && { label: '問題類型', value: getReportReason(item) },
+    item.description && { label: '說明', value: item.description },
+    { label: '回報者', value: item.reporter_name || '—' },
+    { label: '時間', value: formatDateTime(item.created_at) },
+    item.details?.page && { label: '頁面', value: item.details.page },
+    item.details?.user_agent && { label: '瀏覽器', value: item.details.user_agent },
+    item.handled_at && { label: '處理結果', value: item.result },
+    item.handled_at && { label: '處理者', value: item.handled_by_name || '—' },
+    item.handled_at && { label: '處理時間', value: formatDateTime(item.handled_at) },
+  ].filter(Boolean)
+})
+
+function openItem(item) {
+  opened.value = item
+  result.value = ''
+  dialogVisible.value = true
+}
+
+async function finish() {
+  saving.value = true
+  try {
+    await reportService.handleReviewItem(opened.value.id, result.value)
+    toast.add({ severity: 'success', summary: '處理完成', life: 3000 })
+  } catch (error) {
+    const alreadyHandled = error?.response?.status === 409
+    notifyError(toast, error, {
+      log: 'Handle report error:',
+      summary: '處理失敗',
+      detail: alreadyHandled ? '這筆回報已由其他管理員處理' : '發生錯誤，請稍後再試',
+    })
+    if (!alreadyHandled) return
+  } finally {
+    saving.value = false
+  }
+  dialogVisible.value = false
+  await load()
+  // The list shows only one type, so its total is not the number that waits
+  if (type.value) loadPendingCount()
+}
+
+async function loadPendingCount() {
+  try {
+    const { data } = await reportService.getPendingCount()
+    emit('pending-count', data.count)
+  } catch (error) {
+    console.error('Error counting review items:', error)
+  }
+}
+
+const editing = ref({ archive: null, courseId: null, coursesList: {}, professors: [] })
+const editVisible = ref(false)
+const editMounted = useMountOnce(editVisible)
+const editPreparing = ref(false)
+
+async function editArchive() {
+  const { archive_id: archiveId, course_id: courseId } = opened.value
+  editPreparing.value = true
+  try {
+    const [courses, archives] = await Promise.all([
+      courseService.listCourses(),
+      courseService.getCourseArchives(courseId),
+    ])
+    const archive = archives.data.find(({ id }) => id === archiveId)
+    if (!archive) {
+      toast.add({
+        severity: 'warn',
+        summary: '找不到考古題',
+        detail: '這份考古題可能已被移動或刪除',
+        life: 3000,
+      })
+      return
+    }
+    editing.value = {
+      archive: {
+        id: archive.id,
+        name: archive.name,
+        professor: archive.professor,
+        type: archive.archive_type,
+        hasAnswers: archive.has_answers,
+        year: archive.academic_year,
+        attachments: archive.attachments,
+      },
+      courseId,
+      coursesList: courses.data,
+      professors: professorsOf(archives.data).map((name) => ({ name, code: name })),
+    }
+    editVisible.value = true
+  } catch (error) {
+    notifyError(toast, error, {
+      log: 'Error loading archive:',
+      summary: '載入失敗',
+      detail: '無法載入考古題，請稍後再試',
+    })
+  } finally {
+    editPreparing.value = false
+  }
+}
+
+// The item shows the archive as it is now
+async function refreshAfterEdit() {
+  await load()
+  opened.value = items.value.find(({ id }) => id === opened.value?.id) ?? opened.value
+}
+</script>
+
+<style scoped>
+.item-link {
+  color: var(--p-primary-color);
+  text-decoration: none;
+}
+
+.item-link:hover {
+  text-decoration: underline;
+}
+
+.item-text {
+  display: block;
+  max-width: 22rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-details {
+  display: grid;
+  grid-template-columns: 5rem 1fr;
+  gap: 0.6rem 1rem;
+  margin: 0 0 1rem;
+}
+
+.item-details dt {
+  color: var(--text-secondary);
+}
+
+.item-details dd {
+  min-width: 0;
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+</style>

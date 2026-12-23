@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { setIssueContextProvider } from '@/utils/issueContext.js'
 import { nextTick } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Navbar from '@/components/Navbar.vue'
@@ -407,12 +406,6 @@ describe('Navbar methods', () => {
       isAuthenticated: true,
       $router: { push: routerPush },
       issueReportVisible: false,
-      issueForm: {
-        type: 'bug',
-        title: 'Issue',
-        description: 'desc',
-        contact: 'contact',
-      },
       notificationStore: notificationStoreMock,
     }
 
@@ -422,24 +415,9 @@ describe('Navbar methods', () => {
     Navbar.methods.handleNavigateAdmin.call(ctx)
     expect(routerPush).toHaveBeenCalledWith('/admin')
 
-    // The page context is taken when the dialog opens and used for the report
-    const unregister = setIssueContextProvider(() => ({ page: 'archive', course: { id: 7 } }))
     Navbar.methods.openIssueReportDialog.call(ctx)
-    unregister()
     expect(trackEventMock).toHaveBeenCalledWith('open-issue-report')
     expect(ctx.issueReportVisible).toBe(true)
-    expect(ctx.issueArchiveContext).toEqual({ page: 'archive', course: { id: 7 } })
-    expect(Navbar.methods.getIssuePageContext.call(ctx).archiveContext).toEqual({
-      page: 'archive',
-      course: { id: 7 },
-    })
-
-    Navbar.methods.closeIssueReportDialog.call(ctx)
-    expect(ctx.issueReportVisible).toBe(false)
-    expect(ctx.issueForm.title).toBe('')
-
-    Navbar.methods.handleIssueReportDialogClose.call(ctx, false)
-    expect(ctx.issueForm.description).toBe('')
   })
 
   it('skips archive navigation when not authenticated', () => {
@@ -495,171 +473,6 @@ describe('Navbar methods', () => {
     expect(ctx.loginVisible).toBe(false)
   })
 
-  it('formats issue body with system information', () => {
-    const ctx = {
-      getBrowserInfo: vi.fn(() => 'Chrome 120'),
-      getOSInfo: vi.fn(() => 'macOS 14.0'),
-      formatTimestamp: vi.fn(() => '2025/10/30 12:00:00 (UTC+8)'),
-    }
-    const systemInfo = {
-      userAgent: 'chrome ua',
-      platform: 'MacIntel',
-      language: 'zh-TW',
-      url: 'https://example.com',
-      route: { path: '/archive', name: 'ArchiveView', fullPath: '/archive?course=1' },
-      pageContext: {
-        archiveContext: {
-          course: { id: 101, name: '資料結構' },
-          filters: {
-            year: '2024',
-            professor: '王教授',
-            type: 'final',
-            hasAnswers: true,
-            searchQuery: '資',
-          },
-          preview: { open: true, archiveId: 201, name: '期末考' },
-        },
-      },
-      timestamp: '2025-10-30T00:00:00Z',
-    }
-
-    const bodyWithContact = Navbar.methods.formatIssueBody.call(
-      ctx,
-      '描述內容',
-      'contact@example.com',
-      systemInfo,
-      'bug'
-    )
-    expect(ctx.getBrowserInfo).toHaveBeenCalledWith('chrome ua')
-    expect(bodyWithContact).toContain('contact@example.com')
-    expect(bodyWithContact).toContain('## 頁面資訊')
-    expect(bodyWithContact).toContain('資料結構')
-    expect(bodyWithContact).toContain('year=2024')
-    expect(bodyWithContact).toContain('archiveId=201')
-
-    const bodyWithoutContact = Navbar.methods.formatIssueBody.call(
-      ctx,
-      '描述內容',
-      '',
-      systemInfo,
-      'question'
-    )
-    expect(bodyWithoutContact).not.toContain('聯絡方式')
-  })
-
-  it('detects browser and operating system variants', () => {
-    const chrome = Navbar.methods.getBrowserInfo.call({}, 'Chrome/120.0')
-    const firefox = Navbar.methods.getBrowserInfo.call({}, 'Firefox/118.0')
-    const safari = Navbar.methods.getBrowserInfo.call({}, 'Version Safari/16.4')
-    const edge = Navbar.methods.getBrowserInfo.call({}, 'Edge/118.0')
-    const unknown = Navbar.methods.getBrowserInfo.call({}, 'Other UA')
-
-    expect(chrome).toMatch(/Chrome/)
-    expect(firefox).toMatch(/Firefox/)
-    expect(safari).toMatch(/Safari/)
-    expect(edge).toMatch(/Edge/)
-    expect(unknown).toBe('Unknown Browser')
-
-    expect(Navbar.methods.getOSInfo.call({}, 'MacIntel', 'Mac OS X 13_6')).toContain('macOS')
-    expect(Navbar.methods.getOSInfo.call({}, 'Win', 'Windows NT 10.0')).toBe('Windows 10/11')
-    expect(Navbar.methods.getOSInfo.call({}, 'Linux', 'Linux x86_64')).toBe('Linux')
-    expect(Navbar.methods.getOSInfo.call({}, 'Android', 'Android 13.0')).toBe('Android 13.0')
-    expect(Navbar.methods.getOSInfo.call({}, 'iPhone', 'Mozilla/5.0 (iPhone; CPU OS 16_4)')).toBe(
-      'iOS 16.4'
-    )
-    expect(Navbar.methods.getOSInfo.call({}, 'Other', 'Unknown')).toBe('Other')
-  })
-
-  it('collects system info and formats timestamps', () => {
-    const info = Navbar.methods.getSystemInfo.call({})
-    expect(info).toMatchObject({
-      userAgent: navigator.userAgent,
-      platform: navigator.platform,
-      language: navigator.language,
-      url: window.location.href,
-      route: { path: null, name: null, fullPath: null },
-    })
-    expect(info).toHaveProperty('pageContext')
-    expect(typeof info.timestamp).toBe('string')
-
-    const formatted = Navbar.methods.formatTimestamp.call({}, '2024-01-01T00:00:00Z')
-    expect(formatted).toContain('(UTC+8)')
-  })
-
-  it('submits issue report through GitHub redirect', () => {
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => {})
-    const ctx = {
-      issueForm: {
-        type: 'bug',
-        title: '系統問題',
-        description: '詳細描述',
-        contact: 'contact@example.com',
-      },
-      toast: { add: toastAddMock },
-      closeIssueReportDialog: vi.fn(),
-      getSystemInfo: vi.fn(() => ({
-        userAgent: 'ua',
-        platform: 'platform',
-        language: 'zh-TW',
-        url: 'https://example.com',
-        timestamp: '2025-10-30T00:00:00Z',
-      })),
-      formatIssueBody: vi.fn(() => 'issue body'),
-    }
-
-    Navbar.methods.submitIssueReport.call(ctx)
-    expect(trackEventMock).toHaveBeenCalledWith(
-      'submit-issue-report',
-      expect.objectContaining({ type: 'bug', hasContact: true })
-    )
-    expect(ctx.formatIssueBody).toHaveBeenCalled()
-    expect(ctx.closeIssueReportDialog).toHaveBeenCalled()
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ severity: 'success', summary: '已跳轉到 GitHub' })
-    )
-    expect(openSpy).toHaveBeenCalled()
-    openSpy.mockRestore()
-  })
-
-  it('reports a missing exam with its own fields', () => {
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => {})
-    const issueForm = {
-      type: 'missing-exam',
-      title: '',
-      description: ' 舊版有這份 ',
-      contact: '',
-      course: '作業系統',
-      professor: '',
-      year: '2024',
-      examType: 'final',
-    }
-    expect(Navbar.computed.canSubmitIssue.call({ issueForm })).toBeFalsy()
-    issueForm.professor = ' 王小明 '
-    expect(Navbar.computed.canSubmitIssue.call({ issueForm })).toBeTruthy()
-
-    const formatIssueBody = vi.fn(() => 'issue body')
-    Navbar.methods.submitIssueReport.call({
-      issueForm,
-      toast: { add: toastAddMock },
-      closeIssueReportDialog: vi.fn(),
-      getSystemInfo: vi.fn(() => ({})),
-      formatIssueBody,
-    })
-    const url = new URL(openSpy.mock.calls[0][0])
-    expect(url.searchParams.get('title')).toBe('[考古題缺失] 作業系統 - 王小明')
-    expect(formatIssueBody.mock.calls[0][0]).toBe(
-      [
-        '**課程名稱**：作業系統',
-        '**授課教授**：王小明',
-        '**年份**：2024',
-        '**考試類型**：期末考',
-        '**補充說明**：舊版有這份',
-      ].join('\n\n')
-    )
-    expect(formatIssueBody.mock.calls[0][3]).toBe('missing-exam')
-    openSpy.mockRestore()
-  })
-
   it('computes menu helpers correctly', () => {
     const pendingCtx = {
       notificationStore: { latestUnseenNotification: { value: { id: 99 } } },
@@ -702,13 +515,6 @@ describe('Navbar methods', () => {
     expect(actionsMobile).toHaveLength(5)
     expect(actionsMobile[3]).toHaveProperty('separator')
     expect(actionsMobile[4].label).toBe('登出')
-
-    const canSubmitCtx = {
-      issueForm: { type: 'bug', title: 'Title', description: 'Desc' },
-    }
-    expect(Navbar.computed.canSubmitIssue.call(canSubmitCtx)).toBeTruthy()
-    canSubmitCtx.issueForm.title = ' '
-    expect(Navbar.computed.canSubmitIssue.call(canSubmitCtx)).toBeFalsy()
   })
 
   it('returns empty menu actions when unauthenticated', () => {
