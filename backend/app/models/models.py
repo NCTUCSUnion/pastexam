@@ -362,6 +362,24 @@ class ArchiveListItem(ArchiveRead):
     attachments: list[AttachmentRead] = []
 
 
+class ArchiveSearchItem(BaseModel):
+    id: int
+    name: str
+    academic_year: int
+    archive_type: ArchiveType
+    professor: str
+    course_id: int
+    course_name: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ArchiveSearchResults(BaseModel):
+    items: list[ArchiveSearchItem]
+    # More archives match than are listed
+    has_more: bool = False
+
+
 class WsTicketRequest(BaseModel):
     # discussion:<archive_id>
     purpose: str

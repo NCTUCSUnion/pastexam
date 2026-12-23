@@ -57,6 +57,14 @@ test.describe('User › Archive browsing', () => {
       })
     })
 
+    await page.route('**/api/courses/archives/search?*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ items: [], has_more: false }),
+      })
+    })
+
     let previewEndpointCalled = false
     await page.route('**/api/courses/101/archives/201/preview', async (route) => {
       previewEndpointCalled = true
@@ -202,7 +210,7 @@ trailer <</Root 1 0 R>>
     const uploadButton = page.getByRole('button', { name: '上傳考古題' })
     await expect(uploadButton).toBeVisible()
 
-    const searchInput = page.getByPlaceholder('搜尋課程')
+    const searchInput = page.getByPlaceholder('搜尋課程或考古題')
     await searchInput.fill('資料')
 
     await clickWhenVisible(page.getByRole('button', { name: '資料結構' }).first())

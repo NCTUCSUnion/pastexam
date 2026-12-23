@@ -18,6 +18,7 @@ const isAuthenticatedMock = vi.hoisted(() => vi.fn(() => true))
 const peekCourseArchivesMock = vi.hoisted(() => vi.fn(() => null))
 const listCoursesMock = vi.hoisted(() => vi.fn())
 const getCourseArchivesMock = vi.hoisted(() => vi.fn())
+const searchArchivesMock = vi.hoisted(() => vi.fn(async () => ({ data: { items: [] } })))
 const getArchiveDownloadUrlMock = vi.hoisted(() => vi.fn())
 const getArchivePreviewUrlMock = vi.hoisted(() => vi.fn())
 const getArchiveDownloadLinksMock = vi.hoisted(() => vi.fn())
@@ -82,6 +83,7 @@ vi.mock('@/api', () => ({
     listCourses: listCoursesMock,
     getCourseArchives: getCourseArchivesMock,
     peekCourseArchives: peekCourseArchivesMock,
+    searchArchives: searchArchivesMock,
     forgetCourses: vi.fn(),
   },
   archiveService: {
@@ -1224,5 +1226,101 @@ describe('ArchiveView', () => {
     }
 
     wrapper.unmount()
+  })
+
+  describe('search', () => {
+    const found = {
+      id: 'a2',
+      name: 'Final',
+      academic_year: 2022,
+      archive_type: 'final',
+      professor: 'Prof. Wang',
+      course_id: 'c1',
+      course_name: 'Calculus I',
+    }
+
+    const mountView = async () => {
+      const wrapper = mount(ArchiveView, {
+        global: {
+          provide: {
+            toast: { add: toastAddMock },
+            confirm: { require: confirmRequireMock },
+            sidebarVisible: ref(true),
+          },
+          stubs: componentStubs,
+        },
+      })
+      await flushPromises()
+      return wrapper
+    }
+
+    const search = async (wrapper, query) => {
+      wrapper.vm.searchQuery = query
+      await nextTick()
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+    }
+
+    it('lists matching courses and exams, and the courses of those exams', async () => {
+      const wrapper = await mountView()
+      searchArchivesMock.mockResolvedValueOnce({ data: { items: [found], has_more: false } })
+      await search(wrapper, ' wang 2022 ')
+
+      expect(searchArchivesMock).toHaveBeenLastCalledWith('wang 2022', expect.anything())
+      expect(wrapper.vm.foundArchives).toEqual([found])
+      expect(wrapper.vm.foundCourses).toEqual([{ id: 'c1', label: 'Calculus I' }])
+
+      // Words of a course name may be in any order, and full-width letters are the same
+      await search(wrapper, 'ａlgebra linear')
+      expect(wrapper.vm.foundCourses).toEqual([{ id: 'c2', label: 'Linear Algebra' }])
+
+      await search(wrapper, '  ')
+      expect(wrapper.vm.foundArchives).toEqual([])
+      expect(wrapper.vm.searchingArchives).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('ignores the answer to an older search', async () => {
+      const wrapper = await mountView()
+      let answerFirst
+      searchArchivesMock.mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      await search(wrapper, 'wang')
+      searchArchivesMock.mockResolvedValueOnce({ data: { items: [], has_more: false } })
+      await search(wrapper, 'wang 2030')
+      answerFirst({ data: { items: [found], has_more: false } })
+      await flushPromises()
+
+      expect(wrapper.vm.foundArchives).toEqual([])
+      wrapper.unmount()
+    })
+
+    it('says so when the search fails', async () => {
+      const wrapper = await mountView()
+      searchArchivesMock.mockRejectedValueOnce(new Error('offline'))
+      await search(wrapper, 'wang')
+      expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '搜尋失敗' }))
+      expect(wrapper.vm.searchingArchives).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('opens the course and the preview of an exam', async () => {
+      const wrapper = await mountView()
+      wrapper.vm.filters.year = '2023'
+      await wrapper.vm.openFoundArchive(found)
+      await flushPromises()
+
+      expect(wrapper.vm.selectedSubject).toBe('Calculus I')
+      expect(wrapper.vm.filters.year).toBe('')
+      expect(wrapper.vm.showPreview).toBe(true)
+      expect(wrapper.vm.selectedArchive.id).toBe('a2')
+
+      wrapper.vm.showPreview = false
+      await wrapper.vm.openFoundArchive({ ...found, id: 'gone' })
+      expect(wrapper.vm.showPreview).toBe(false)
+      expect(toastAddMock).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '找不到考古題' })
+      )
+      wrapper.unmount()
+    })
   })
 })

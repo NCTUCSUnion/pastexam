@@ -117,6 +117,11 @@ export const courseService = {
     return { data: entry.data, receivedAt: entry.receivedAt }
   },
 
+  // Archives of any course matching every word: { items, has_more }
+  searchArchives(query, { signal } = {}) {
+    return api.get('/courses/archives/search', { params: { q: query }, signal })
+  },
+
   // After an upload, edit or delete in these courses
   forgetCourseArchives(...courseIds) {
     archivesGeneration += 1

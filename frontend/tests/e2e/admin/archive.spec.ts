@@ -93,7 +93,7 @@ test.describe('Admin › Archive management', () => {
     const uploadButton = page.getByRole('button', { name: '上傳考古題' })
     await expect(uploadButton).toBeVisible({ timeout: 15000 })
 
-    const searchInput = page.getByPlaceholder('搜尋課程')
+    const searchInput = page.getByPlaceholder('搜尋課程或考古題')
     await expect(searchInput).toBeVisible({ timeout: 15000 })
     await searchInput.fill('資料結構')
 
@@ -126,7 +126,7 @@ test.describe('Admin › Archive management', () => {
   test('persists last selected course across reloads', async ({ page }) => {
     await page.goto('/archive')
 
-    const searchInput = page.getByPlaceholder('搜尋課程')
+    const searchInput = page.getByPlaceholder('搜尋課程或考古題')
     await searchInput.fill('演算法概論')
 
     const courseButton = page.getByRole('button', { name: '演算法概論' }).first()
