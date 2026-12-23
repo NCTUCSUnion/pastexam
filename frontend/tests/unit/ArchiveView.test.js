@@ -602,6 +602,14 @@ describe('ArchiveView', () => {
   })
 
   describe('mobile course drawer', () => {
+    const drawerStates = []
+    const DrawerStub = {
+      props: ['visible'],
+      created() {
+        drawerStates.push(this.visible)
+      },
+      template: slotDivTemplate,
+    }
     // The layout follows the desktop media query; answer it from the test's window width
     const originalMatchMedia = window.matchMedia
     beforeEach(() => {
@@ -615,7 +623,7 @@ describe('ArchiveView', () => {
       window.matchMedia = originalMatchMedia
     })
 
-    const mountWithSidebar = (sidebarVisible) =>
+    const mountWithSidebar = (sidebarVisible, stubs = {}) =>
       mount(ArchiveView, {
         global: {
           provide: {
@@ -623,9 +631,25 @@ describe('ArchiveView', () => {
             confirm: { require: confirmRequireMock },
             sidebarVisible,
           },
-          stubs: componentStubs,
+          stubs: { ...componentStubs, ...stubs },
         },
       })
+
+    it('is added closed, with the group of the saved course open', async () => {
+      window.innerWidth = 390
+      drawerStates.length = 0
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const PanelMenu = { props: ['model', 'expandedKeys'], template: '<div />' }
+      const wrapper = mountWithSidebar(ref(true), { Drawer: DrawerStub, PanelMenu })
+      await flushPromises()
+
+      // Added open and closed right away, it would leave its dim layer on the page
+      expect(drawerStates).toEqual([false])
+      const menu = wrapper.findComponent(DrawerStub).findComponent(PanelMenu)
+      const group = menu.props('model').find((item) => menu.props('expandedKeys')[item.key])
+      expect(group.items.map((item) => item.label)).toContain('Calculus I')
+      wrapper.unmount()
+    })
 
     it('stays closed on a phone when a saved course is shown', async () => {
       window.innerWidth = 390

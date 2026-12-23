@@ -44,7 +44,7 @@
 
       <!-- Mobile Drawer -->
       <Drawer
-        v-if="isMobile"
+        v-if="isMobile && drawerReady"
         :visible="sidebarVisible"
         @update:visible="sidebarVisible = $event"
         class="mobile-drawer"
@@ -78,7 +78,14 @@
                 }
               "
             />
-            <PanelMenu v-else :model="mobileMenuItems" multiple class="w-full" />
+            <PanelMenu
+              v-else
+              :model="mobileMenuItems"
+              :expandedKeys="expandedMenuItems"
+              @update:expandedKeys="expandedMenuItems = $event"
+              multiple
+              class="w-full"
+            />
           </div>
 
           <div v-if="isAuthenticatedRef" class="pt-3">
@@ -533,6 +540,9 @@ const showUploadDialog = ref(false)
 const uploadDialogMounted = useMountOnce(showUploadDialog)
 const expandedPanels = ref([])
 const expandedMenuItems = ref({})
+// Closing the drawer while it is still being added leaves its dim layer on the page, so it
+// is only added once it is known whether it starts open
+const drawerReady = ref(false)
 const shouldResetPanels = ref(true)
 
 const coursesList = ref({
@@ -1334,6 +1344,7 @@ onMounted(async () => {
   if (closedDrawerForSavedCourse) {
     sidebarVisible.value = false
   }
+  drawerReady.value = true
 
   await fetchCourses()
 
