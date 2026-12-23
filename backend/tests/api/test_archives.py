@@ -1,3 +1,4 @@
+import hashlib
 import io
 import uuid
 from datetime import UTC, datetime
@@ -7,7 +8,7 @@ import pikepdf
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from starlette.datastructures import UploadFile
 
 from app.api.services.archives import upload_archive
@@ -900,3 +901,65 @@ async def test_processing_status_follows_the_worker(client, session_maker, make_
             await session.execute(delete(Archive).where(Archive.uploader_id == user.id))
             await session.execute(delete(Course).where(Course.name == subject))
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_same_file_is_found_by_the_picked_and_the_stored_file(
+    client, session_maker, make_user
+):
+    user = await make_user()
+    subject = f"Same file {uuid.uuid4().hex[:8]}"
+    # Unlike any other upload, as every test sends the same PDF
+    content = SAMPLE_PDF + b"\n%" + uuid.uuid4().hex.encode()
+    picked = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+    stored = hashlib.sha256(content).hexdigest()
+
+    async def find(sha256):
+        app.dependency_overrides[get_current_user] = lambda: UserRoles(
+            user_id=user.id, is_admin=False
+        )
+        try:
+            return await client.get("/archives/same-file", params={"sha256": sha256})
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
+
+    try:
+        assert (await find(picked)).json() is None
+
+        response = await _post_upload(
+            client, user.id, content, subject=subject, original_sha256=picked
+        )
+        assert response.status_code == 200
+        archive_id = response.json()["archive"]["id"]
+        for sha256 in (picked, stored):
+            found = (await find(sha256)).json()
+            assert found["id"] == archive_id
+            assert found["course_name"] == subject
+            assert "uploader_id" not in found
+
+        # The same file can still be uploaded
+        again = await _post_upload(
+            client, user.id, content, subject=subject, original_sha256=picked
+        )
+        assert again.status_code == 200
+
+        async with session_maker() as session:
+            await session.execute(
+                update(Archive)
+                .where(Archive.uploader_id == user.id)
+                .values(deleted_at=datetime.now(UTC))
+            )
+            await session.commit()
+        assert (await find(picked)).json() is None
+        assert (await find("not a hash")).status_code == 422
+    finally:
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.uploader_id == user.id))
+            await session.execute(delete(Course).where(Course.name == subject))
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_same_file_requires_a_login(client):
+    response = await client.get("/archives/same-file", params={"sha256": "0" * 64})
+    assert response.status_code == 401

@@ -1,10 +1,23 @@
 import asyncio
+import hashlib
 import io
 import logging
 import os
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
+from sqlalchemy import or_
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.api.services.attachments import AttachmentIds, set_attachments
@@ -13,6 +26,7 @@ from app.db.session import get_session
 from app.models.models import (
     Archive,
     ArchiveRead,
+    ArchiveSearchItem,
     ArchiveType,
     AttachmentRead,
     Course,
@@ -33,6 +47,38 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+SHA256_PATTERN = "^[0-9a-f]{64}$"
+
+
+@router.get("/same-file", response_model=ArchiveSearchItem | None)
+async def find_same_file(
+    sha256: Annotated[str, Query(pattern=SHA256_PATTERN)],
+    current_user: UserRoles = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """
+    The archive made from this very file, or whose download is this file, if any
+    """
+    query = (
+        select(
+            Archive.id,
+            Archive.name,
+            Archive.academic_year,
+            Archive.archive_type,
+            Archive.professor,
+            Archive.course_id,
+            Course.name.label("course_name"),
+        )
+        .join(Course, Course.id == Archive.course_id)
+        .where(
+            or_(Archive.original_sha256 == sha256, Archive.file_sha256 == sha256),
+            Archive.deleted_at.is_(None),
+            Course.deleted_at.is_(None),
+        )
+        .order_by(Archive.id)
+        .limit(1)
+    )
+    return (await db.execute(query)).first()
 
 
 @router.post("/upload")
@@ -46,6 +92,8 @@ async def upload_archive(
     filename: str = Form(...),
     academic_year: int = Form(...),
     attachment_ids: AttachmentIds = None,
+    # The browser cleans the file first, so only it knows what was picked
+    original_sha256: Annotated[str | None, Form(pattern=SHA256_PATTERN)] = None,
     request: Request = None,
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
@@ -165,6 +213,8 @@ async def upload_archive(
             archive_type=archive_type,
             has_answers=has_answers,
             object_name=object_name,
+            original_sha256=original_sha256,
+            file_sha256=hashlib.sha256(file_content).hexdigest(),
             academic_year=academic_year,
             uploader_id=current_user.user_id,
         )

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import logging
 import os
@@ -11,6 +12,7 @@ from weakref import WeakKeyDictionary
 
 from arq import ArqRedis, create_pool, cron, func
 from arq.connections import RedisSettings
+from minio.error import S3Error
 from sqlalchemy import delete, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -84,6 +86,7 @@ async def process_archive_task(ctx) -> None:
         archive_id, object_name = waiting
 
         new_name = object_name
+        new_hash = None
         storage_client = await asyncio.to_thread(get_storage_client)
         # Counted first: a file that takes the whole worker down is not tried forever
         if await count_attempt(archive_id) > _MAX_PROCESSING_ATTEMPTS:
@@ -95,6 +98,7 @@ async def process_archive_task(ctx) -> None:
                 # A new name, since browsers keep what they loaded under the old one
                 folder, _ = os.path.split(object_name)
                 new_name = f"{folder}/{uuid.uuid4()}.pdf"
+                new_hash = hashlib.sha256(improved).hexdigest()
                 await asyncio.to_thread(
                     storage_client.put_object,
                     bucket_name=settings.RUSTFS_BUCKET_NAME,
@@ -108,7 +112,11 @@ async def process_archive_task(ctx) -> None:
             await db.execute(
                 update(Archive)
                 .where(Archive.id == archive_id, Archive.object_name == object_name)
-                .values(object_name=new_name, processed_at=datetime.now(UTC))
+                .values(
+                    object_name=new_name,
+                    processed_at=datetime.now(UTC),
+                    **({"file_sha256": new_hash} if new_hash else {}),
+                )
             )
             await db.commit()
 
@@ -120,6 +128,37 @@ async def process_archive_task(ctx) -> None:
                 _defer_by=SIGNED_URL_LIFETIME + timedelta(minutes=5),
             )
     await ctx["redis"].enqueue_job("process_archive_task")
+
+
+async def hash_files_task(_ctx) -> None:
+    """Note the hash of files stored before hashes were kept, or changed by hand."""
+    storage_client = await asyncio.to_thread(get_storage_client)
+    while True:
+        async with AsyncSession(engine) as db:
+            waiting = (
+                await db.execute(
+                    select(Archive.id, Archive.object_name)
+                    .where(Archive.file_sha256.is_(None), Archive.deleted_at.is_(None))
+                    .limit(1)
+                )
+            ).first()
+        if waiting is None:
+            return
+        archive_id, object_name = waiting
+        try:
+            content = await asyncio.to_thread(_read_object, storage_client, object_name)
+            file_hash = hashlib.sha256(content).hexdigest()
+        except S3Error as error:
+            if error.code != "NoSuchKey":
+                raise
+            file_hash = ""
+        async with AsyncSession(engine) as db:
+            await db.execute(
+                update(Archive)
+                .where(Archive.id == archive_id, Archive.object_name == object_name)
+                .values(file_sha256=file_hash)
+            )
+            await db.commit()
 
 
 async def remove_object_task(_ctx, object_name: str) -> None:
@@ -181,6 +220,13 @@ class WorkerSettings:
             timeout=20 * 60,
         ),
         cron(remove_unused_attachments_task, minute=17, keep_result=0),
+        cron(
+            hash_files_task,
+            minute=37,
+            run_at_startup=True,
+            keep_result=0,
+            timeout=20 * 60,
+        ),
     ]
 
     # The cron job above picks up what an interrupted job left, so ARQ need not
