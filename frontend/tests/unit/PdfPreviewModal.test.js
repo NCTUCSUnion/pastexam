@@ -285,4 +285,33 @@ describe('PdfPreviewModal', () => {
     expect(wrapper.find('.discussion-panel-stub').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  it('connects the discussion once the first page shows, or the PDF failed', async () => {
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: 'https://files/a.pdf', courseId: 1, archiveId: 2 },
+      global: {
+        stubs: {
+          Dialog: stubComponent,
+          ProgressSpinner: stubComponent,
+          Button: stubComponent,
+          ArchiveDiscussionPanel: { name: 'Panel', props: ['enabled'], template: '<div />' },
+        },
+      },
+    })
+    const enabled = () => wrapper.findComponent({ name: 'Panel' }).props('enabled')
+    expect(enabled()).toBe(false)
+    pdfTasks[0].load()
+    await flushPromises()
+    expect(enabled()).toBe(false)
+    wrapper.vm.handlePdfLoaded()
+    await nextTick()
+    expect(enabled()).toBe(true)
+
+    await wrapper.setProps({ previewUrl: 'https://files/b.pdf' })
+    expect(enabled()).toBe(false)
+    pdfTasks[1].fail(new Error('gone'))
+    await flushPromises()
+    expect(enabled()).toBe(true)
+    wrapper.unmount()
+  })
 })

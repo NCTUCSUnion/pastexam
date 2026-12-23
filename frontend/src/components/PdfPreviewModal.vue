@@ -103,6 +103,7 @@
             v-if="discussionPanelMounted"
             :courseId="courseId"
             :archiveId="archiveId"
+            :enabled="discussionReady"
             width="100%"
             @desktop-default-open-change="handleDesktopDefaultOpenChange"
           />
@@ -165,6 +166,7 @@
         ref="discussionPanelRef"
         :courseId="courseId"
         :archiveId="archiveId"
+        :enabled="discussionReady"
         width="100%"
         class="discussion-modal-panel"
         :showHeader="false"
@@ -307,6 +309,10 @@ const downloading = ref(false)
 const pdfLoading = ref(false)
 const pdfError = ref(false)
 const renderPdf = ref(false)
+// Whether the first page is on screen. The discussion connects after that, so the two
+// do not compete for a slow connection.
+const pdfShown = ref(false)
+const discussionReady = computed(() => pdfShown.value || pdfError.value || props.error)
 let resizeObserver = null
 let resizeDebounceTimer = null
 const ResizeObserverCtor = typeof ResizeObserver !== 'undefined' ? ResizeObserver : null
@@ -325,6 +331,7 @@ watch(
   (url, _previous, onCleanup) => {
     pdf.value = null
     pages.value = 0
+    pdfShown.value = false
     pdfError.value = false
     pdfLoading.value = !!url
     if (!url) return
@@ -482,6 +489,7 @@ function handlePdfError(err) {
 }
 
 function handlePdfLoaded() {
+  pdfShown.value = true
   pdfLoading.value = false
   pdfError.value = false
   emit('load')
