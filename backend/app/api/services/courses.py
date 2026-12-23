@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import unicodedata
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -9,12 +10,13 @@ from fastapi import (
     Depends,
     Form,
     HTTPException,
+    Query,
     WebSocket,
     WebSocketDisconnect,
     status,
 )
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import update
+from sqlalchemy import String, cast, func, literal_column, or_, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -35,6 +37,8 @@ from app.models.models import (
     ArchiveEditResult,
     ArchiveListItem,
     ArchiveRead,
+    ArchiveSearchItem,
+    ArchiveSearchResults,
     ArchiveType,
     AttachmentLink,
     AttachmentRead,
@@ -72,6 +76,16 @@ router = APIRouter()
 
 DISCUSSION_MESSAGE_MAX_LENGTH = 200
 DISCUSSION_LOGIN_CHECK_SECONDS = 30
+MAX_SEARCH_RESULTS = 50
+MAX_SEARCH_WORDS = 8
+
+# As the website names them, so people can search for what they see
+ARCHIVE_TYPE_LABELS = {
+    ArchiveType.MIDTERM: "期中考",
+    ArchiveType.FINAL: "期末考",
+    ArchiveType.QUIZ: "小考",
+    ArchiveType.OTHER: "其他",
+}
 
 
 def _discussion_public_display_name(*, nickname: str | None, name: str | None) -> str:
@@ -136,6 +150,61 @@ async def get_categorized_courses(
         getattr(categorized_courses, course.category).append(course_info)
 
     return categorized_courses
+
+
+def _matches_word(word: str):
+    """Whether an archive's course, professor, name, year or type contains the word"""
+    # Full-width letters and digits count as the normal ones, as in the course search
+    texts = (Course.name, Archive.professor, Archive.name)
+    return or_(
+        *(
+            func.normalize(text, literal_column("NFKC")).icontains(word, autoescape=True)
+            for text in texts
+        ),
+        cast(Archive.academic_year, String).startswith(word, autoescape=True),
+        Archive.archive_type.in_(
+            [name for name, label in ARCHIVE_TYPE_LABELS.items() if word in label]
+        ),
+    )
+
+
+@router.get("/archives/search", response_model=ArchiveSearchResults)
+async def search_archives(
+    q: str = Query(max_length=100),
+    current_user: UserRoles = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """
+    Find archives of any course. Every word has to match, each in any of the fields.
+    """
+    words = unicodedata.normalize("NFKC", q).replace("\0", "").split()
+    if not words:
+        return ArchiveSearchResults(items=[])
+
+    query = (
+        select(
+            Archive.id,
+            Archive.name,
+            Archive.academic_year,
+            Archive.archive_type,
+            Archive.professor,
+            Archive.course_id,
+            Course.name.label("course_name"),
+        )
+        .join(Course, Course.id == Archive.course_id)
+        .where(
+            Archive.deleted_at.is_(None),
+            Course.deleted_at.is_(None),
+            *(_matches_word(word) for word in words[:MAX_SEARCH_WORDS]),
+        )
+        .order_by(Archive.academic_year.desc(), Course.name, Archive.id.desc())
+        .limit(MAX_SEARCH_RESULTS + 1)
+    )
+    rows = (await db.execute(query)).all()
+    return ArchiveSearchResults(
+        items=[ArchiveSearchItem.model_validate(row) for row in rows[:MAX_SEARCH_RESULTS]],
+        has_more=len(rows) > MAX_SEARCH_RESULTS,
+    )
 
 
 @router.get("/{course_id}/archives", response_model=list[ArchiveListItem])

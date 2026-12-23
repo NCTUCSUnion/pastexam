@@ -8,16 +8,20 @@
           <div class="search-section p-3">
             <div class="relative w-full">
               <i class="pi pi-search absolute left-4 top-1/2 -mt-2 text-500"></i>
-              <InputText v-model="searchQuery" placeholder="搜尋課程" class="w-full pl-6" />
+              <InputText v-model="searchQuery" placeholder="搜尋課程或考古題" class="w-full pl-6" />
             </div>
           </div>
 
           <!-- Scrollable content section -->
           <div class="flex-1 overflow-auto p-3 pt-0">
             <CourseSearchResults
-              v-if="searchQuery"
-              :categories="filteredCategories"
+              v-if="searchQuery.trim()"
+              :courses="foundCourses"
+              :archives="foundArchives"
+              :hasMore="moreArchivesFound"
+              :loading="searchingArchives"
               @select="filterBySubject"
+              @select-archive="openFoundArchive"
             />
             <PanelMenu
               v-else
@@ -62,18 +66,27 @@
           <div class="search-section pb-3">
             <div class="relative w-full">
               <i class="pi pi-search absolute left-4 top-1/2 -mt-2 text-500"></i>
-              <InputText v-model="searchQuery" placeholder="搜尋課程" class="w-full pl-6" />
+              <InputText v-model="searchQuery" placeholder="搜尋課程或考古題" class="w-full pl-6" />
             </div>
           </div>
 
           <!-- Scrollable course selection section -->
           <div class="flex-1 overflow-auto">
             <CourseSearchResults
-              v-if="searchQuery"
-              :categories="filteredCategories"
+              v-if="searchQuery.trim()"
+              :courses="foundCourses"
+              :archives="foundArchives"
+              :hasMore="moreArchivesFound"
+              :loading="searchingArchives"
               @select="
                 (course) => {
                   filterBySubject(course)
+                  sidebarVisible = false
+                }
+              "
+              @select-archive="
+                (archive) => {
+                  openFoundArchive(archive)
                   sidebarVisible = false
                 }
               "
@@ -594,6 +607,53 @@ watch(searchQuery, (newValue) => {
   }
 })
 
+const foundArchives = ref([])
+const moreArchivesFound = ref(false)
+const searchingArchives = ref(false)
+let archiveSearchTimer = null
+let archiveSearchRequest = null
+
+function stopArchiveSearch() {
+  clearTimeout(archiveSearchTimer)
+  archiveSearchRequest?.abort()
+}
+onBeforeUnmount(stopArchiveSearch)
+
+// The previous results stay until the new ones arrive, so the list does not flicker
+watch(searchQuery, (value) => {
+  stopArchiveSearch()
+  const query = value.trim()
+  searchingArchives.value = Boolean(query)
+  if (!query) {
+    foundArchives.value = []
+    moreArchivesFound.value = false
+    return
+  }
+  archiveSearchTimer = setTimeout(() => searchArchives(query), 300)
+})
+
+async function searchArchives(query) {
+  const request = new AbortController()
+  archiveSearchRequest = request
+  try {
+    const { data } = await courseService.searchArchives(query, { signal: request.signal })
+    if (request.signal.aborted) return
+    foundArchives.value = data.items
+    moreArchivesFound.value = data.has_more
+  } catch (error) {
+    if (request.signal.aborted) return
+    foundArchives.value = []
+    moreArchivesFound.value = false
+    notifyError(toast, error, {
+      log: 'Error searching archives:',
+      summary: '搜尋失敗',
+      detail: '無法搜尋考古題，請稍後再試',
+    })
+  } finally {
+    if (!request.signal.aborted) searchingArchives.value = false
+  }
+}
+
 // Describes this page for issue reports; the report dialog asks for it when it opens
 function buildIssueContext() {
   const selectedSubjectStored = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
@@ -643,48 +703,26 @@ const menuItems = computed(() => {
   }))
 })
 
-const filteredCategories = computed(() => {
-  if (!searchQuery.value) {
-    return []
-  }
+const normalizeSearch = (text) => text.normalize('NFKC').toLowerCase()
 
-  const query = searchQuery.value.trim().toLowerCase().normalize('NFKC')
-  const filtered = []
+// Courses whose name contains every word, then the courses of the exams found
+const foundCourses = computed(() => {
+  const words = normalizeSearch(searchQuery.value).split(/\s+/).filter(Boolean)
+  if (!words.length) return []
 
-  menuItems.value.forEach((category) => {
-    const filteredItems = category.items.filter((item) => {
-      const itemLabelLower = item.label.toLowerCase().normalize('NFKC')
-      const isIncluded = itemLabelLower.includes(query)
-      return isIncluded
-    })
-
-    if (filteredItems.length > 0) {
-      filtered.push({
-        ...category,
-        items: filteredItems
-          .map((item) => {
-            const course = coursesList.value[getCategoryKey(category.label)].find(
-              (c) => c.name === item.label
-            )
-            return {
-              label: item.label,
-              id: course?.id,
-            }
-          })
-          .sort((a, b) => a.label.localeCompare(b.label)),
-      })
-    }
+  const courses = Object.values(coursesList.value ?? {}).flat()
+  const ofArchives = new Set(foundArchives.value.map((archive) => archive.course_id))
+  const byName = (a, b) => a.name.localeCompare(b.name)
+  const named = courses.filter((course) => {
+    const name = normalizeSearch(course.name)
+    return words.every((word) => name.includes(word))
   })
-
-  return filtered
+  const others = courses.filter((course) => ofArchives.has(course.id) && !named.includes(course))
+  return [...named.sort(byName), ...others.sort(byName)].map((course) => ({
+    label: course.name,
+    id: course.id,
+  }))
 })
-
-function getCategoryKey(categoryLabel) {
-  return (
-    Object.keys(COURSE_CATEGORIES).find((key) => COURSE_CATEGORIES[key].name === categoryLabel) ||
-    ''
-  )
-}
 
 function getCategoryKeyForCourse(courseId) {
   for (const [categoryKey, courses] of Object.entries(coursesList.value)) {
@@ -901,7 +939,12 @@ function filterBySubject(course) {
 
   setLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT, { label: course.label, id: course.id })
 
-  fetchArchives()
+  return fetchArchives()
+}
+
+async function openFoundArchive(archive) {
+  await filterBySubject({ label: archive.course_name, id: archive.course_id })
+  previewListedArchive(archive.course_id, archive.id)
 }
 
 // Switching courses quickly must not let a slower, older response replace the list
@@ -1428,16 +1471,23 @@ async function openSharedArchive({ courseId, archiveId }, archivesRequest) {
     setLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT, { label: course.name, id: course.id })
     expandedMenuItems.value = { [getCategoryKeyForCourse(course.id)]: true }
     await fetchArchives(archivesRequest)
-    // Another course was opened meanwhile, or the list failed to load, which was reported
-    if (archivesCourseId !== courseId) return
-    const archive = archives.value.find((item) => item.id === archiveId)
-    if (archive) {
-      previewArchive(archive)
-      return
-    }
-  } else if (isMobile.value) {
-    sidebarVisible.value = true
+    previewListedArchive(courseId, archiveId)
+    return
   }
+  if (isMobile.value) sidebarVisible.value = true
+  notifyArchiveMissing()
+}
+
+// Once the course's list was asked for
+function previewListedArchive(courseId, archiveId) {
+  // Another course was opened meanwhile, or the list failed to load, which was reported
+  if (archivesCourseId !== courseId || selectedCourse.value !== courseId) return
+  const archive = archives.value.find((item) => item.id === archiveId)
+  if (archive) previewArchive(archive)
+  else notifyArchiveMissing()
+}
+
+function notifyArchiveMissing() {
   toast.add({
     severity: 'warn',
     summary: '找不到考古題',

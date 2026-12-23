@@ -173,6 +173,110 @@ async def test_get_course_archives_returns_active_archives(
 
 
 @pytest.mark.asyncio
+async def test_search_archives(client: AsyncClient, session_maker, make_user):
+    user = await make_user()
+    tag = uuid.uuid4().hex[:8]
+    course = await _create_course(session_maker, name=f"作業系統 {tag}")
+    removed_course = await _create_course(session_maker, name=f"已刪除 {tag}")
+    created = {}
+    async with session_maker() as session:
+        for key, year, archive_type, professor, course_id, deleted in [
+            ("midterm", 2024, ArchiveType.MIDTERM, "王小明", course.id, False),
+            ("final", 2023, ArchiveType.FINAL, "ＣＨＥＮ", course.id, False),
+            ("deleted", 2024, ArchiveType.MIDTERM, "王小明", course.id, True),
+            ("orphan", 2024, ArchiveType.MIDTERM, "王小明", removed_course.id, False),
+        ]:
+            archive = Archive(
+                name=f"{key}_100%",
+                academic_year=year,
+                archive_type=archive_type,
+                professor=professor,
+                object_name=f"archives/{uuid.uuid4().hex}.pdf",
+                course_id=course_id,
+                uploader_id=user.id,
+                deleted_at=datetime.now(UTC) if deleted else None,
+            )
+            session.add(archive)
+            await session.flush()
+            created[archive.id] = key
+        await session.execute(
+            update(Course)
+            .where(Course.id == removed_course.id)
+            .values(deleted_at=datetime.now(UTC))
+        )
+        await session.commit()
+
+    async def search(query):
+        response = await client.get("/courses/archives/search", params={"q": query})
+        assert response.status_code == 200
+        return [created.get(item["id"]) for item in response.json()["items"]]
+
+    app.dependency_overrides[get_current_user] = _override_user(user)
+    try:
+        # Newest first, without deleted archives and courses
+        assert await search(tag) == ["midterm", "final"]
+        # Every word has to match, in any field and any order
+        assert await search(f"王小明 2024 {tag}") == ["midterm"]
+        assert await search(f"{tag} 期末") == ["final"]
+        assert await search(f"{tag} 王小明 2023") == []
+        # Upper and lower case and full-width letters are the same
+        assert await search(f"{tag} chen") == ["final"]
+        assert await search(f"{tag}　２０２４") == ["midterm"]
+        # Wildcards are searched for as they are
+        assert await search(f"{tag} m_100%") == ["midterm"]
+        assert await search(f"{tag} %term_1") == []
+        assert await search("  ") == []
+
+        response = await client.get("/courses/archives/search", params={"q": tag})
+        body = response.json()
+        assert body["has_more"] is False
+        assert body["items"][0]["course_name"] == course.name
+        assert "uploader_id" not in body["items"][0]
+
+        too_long = await client.get("/courses/archives/search", params={"q": "a" * 101})
+        assert too_long.status_code == 422
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.id.in_(created)))
+            await session.execute(
+                delete(Course).where(Course.id.in_([course.id, removed_course.id]))
+            )
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_search_archives_lists_a_limited_number(
+    client: AsyncClient, session_maker, make_user, monkeypatch
+):
+    monkeypatch.setattr("app.api.services.courses.MAX_SEARCH_RESULTS", 1)
+    user = await make_user()
+    course = await _create_course(session_maker)
+    for _ in range(2):
+        await _create_archive(session_maker, course_id=course.id, uploader_id=user.id)
+
+    app.dependency_overrides[get_current_user] = _override_user(user)
+    try:
+        response = await client.get(
+            "/courses/archives/search", params={"q": course.name}
+        )
+        assert len(response.json()["items"]) == 1
+        assert response.json()["has_more"] is True
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.course_id == course.id))
+            await session.execute(delete(Course).where(Course.id == course.id))
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_search_archives_requires_a_login(client: AsyncClient):
+    response = await client.get("/courses/archives/search", params={"q": "a"})
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
 async def test_get_archive_preview_url_returns_presigned_link(
     client: AsyncClient,
     session_maker,
