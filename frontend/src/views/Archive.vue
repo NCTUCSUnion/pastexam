@@ -123,6 +123,17 @@
               </Tag>
               <span class="text-xl font-medium flex-1 min-w-0">{{ selectedSubject }}</span>
               <Button
+                v-if="push.state.publicKey"
+                :icon="courseSubscribed ? 'pi pi-check' : 'pi pi-bell'"
+                :label="courseSubscribed ? '已訂閱' : '訂閱'"
+                size="small"
+                severity="secondary"
+                class="flex-none"
+                :aria-pressed="courseSubscribed"
+                :loading="subscribing"
+                @click="toggleSubscription"
+              />
+              <Button
                 v-if="picking || archives.length"
                 :icon="picking ? 'pi pi-times' : 'pi pi-download'"
                 :label="picking ? '取消' : '批次下載'"
@@ -472,7 +483,9 @@ import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../ut
 import { setIssueContextProvider } from '../utils/issueContext'
 import { archiveFileName, saveBytes, startDownload } from '../utils/download'
 import { downloadAsZip } from '../utils/zipDownload'
-import { takeSharedArchive } from '../utils/sharedArchive'
+import { keptSharedArchives, takeSharedArchive } from '../utils/sharedArchive'
+import { usePush } from '../utils/usePush'
+import { requestPushPermission } from '../utils/webPush'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('../components/PdfPreviewModal.vue'))
 const UploadArchiveDialog = defineAsyncComponent(
@@ -887,6 +900,53 @@ async function downloadPicked() {
       zipping.value = false
     }
   }
+}
+
+// The button only shows once it is known whether the course is subscribed
+const push = usePush()
+const subscribing = ref(false)
+const courseSubscribed = computed(() => push.isCourseSubscribed(selectedCourse.value))
+
+onMounted(() => {
+  push.load().catch((error) => console.error('Failed to load course subscriptions:', error))
+})
+
+async function toggleSubscription() {
+  const course = { id: selectedCourse.value, name: selectedSubject.value }
+  const subscribe = !courseSubscribed.value
+  const permission = subscribe && !push.state.preferences ? requestPushPermission() : null
+  subscribing.value = true
+  try {
+    await (subscribe ? push.subscribeCourse(course) : push.unsubscribeCourse(course.id))
+  } catch (error) {
+    notifyError(toast, error, {
+      log: 'Failed to change the course subscription:',
+      summary: subscribe ? '訂閱失敗' : '取消訂閱失敗',
+      detail: '發生錯誤，請稍後再試',
+    })
+    return
+  } finally {
+    subscribing.value = false
+  }
+  if (permission) await notifyOnThisDevice(permission)
+}
+
+// The course stays subscribed either way, for the user's other devices
+async function notifyOnThisDevice(permission) {
+  try {
+    if ((await permission) === 'granted') {
+      await push.enableDevice()
+      return
+    }
+  } catch (error) {
+    console.error('Failed to enable notifications:', error)
+  }
+  toast.add({
+    severity: 'warn',
+    summary: '已訂閱課程',
+    detail: '此裝置尚未開啟通知，可至公告中心的「通知設定」開啟',
+    life: 5000,
+  })
 }
 
 // Always take the new list: a rename keeps the count the same but must still show
@@ -1459,6 +1519,17 @@ onMounted(async () => {
       if (closedDrawerForSavedCourse) sidebarVisible.value = true
     }
   }
+})
+
+// A notification of a new exam was clicked while this page is open
+watch(keptSharedArchives, async () => {
+  if (!isAuthenticated()) return
+  const shared = takeSharedArchive()
+  if (!shared) return
+  stopPicking()
+  filters.value = { year: '', professor: '', type: '', hasAnswers: false }
+  await fetchCourses()
+  await openSharedArchive(shared)
 })
 
 async function openSharedArchive({ courseId, archiveId }, archivesRequest) {

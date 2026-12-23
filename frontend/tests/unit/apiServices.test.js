@@ -7,6 +7,7 @@ import { memeService } from '@/api/services/meme.js'
 import { statisticsService } from '@/api/services/statistics.js'
 import { discussionService } from '@/api/services/discussion.js'
 import { userService } from '@/api/services/users.js'
+import { pushService } from '@/api/services/push.js'
 import * as adminService from '@/api/services/admin.js'
 
 const getMock = vi.hoisted(() => vi.fn())
@@ -105,6 +106,27 @@ describe('API service wrappers', () => {
     expect(deleteMock).toHaveBeenCalledWith('/notifications/admin/notifications/1')
   })
 
+  it('push service keeps the endpoint out of URLs', () => {
+    const endpoint = 'https://fcm.googleapis.com/abc'
+    pushService.getState(endpoint)
+    expect(postMock).toHaveBeenCalledWith('/push/state', { endpoint })
+
+    pushService.saveDevice({ endpoint, keys: { auth: 'a' }, expirationTime: null }, { x: true })
+    expect(putMock).toHaveBeenCalledWith('/push/device', {
+      endpoint,
+      keys: { auth: 'a' },
+      preferences: { x: true },
+    })
+
+    pushService.removeDevice(endpoint)
+    expect(postMock).toHaveBeenCalledWith('/push/device/remove', { endpoint })
+
+    pushService.subscribeCourse(3)
+    expect(putMock).toHaveBeenCalledWith('/push/courses/3')
+    pushService.unsubscribeCourse(3)
+    expect(deleteMock).toHaveBeenCalledWith('/push/courses/3')
+  })
+
   it('auth service proxies', async () => {
     postMock.mockResolvedValueOnce({ data: { token: 'abc' } })
     const data = await authService.localLogin('user', 'pass')
@@ -115,7 +137,14 @@ describe('API service wrappers', () => {
     postMock.mockResolvedValueOnce({})
     await authService.logout()
     expect(postMock).toHaveBeenCalledTimes(1)
-    expect(postMock.mock.calls[0][0]).toBe('/auth/logout')
+    expect(postMock.mock.calls[0].slice(0, 2)).toEqual(['/auth/logout', null])
+
+    postMock.mockResolvedValueOnce({})
+    await authService.logout('https://fcm.googleapis.com/abc')
+    expect(postMock.mock.calls[1].slice(0, 2)).toEqual([
+      '/auth/logout',
+      { push_endpoint: 'https://fcm.googleapis.com/abc' },
+    ])
   })
 
   it('tries to log out twice before giving up', async () => {

@@ -15,6 +15,26 @@
           <div class="text-xl leading-tight font-semibold">公告中心</div>
         </div>
       </template>
+      <template #closebutton="{ closeCallback }">
+        <Button
+          icon="pi pi-cog"
+          severity="secondary"
+          text
+          rounded
+          aria-label="通知設定"
+          style="width: 2.5rem; height: 2.5rem; padding: 0"
+          @click="settingsVisible = true"
+        />
+        <Button
+          icon="pi pi-times"
+          severity="secondary"
+          text
+          rounded
+          aria-label="關閉"
+          style="width: 2.5rem; height: 2.5rem; padding: 0"
+          @click="closeCallback"
+        />
+      </template>
       <div v-if="loading" class="flex justify-content-center py-5">
         <ProgressSpinner class="app-progress-spinner" :strokeWidth="8" aria-label="載入中" />
       </div>
@@ -100,13 +120,17 @@
         scrollable
       />
     </Dialog>
+
+    <NotificationSettingsDialog v-if="settingsMounted" v-model:visible="settingsVisible" />
   </div>
 </template>
 
 <script setup>
 import { ref, watch } from 'vue'
 import NotificationDetail from './NotificationDetail.vue'
+import NotificationSettingsDialog from './NotificationSettingsDialog.vue'
 import { formatDate } from '@/utils/time'
+import { useMountOnce } from '@/utils/useMountOnce'
 import {
   getNotificationTagSeverity,
   getNotificationSeverityLabel,
@@ -136,6 +160,8 @@ const emit = defineEmits(['update:visible', 'mark-seen', 'retry'])
 
 const detailVisible = ref(false)
 const selectedNotification = ref(null)
+const settingsVisible = ref(false)
+const settingsMounted = useMountOnce(settingsVisible)
 
 const handleVisibility = (value) => {
   emit('update:visible', value)
@@ -157,6 +183,7 @@ watch(
   (value) => {
     if (!value) {
       handleDetailClose()
+      settingsVisible.value = false
     }
   }
 )

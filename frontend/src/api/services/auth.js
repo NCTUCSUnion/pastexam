@@ -33,11 +33,13 @@ export const authService = {
   },
 
   // Rejects when the server could not be told after two attempts: the login session,
-  // and the cookie that scripts cannot remove, then go on
-  async logout() {
+  // and the cookie that scripts cannot remove, then go on.
+  // `pushEndpoint`: of this browser, which then gets no more notifications for the user
+  async logout(pushEndpoint) {
+    const body = pushEndpoint ? { push_endpoint: pushEndpoint } : null
     const attempt = async () => {
       try {
-        await api.post('/auth/logout', null, { timeout: LOGOUT_TIMEOUT_MS })
+        await api.post('/auth/logout', body, { timeout: LOGOUT_TIMEOUT_MS })
       } catch (error) {
         // Refused: the session was already over
         if (!(error.response?.status < 500)) throw error

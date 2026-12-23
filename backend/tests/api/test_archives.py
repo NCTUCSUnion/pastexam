@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select, update
 from starlette.datastructures import UploadFile
 
 from app.api.services.archives import upload_archive
+from app.core.config import settings
 from app.main import app
 from app.models.models import Archive, Course, CourseCategory, User, UserRoles
 from app.utils.archive_processing import set_step
@@ -86,7 +87,9 @@ async def test_upload_archive_creates_course_and_archive(
     session_maker,
     make_user,
     monkeypatch,
+    queued_jobs,
 ):
+    monkeypatch.setattr(settings, "VAPID_PRIVATE_KEY", "enabled")
     unique = uuid.uuid4().hex[:8]
     user = await make_user()
     user_id = user.id
@@ -153,6 +156,7 @@ async def test_upload_archive_creates_course_and_archive(
             assert archive.course_id == course.id
             assert archive.uploader_id == user_id
             assert body["course"]["id"] == course.id
+        queued_jobs.assert_any_await("push_exam_task", archive_data["id"])
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 

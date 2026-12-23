@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test'
+import { JSON_HEADERS } from './constants'
 import { buildJwt } from './jwt'
 
 const userTest = base.extend({
@@ -16,6 +17,15 @@ const userTest = base.extend({
     await context.addInitScript((value: string) => {
       window.sessionStorage.setItem('auth-token', value)
     }, token)
+
+    // The token above is not real, so the backend would answer 401 and log the user out
+    await context.route('**/api/push/state', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ public_key: null, preferences: null, courses: [] }),
+      })
+    })
 
     await use(context)
   },

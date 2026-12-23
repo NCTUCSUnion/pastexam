@@ -135,7 +135,11 @@
       @google-login="handleGoogleLogin"
     />
 
-    <IssueReportDialog v-if="issueReportMounted" v-model:visible="issueReportVisible" />
+    <IssueReportDialog
+      v-if="issueReportMounted"
+      v-model:visible="issueReportVisible"
+      :initialTab="issueReportTab"
+    />
   </div>
 </template>
 
@@ -149,6 +153,8 @@ import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { useNotifications } from '../utils/useNotifications'
+import { usePush } from '../utils/usePush'
+import { getPushSubscription } from '../utils/webPush'
 import { STORAGE_KEYS, removeLocalItem } from '../utils/storage'
 
 export default {
@@ -172,6 +178,7 @@ export default {
       userData: null,
       loading: false,
       issueReportVisible: false,
+      issueReportTab: 'new',
       issueReportMounted: false,
       notificationCenterMounted: false,
     }
@@ -205,6 +212,12 @@ export default {
       immediate: true,
       handler() {
         this.checkAuthentication()
+        // Where clicks on push notifications lead, of an announcement or a handled report
+        const { notifications, reports } = this.$route.query ?? {}
+        if (!this.isAuthenticated || (notifications !== 'open' && reports !== 'open')) return
+        this.$router.replace({ path: this.$route.path })
+        if (notifications === 'open') void this.openNotificationCenter('push')
+        else this.openIssueReportDialog('mine')
       },
     },
     loginVisible: {
@@ -239,6 +252,7 @@ export default {
         void this.initializeNotifications()
       } else {
         this.notificationStore.resetNotifications()
+        usePush().reset()
       }
     },
   },
@@ -394,7 +408,8 @@ export default {
 
     async handleLogout() {
       try {
-        await authService.logout()
+        const pushSubscription = await getPushSubscription()
+        await authService.logout(pushSubscription?.endpoint)
         trackEvent(EVENTS.LOGOUT, { success: true })
       } catch (error) {
         console.error('Logout API failed:', error)
@@ -430,7 +445,8 @@ export default {
       this.$router.push('/admin')
     },
 
-    openIssueReportDialog() {
+    openIssueReportDialog(tab = 'new') {
+      this.issueReportTab = tab
       this.issueReportVisible = true
       trackEvent(EVENTS.OPEN_ISSUE_REPORT)
     },

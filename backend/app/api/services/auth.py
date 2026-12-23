@@ -8,13 +8,20 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_session
-from app.models.models import User, UserRoles, WsTicketRequest
+from app.models.models import (
+    LogoutRequest,
+    PushSubscription,
+    User,
+    UserRoles,
+    WsTicketRequest,
+)
 from app.services.auth import GOOGLE_AUTHORIZE_URL, google_callback, oauth_callback
 from app.utils.auth import (
     authenticate_user,
@@ -493,11 +500,13 @@ async def refresh_access_token(
 async def logout(
     request: Request,
     response: Response,
+    body: LogoutRequest | None = None,
     db: AsyncSession = Depends(get_session),
 ):
     """
     End the login session: its access tokens, refresh tokens and cookie.
     Also works when the access token has expired, or with the cookie alone.
+    The browser that logs out gets no more notifications for the user.
     """
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     claims = read_expired_access_token(token) if scheme.lower() == "bearer" else None
@@ -522,6 +531,15 @@ async def logout(
         await blacklist_token(token)
         if session_id := claims.get("sid"):
             await revoke_session(session_id)
+
+    if user_id is not None and body and body.push_endpoint:
+        await db.execute(
+            delete(PushSubscription).where(
+                PushSubscription.endpoint == body.push_endpoint,
+                PushSubscription.user_id == user_id,
+            )
+        )
+        await db.commit()
 
     user = await get_active_user(db, user_id) if user_id is not None else None
     if user:

@@ -38,6 +38,7 @@ from app.utils.archive_processing import DONE, WAITING, get_step
 from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
 from app.utils.pdf_safety import UNREADABLE, UNSAFE, PdfCheckBusyError, check_pdf
+from app.utils.push import queue_push
 from app.utils.rate_limit import hit
 from app.utils.storage import get_object_size, get_storage_client
 from app.utils.virus_scan import VirusScanUnavailableError, is_infected
@@ -233,6 +234,7 @@ async def upload_archive(
         await db.commit()
         await db.refresh(archive)
         await _start_processing()
+        await queue_push("push_exam_task", archive.id)
 
         # Everything the page needs to show the new archive (and course) without
         # reloading the lists

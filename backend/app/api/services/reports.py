@@ -28,6 +28,7 @@ from app.models.models import (
     WrongArchiveReport,
 )
 from app.utils.auth import get_current_user, require_admin
+from app.utils.push import queue_push
 from app.utils.rate_limit import hit
 
 router = APIRouter()
@@ -221,4 +222,5 @@ async def handle_review_item(
     item.result = body.result
     await db.commit()
     await db.refresh(item)
+    await queue_push("push_report_result_task", item.id)
     return item

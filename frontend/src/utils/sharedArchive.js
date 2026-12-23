@@ -1,4 +1,8 @@
+import { ref } from 'vue'
 import { STORAGE_KEYS, getSessionJson, removeSessionItem, setSessionJson } from './storage'
+
+// Counts the links kept, so an archive page that is already open notices a new one
+export const keptSharedArchives = ref(0)
 
 export function sharedArchiveLink(courseId, archiveId) {
   const query = new URLSearchParams({ course: courseId, archive: archiveId })
@@ -14,6 +18,7 @@ export function keepSharedArchive(query) {
   const archiveId = toId(query.archive)
   if (!courseId || !archiveId) return false
   setSessionJson(STORAGE_KEYS.session.SHARED_ARCHIVE, { courseId, archiveId })
+  keptSharedArchives.value += 1
   return true
 }
 

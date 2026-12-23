@@ -7,6 +7,7 @@ from app.api.services import (
     courses,
     meme,
     notifications,
+    push,
     reports,
     statistics,
     users,
@@ -28,3 +29,4 @@ api_router.include_router(
     notifications.router, prefix="/notifications", tags=["notifications"]
 )
 api_router.include_router(reports.router, prefix="/reports", tags=["reports"])
+api_router.include_router(push.router, prefix="/push", tags=["push"])

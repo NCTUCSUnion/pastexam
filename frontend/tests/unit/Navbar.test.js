@@ -104,6 +104,9 @@ vi.mock('@/utils/useNotifications', () => ({
   useNotifications: () => notificationStoreMock,
 }))
 
+const getPushSubscriptionMock = vi.hoisted(() => vi.fn(async () => null))
+vi.mock('@/utils/webPush', () => ({ getPushSubscription: getPushSubscriptionMock }))
+
 vi.mock('@/utils/http', () => ({
   isUnauthorizedError: isUnauthorizedErrorMock,
 }))
@@ -293,6 +296,45 @@ describe('Navbar methods', () => {
     await Navbar.methods.handleLogout.call(ctx)
     expect(routerPush).toHaveBeenCalledWith('/')
     expect(sessionStorage.getItem('auth-token')).toBeNull()
+  })
+
+  it('tells the server which browser logs out', async () => {
+    getPushSubscriptionMock.mockResolvedValueOnce({ endpoint: 'https://fcm.googleapis.com/abc' })
+    const ctx = { toast: { add: toastAddMock }, $router: { push: vi.fn() } }
+    await Navbar.methods.handleLogout.call(ctx)
+    expect(logoutMock).toHaveBeenCalledWith('https://fcm.googleapis.com/abc')
+  })
+
+  it('opens the notification center from a push notification', () => {
+    const ctx = {
+      checkAuthentication: vi.fn(),
+      openNotificationCenter: vi.fn(),
+      isAuthenticated: true,
+      $route: { path: '/archive', query: { notifications: 'open' } },
+      $router: { replace: vi.fn() },
+    }
+    const { handler } = Navbar.watch.$route
+    handler.call(ctx)
+    expect(ctx.openNotificationCenter).toHaveBeenCalledTimes(1)
+    // A reload does not open it again
+    expect(ctx.$router.replace).toHaveBeenCalledWith({ path: '/archive' })
+
+    handler.call({ ...ctx, $route: { path: '/archive', query: {} } })
+    handler.call({ ...ctx, isAuthenticated: false })
+    expect(ctx.openNotificationCenter).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the reports of the user from a push notification', () => {
+    const ctx = {
+      checkAuthentication: vi.fn(),
+      openIssueReportDialog: vi.fn(),
+      isAuthenticated: true,
+      $route: { path: '/archive', query: { reports: 'open' } },
+      $router: { replace: vi.fn() },
+    }
+    Navbar.watch.$route.handler.call(ctx)
+    expect(ctx.openIssueReportDialog).toHaveBeenCalledWith('mine')
+    expect(ctx.$router.replace).toHaveBeenCalledWith({ path: '/archive' })
   })
 
   it('opens notification center with auth guard', async () => {
