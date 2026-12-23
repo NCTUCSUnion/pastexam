@@ -43,12 +43,44 @@ describe('session refresh', () => {
   })
 
   it('takes turns with other tabs where Web Locks exist', async () => {
-    const request = vi.fn((_name, callback) => callback())
+    const request = vi.fn((_name, _options, callback) => callback())
     setLocks({ request })
     setToken(jwt(1))
     postMock.mockResolvedValue({ data: { access_token: jwt(1) } })
     await refreshSession()
-    expect(request).toHaveBeenCalledWith('pastexam-refresh', expect.any(Function))
+    expect(request).toHaveBeenCalledWith(
+      'pastexam-refresh',
+      expect.any(Object),
+      expect.any(Function)
+    )
+  })
+
+  it('stops waiting for a tab that never gives its turn back', async () => {
+    vi.useFakeTimers()
+    // Held by a suspended tab: only the signal ends the wait
+    const request = vi.fn(
+      (_name, { signal }) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason))
+        )
+    )
+    setLocks({ request })
+    setToken(jwt(1))
+    postMock.mockResolvedValue({ data: { access_token: jwt(1) } })
+    const refreshed = refreshSession()
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(postMock).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await refreshed).toBe(true)
+    expect(postMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not repeat a refresh that failed during its own turn', async () => {
+    setLocks({ request: async (_name, _options, callback) => callback() })
+    localStorage.setItem('session-user', '1')
+    postMock.mockRejectedValue(failure(400))
+    await expect(refreshSession()).rejects.toThrow('failed')
+    expect(postMock).toHaveBeenCalledTimes(1)
   })
 
   it('does not ask without a session, e.g. for visitors and logins from before', async () => {

@@ -1,14 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { ref, nextTick } from 'vue'
+import { nextTick } from 'vue'
 
 const unauthorizedCallbacks = vi.hoisted(() => [])
 let consoleErrorSpy
 let PdfPreviewModal
-const pdfState = {
-  pdfRef: ref(null),
-  pagesRef: ref([]),
-}
+// One entry per document asked for: { url, load(numPages, bytes), fail(error), destroy }
+const pdfTasks = vi.hoisted(() => [])
 
 const ensureDomMatrix = vi.hoisted(() => () => {
   if (typeof globalThis.DOMMatrix === 'undefined') {
@@ -45,18 +43,22 @@ vi.mock('@/utils/useUnauthorizedEvent.js', () => ({
   },
 }))
 
-vi.mock('pdfjs-dist', () => ({ GlobalWorkerOptions: {} }))
-vi.mock('@tato30/vue-pdf/minimal', () => {
-  const { pdfRef, pagesRef } = pdfState
-  return {
-    __esModule: true,
-    VuePDF: { template: '<div class="vue-pdf"></div>' },
-    usePDF: vi.fn(() => ({
-      pdf: pdfRef,
-      pages: pagesRef,
-    })),
-  }
-})
+vi.mock('pdfjs-dist', () => ({
+  GlobalWorkerOptions: {},
+  getDocument: ({ url }) => {
+    const task = { url, destroy: vi.fn() }
+    task.promise = new Promise((resolve, reject) => {
+      task.load = (bytes = [1]) =>
+        resolve({ numPages: 2, getData: async () => new Uint8Array(bytes) })
+      task.fail = reject
+    })
+    pdfTasks.push(task)
+    return task
+  },
+}))
+vi.mock('@tato30/vue-pdf/minimal', () => ({
+  VuePDF: { template: '<div class="vue-pdf"></div>' },
+}))
 
 const stubComponent = { template: '<div><slot /></div>' }
 
@@ -69,8 +71,7 @@ describe('PdfPreviewModal', () => {
   beforeEach(() => {
     unauthorizedCallbacks.length = 0
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    pdfState.pdfRef.value = null
-    pdfState.pagesRef.value = [1, 2]
+    pdfTasks.length = 0
   })
 
   afterEach(() => {
@@ -113,13 +114,16 @@ describe('PdfPreviewModal', () => {
     const [complete, getPdfBytes] = downloadEmit[0]
     complete()
     expect(vm.downloading).toBe(false)
-    // After a load error there are no bytes to save
-    vm.handlePdfError(new Error('failed'))
-    pdfState.pdfRef.value = { promise: Promise.resolve({ getData: () => new Uint8Array([1]) }) }
+    // Nothing loaded yet: no bytes to save
     await expect(getPdfBytes()).resolves.toBeNull()
     // The loaded PDF is handed over instead of being downloaded again
-    vm.handlePdfLoaded()
+    await wrapper.setProps({ previewUrl: 'https://example.com/a.pdf' })
+    pdfTasks[0].load([1])
+    await flushPromises()
     await expect(getPdfBytes()).resolves.toEqual(new Uint8Array([1]))
+    // After an error there are none to save
+    vm.handlePdfError(new Error('failed'))
+    await expect(getPdfBytes()).resolves.toBeNull()
 
     unauthorizedCallbacks.forEach((cb) => cb())
     expect(wrapper.emitted('update:visible')).toBeTruthy()
@@ -142,27 +146,17 @@ describe('PdfPreviewModal', () => {
       },
     })
 
-    // trigger load with url and expect loading
-    await wrapper.setProps({ previewUrl: 'https://example.com/file.pdf' })
-
-    // simulate pdf loading task success
-    let resolveTask
-    const resolvePromise = new Promise((res) => {
-      resolveTask = res
-    })
-    pdfState.pdfRef.value = { promise: resolvePromise }
-    await nextTick()
     expect(wrapper.vm.pdfLoading).toBe(true)
-    resolveTask()
+    pdfTasks[0].load()
     await flushPromises()
     expect(wrapper.vm.pdfLoading).toBe(false)
     expect(wrapper.vm.pdfError).toBe(false)
+    expect(wrapper.vm.pages).toBe(2)
 
-    // simulate a new task that fails after swapping preview URL
-    const rejectPromise = Promise.reject(new Error('load failed'))
-    pdfState.pdfRef.value = { promise: rejectPromise }
-    await Promise.resolve() // allow watch to run
-    await rejectPromise.catch(() => {})
+    // the next document fails to load
+    await wrapper.setProps({ previewUrl: 'https://example.com/other.pdf' })
+    expect(wrapper.vm.pdfLoading).toBe(true)
+    pdfTasks[1].fail(new Error('load failed'))
     await flushPromises()
     expect(wrapper.vm.pdfError).toBe(true)
     expect(wrapper.emitted('error')).toBeTruthy()
@@ -174,6 +168,43 @@ describe('PdfPreviewModal', () => {
     expect(wrapper.vm.pdfError).toBe(false)
 
     wrapper.unmount()
+  })
+
+  it('never shows or saves a document that belongs to another preview', async () => {
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: 'https://example.com/a.pdf' },
+      global: {
+        stubs: { Dialog: stubComponent, ProgressSpinner: stubComponent, Button: stubComponent },
+      },
+    })
+    wrapper.vm.handleDownload()
+    const getPdfBytes = wrapper.emitted('download')[0][1]
+    pdfTasks[0].load([1])
+    await flushPromises()
+
+    // The next preview waits for its link: the first PDF is gone, not offered under its name
+    await wrapper.setProps({ previewUrl: '' })
+    expect(pdfTasks[0].destroy).toHaveBeenCalled()
+    await expect(getPdfBytes()).resolves.toBeNull()
+
+    // A slow document that arrives after a newer one does not replace it
+    await wrapper.setProps({ previewUrl: 'https://example.com/b.pdf' })
+    await wrapper.setProps({ previewUrl: 'https://example.com/c.pdf' })
+    pdfTasks[2].load([3])
+    await flushPromises()
+    pdfTasks[1].load([2])
+    await flushPromises()
+    await expect(getPdfBytes()).resolves.toEqual(new Uint8Array([3]))
+
+    // Nor does its error
+    await wrapper.setProps({ previewUrl: 'https://example.com/d.pdf' })
+    await wrapper.setProps({ previewUrl: 'https://example.com/e.pdf' })
+    pdfTasks[3].fail(new Error('destroyed'))
+    await flushPromises()
+    expect(wrapper.vm.pdfError).toBe(false)
+
+    wrapper.unmount()
+    expect(pdfTasks[4].destroy).toHaveBeenCalled()
   })
 
   it('can disable discussion panel explicitly', async () => {

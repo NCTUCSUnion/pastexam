@@ -109,6 +109,31 @@ describe('ArchiveDiscussionPanel', () => {
     expect(sockets.length).toBe(2)
   })
 
+  it('gives up on a discussion the server refuses', async () => {
+    vi.useFakeTimers()
+    discussionToastAddMock.mockClear()
+    mountPanel()
+    await flushPromises()
+    // The server accepts the socket before it closes it
+    lastSocket().onopen()
+    lastSocket().onclose({ code: 1008 })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sockets.length).toBe(1)
+    expect(discussionToastAddMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops reconnecting when the history never arrives', async () => {
+    vi.useFakeTimers()
+    mountPanel()
+    await flushPromises()
+    for (let i = 0; i < 20; i += 1) {
+      lastSocket().onopen()
+      lastSocket().onclose({ code: 1006 })
+      await vi.advanceTimersByTimeAsync(10_000)
+    }
+    expect(sockets.length).toBe(7)
+  })
+
   it('replaces a socket that ended with the access token without showing it', async () => {
     const wrapper = mountPanel()
     await flushPromises()

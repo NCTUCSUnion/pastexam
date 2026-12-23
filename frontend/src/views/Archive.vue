@@ -756,10 +756,11 @@ async function fetchArchives(pendingRequest = null) {
 
 // Applies an upload, edit or delete to the list shown, without reloading it. A list
 // request still unanswered may have been served before the change and would
-// overwrite it, so then the list is asked for again instead.
+// overwrite it, so then the list is asked for again instead. The same goes for a course
+// whose list failed to load: there is nothing to apply the change to.
 function changeArchivesLocally(update) {
   shouldResetPanels.value = true
-  if (archivesInFlight) {
+  if (archivesInFlight || archivesCourseId !== selectedCourse.value) {
     fetchArchives()
     return
   }

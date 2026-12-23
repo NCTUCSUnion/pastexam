@@ -387,7 +387,6 @@ async function connect({ renew = false } = {}) {
     if (seq !== connectSeq) return
     connecting.value = false
     connected.value = true
-    reconnectAttempts.value = 0
   }
 
   ws.onmessage = async (event) => {
@@ -409,6 +408,8 @@ async function connect({ renew = false } = {}) {
           .sort((a, b) => a.id - b.id)
         historyReceived = true
         historyLoaded.value = true
+        // Not when the socket opens: the server accepts it before it may refuse it
+        reconnectAttempts.value = 0
         loading.value = false
         await nextTick()
         if (!renew) scrollToBottom()
@@ -481,6 +482,8 @@ async function connect({ renew = false } = {}) {
     connected.value = false
     connecting.value = false
     loading.value = false
+    // Refused for good, e.g. the archive was deleted
+    if (event?.code === 1008) reconnectAttempts.value = WS_RECONNECT_MAX_ATTEMPTS
     scheduleReconnect()
   }
 }
