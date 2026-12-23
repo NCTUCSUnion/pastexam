@@ -31,24 +31,35 @@
               </div>
             </div>
           </template>
-          <pre
-            v-else
-            class="font-mono text-sm sm:text-base md:text-lg whitespace-pre-wrap text-left p-4 border-round shadow-2 m-0 w-full overflow-hidden"
-            :style="{ backgroundColor: 'var(--code-bg)', opacity: 0.8 }"
-          ><code ref="codeEl" class="typewriter"></code></pre>
+          <div v-else class="relative w-full">
+            <pre
+              class="font-mono text-sm sm:text-base md:text-lg whitespace-pre-wrap text-left p-4 border-round shadow-2 m-0 w-full overflow-hidden"
+              :style="{ backgroundColor: 'var(--code-bg)', opacity: 0.8 }"
+            ><code ref="codeEl" class="typewriter"></code></pre>
+            <a
+              href="https://github.com/NCTUCSUnion/pastexam"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="repository-link absolute bottom-0 right-0 py-1 px-2 text-xs tracking-wider"
+              :style="{
+                ...badgeStyle,
+                borderTopLeftRadius: '0.5rem',
+                borderBottomRightRadius: '0.5rem',
+              }"
+              :aria-label="`GitHub 儲存庫，目前版本 ${appVersion}`"
+            >
+              <i class="pi pi-github text-xs" aria-hidden="true" />
+              {{ appVersion }}
+            </a>
+          </div>
 
           <div
             v-if="!isLoading"
             class="language-badge absolute top-0 right-0 py-1 px-2 text-xs uppercase tracking-wider"
             :style="{
-              backgroundColor: isDarkTheme ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
-              color: isDarkTheme ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.9)',
+              ...badgeStyle,
               borderTopRightRadius: '0.5rem',
               borderBottomLeftRadius: '0.5rem',
-              backdropFilter: 'blur(4px)',
-              border: isDarkTheme
-                ? '1px solid rgba(255, 255, 255, 0.2)'
-                : '1px solid rgba(0, 0, 0, 0.1)',
             }"
           >
             {{ language }}
@@ -114,6 +125,17 @@ const codeEl = ref(null)
 const selectedMeme = ref({ code: '', language: '' })
 const language = computed(() => selectedMeme.value.language)
 const isLoading = ref(true)
+
+// The two labels in the corners of the code
+const badgeStyle = computed(() => ({
+  backgroundColor: isDarkTheme.value ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
+  color: isDarkTheme.value ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.9)',
+  backdropFilter: 'blur(4px)',
+  border: isDarkTheme.value ? '1px solid rgba(255, 255, 255, 0.2)' : '1px solid rgba(0, 0, 0, 0.1)',
+}))
+
+// The release this was built from; only the image build sets it
+const appVersion = import.meta.env.VITE_APP_VERSION || 'dev'
 
 const statisticValues = ref({})
 const statsLoaded = ref(false)
@@ -452,6 +474,10 @@ function formatNumber(num) {
   vertical-align: text-bottom;
   margin-left: 2px;
   position: relative;
+}
+
+.repository-link {
+  text-decoration: none;
 }
 
 /* Statistics Panel Styles */

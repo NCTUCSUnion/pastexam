@@ -22,6 +22,10 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
+# Set here so that a new version does not install the packages again
+ARG VITE_APP_VERSION
+ENV VITE_APP_VERSION=${VITE_APP_VERSION}
+
 # Vite reads the VITE_* variables from the environment set above. Source maps are
 # only for local debugging; keep them out of the served image
 RUN pnpm build && find dist \( -name '*.map' -o -name '*.map.gz' \) -delete
