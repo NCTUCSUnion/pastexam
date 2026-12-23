@@ -99,3 +99,24 @@ updates:
         update-types:
           - "minor"
           - "patch"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/docker"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "07:00"
+      timezone: "Asia/Taipei"
+    commit-message:
+      prefix: "chore"
+    ignore:
+      # A new major version cannot read the data of the old one
+      - dependency-name: "postgres"
+        update-types:
+          - "version-update:semver-major"
+    groups:
+      docker-compose-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
