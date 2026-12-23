@@ -218,10 +218,10 @@ async def noticed(session_maker, archive, monkeypatch):
     """Adds what the site notices about an archive, and collects the jobs started."""
     jobs = []
 
-    async def start_job(name):
-        jobs.append(name)
+    async def start_processing():
+        jobs.append("processing")
 
-    monkeypatch.setattr(reports, "start_job", start_job)
+    monkeypatch.setattr(reports, "start_processing", start_processing)
 
     async def _add(item_type, details):
         async with session_maker() as session:
@@ -250,7 +250,7 @@ async def test_an_admin_corrects_the_direction_of_pages(
 
     response = await client.post(path, json={"turns": {"2": 1, "5": 0}})
     assert response.status_code == 200
-    assert noticed.jobs == ["turn_pages_task"]
+    assert noticed.jobs == ["processing"]
     async with session_maker() as session:
         item = await session.get(ReviewItem, item_id)
         assert item.details == {"pages": [2, 5], "turns": {"2": 1}}
@@ -282,7 +282,7 @@ async def test_a_failed_file_is_processed_again(
     _login(people[2])
     response = await client.post(f"/reports/admin/items/{item_id}/reprocess")
     assert response.status_code == 200
-    assert noticed.jobs == ["process_archive_task"]
+    assert noticed.jobs == ["processing"]
     async with session_maker() as session:
         assert (await session.get(Archive, archive[0])).processed_at is None
 

@@ -40,7 +40,7 @@ from app.models.models import (
     LogTarget,
     UserRoles,
 )
-from app.utils.archive_processing import DONE, WAITING, get_step, start_job
+from app.utils.archive_processing import DONE, WAITING, get_step, start_processing
 from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
 from app.utils.operation_log import (
@@ -351,7 +351,7 @@ async def _save_archive(
             raise HTTPException(status_code=499, detail="Upload cancelled")
         await db.commit()
         await db.refresh(archive)
-        await start_job("process_archive_task")
+        await start_processing()
         await queue_push("push_exam_task", archive.id)
 
         # Everything the page needs to show the new archive (and course) without
@@ -398,7 +398,10 @@ async def get_processing_status(
         )
     if archive.processed_at is None:
         return {"step": await get_step(archive_id) or WAITING, "file_size": None}
-    file_size = await asyncio.to_thread(get_object_size, archive.object_name)
+    object_name = archive.object_name
+    # Give the connection back before waiting for the storage
+    await db.rollback()
+    file_size = await asyncio.to_thread(get_object_size, object_name)
     return {"step": DONE, "file_size": file_size}
 
 

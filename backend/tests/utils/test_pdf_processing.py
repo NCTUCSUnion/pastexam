@@ -51,6 +51,19 @@ async def test_compress_leaves_small_files_alone(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_compress_leaves_images_with_other_colours_alone(tmp_path):
+    # The PDF says how to read the colours, which the decoder of the images ignores
+    source = _photo_pdf(tmp_path / "in.pdf")
+    odd = tmp_path / "odd.pdf"
+    with pikepdf.open(source) as pdf:
+        image = next(iter(pdf.pages[0].images.values()))
+        image.DecodeParms = pikepdf.Array([pikepdf.Dictionary(ColorTransform=0)])
+        pdf.save(odd)
+
+    assert await run_step("compress", odd, tmp_path / "out.pdf") is False
+
+
+@pytest.mark.asyncio
 async def test_ocr_makes_a_photo_searchable(tmp_path):
     source = _photo_pdf(tmp_path / "in.pdf", size=(1240, 1754))
     target = tmp_path / "out.pdf"

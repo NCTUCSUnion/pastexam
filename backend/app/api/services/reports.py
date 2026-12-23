@@ -28,7 +28,7 @@ from app.models.models import (
     UserRoles,
     WrongArchiveReport,
 )
-from app.utils.archive_processing import forget_attempts, start_job
+from app.utils.archive_processing import forget_attempts, start_processing
 from app.utils.auth import get_current_user, require_admin
 from app.utils.push import queue_push
 from app.utils.rate_limit import hit
@@ -278,7 +278,7 @@ async def turn_pages(
         return await _finish_item(db, item, current_user, "確認無誤")
     item.details = {**item.details, "turns": turns}
     item = await _finish_item(db, item, current_user, "已校正方向")
-    await start_job("turn_pages_task")
+    await start_processing()
     return item
 
 
@@ -300,5 +300,5 @@ async def process_again(
     archive.processed_at = None
     await forget_attempts(archive.id)
     item = await _finish_item(db, item, current_user, "已重新處理")
-    await start_job("process_archive_task")
+    await start_processing()
     return item
