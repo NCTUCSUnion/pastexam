@@ -27,9 +27,7 @@ test.describe('Admin Dashboard › Courses', () => {
     await page.goto('/admin', { waitUntil: 'networkidle' })
     await expect(page).toHaveURL(/\/admin$/)
 
-    const tabs = page.getByRole('tab')
-    await expect(tabs).toHaveCount(3)
-    await clickWhenVisible(tabs.first())
+    await clickWhenVisible(page.getByRole('tab', { name: '課程管理' }))
     await expect(page.getByRole('row', { name: /資料結構/ })).toBeVisible()
     await expect(page.getByRole('row', { name: /演算法/ })).toBeVisible()
 

@@ -274,6 +274,10 @@ export const mockAdminNotificationEndpoints = async (
   const deleteIds: number[] = []
   let createdNotificationId = 500
 
+  await page.route('**/api/reports/admin/pending-count', async (route) => {
+    await route.fulfill({ json: { count: 0 } })
+  })
+
   await page.route('**/api/notifications/admin/notifications**', async (route) => {
     const request = route.request()
     const method = request.method()
