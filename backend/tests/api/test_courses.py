@@ -257,7 +257,11 @@ async def test_batch_download_links(
         response = await client.post(path, json={"archive_ids": ids})
         assert response.status_code == 200
         assert sorted(response.json(), key=lambda link: link["id"]) == [
-            {"id": archive.id, "url": f"signed:{archive.object_name}"}
+            {
+                "id": archive.id,
+                "url": f"signed:{archive.object_name}",
+                "attachments": [],
+            }
             for archive in (first, second)
         ]
         async with session_maker() as session:

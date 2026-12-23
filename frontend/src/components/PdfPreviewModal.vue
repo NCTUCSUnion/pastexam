@@ -123,6 +123,31 @@
     </div>
 
     <template #footer>
+      <template v-if="attachments.length">
+        <Button
+          :label="`附件 (${attachments.length})`"
+          icon="pi pi-paperclip"
+          severity="secondary"
+          class="mr-auto"
+          aria-haspopup="dialog"
+          @click="attachmentsPopover.toggle($event)"
+        />
+        <Popover ref="attachmentsPopover" class="w-80 max-w-[90vw]" aria-label="附件">
+          <AttachmentList :files="attachments" class="max-h-[50vh] overflow-y-auto">
+            <template #action="{ file }">
+              <Button
+                icon="pi pi-download"
+                severity="secondary"
+                size="small"
+                text
+                rounded
+                :aria-label="`下載 ${file.name}`"
+                @click="emit('download-attachment', file)"
+              />
+            </template>
+          </AttachmentList>
+        </Popover>
+      </template>
       <Button
         v-if="showDownload"
         label="下載"
@@ -200,6 +225,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { VuePDF } from '@tato30/vue-pdf/minimal'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
+import AttachmentList from './AttachmentList.vue'
 import { getBooleanPreference } from '../utils/usePreferences'
 import { STORAGE_KEYS } from '../utils/storage'
 import { sharedArchiveLink } from '../utils/sharedArchive'
@@ -255,6 +281,11 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  // As { id, name, size }
+  attachments: {
+    type: Array,
+    default: () => [],
+  },
   showDownload: {
     type: Boolean,
     default: true,
@@ -265,7 +296,14 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['update:visible', 'hide', 'load', 'error', 'download'])
+const emit = defineEmits([
+  'update:visible',
+  'hide',
+  'load',
+  'error',
+  'download',
+  'download-attachment',
+])
 
 useUnauthorizedEvent(() => {
   emit('update:visible', false)
@@ -319,6 +357,7 @@ const metaTextItems = computed(() => {
   ].filter(Boolean)
 })
 
+const attachmentsPopover = ref(null)
 const downloading = ref(false)
 const pdfLoading = ref(false)
 const pdfError = ref(false)

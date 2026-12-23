@@ -18,6 +18,7 @@ from sqlalchemy import update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.api.services.attachments import list_attachments
 from app.core.config import settings
 from app.db import session as db_session
 from app.db.session import get_session
@@ -31,6 +32,8 @@ from app.models.models import (
     ArchiveListItem,
     ArchiveRead,
     ArchiveType,
+    AttachmentLink,
+    AttachmentRead,
     Course,
     CourseCategory,
     CourseCreate,
@@ -72,6 +75,10 @@ def _discussion_public_display_name(*, nickname: str | None, name: str | None) -
     if nickname_norm:
         return nickname_norm
     return (name or "").strip()
+
+
+def _read_attachments(attachments) -> list[AttachmentRead]:
+    return [AttachmentRead.model_validate(item) for item in attachments]
 
 
 async def _get_course_or_404(
@@ -145,6 +152,7 @@ async def get_course_archives(
     )
     result = await db.execute(query)
     archives = result.scalars().all()
+    attachments = await list_attachments(db, [archive.id for archive in archives])
 
     # Signing needs no request to storage; one thread for the whole list
     preview_urls = await asyncio.to_thread(
@@ -155,6 +163,7 @@ async def get_course_archives(
             update={
                 "is_mine": archive.uploader_id == current_user.user_id,
                 "preview_url": preview_url,
+                "attachments": _read_attachments(attachments.get(archive.id, [])),
             }
         )
         for archive, preview_url in zip(archives, preview_urls, strict=True)
@@ -275,12 +284,22 @@ async def get_archive_download_links(
             .execution_options(synchronize_session=False)
         )
     ).all()
+    attachments = await list_attachments(db, [archive_id for archive_id, _ in rows])
     await db.commit()
 
     # The same link as the preview, so the browser reuses a file it already loaded
     return await asyncio.to_thread(
         lambda: [
-            ArchiveDownloadLink(id=archive_id, url=presigned_get_url(object_name))
+            ArchiveDownloadLink(
+                id=archive_id,
+                url=presigned_get_url(object_name),
+                attachments=[
+                    AttachmentLink(
+                        name=item.name, url=presigned_get_url(item.object_name)
+                    )
+                    for item in attachments.get(archive_id, [])
+                ],
+            )
             for archive_id, object_name in rows
         ]
     )
@@ -630,6 +649,7 @@ async def update_archive(
 
     await db.commit()
     await db.refresh(archive)
+    attachments = (await list_attachments(db, [archive.id])).get(archive.id, [])
 
     # Like the archive list: the uploader is only told whether it is them
     return ArchiveEditResult(
@@ -637,6 +657,7 @@ async def update_archive(
         is_mine=archive.uploader_id == current_user.user_id,
         course=course_summary,
         course_created=course_created,
+        attachments=_read_attachments(attachments),
     )
 
 

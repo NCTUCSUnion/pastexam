@@ -235,6 +235,7 @@
                   </div>
                 </template>
               </FileUpload>
+              <AttachmentPicker v-model="form.attachments" />
             </div>
           </StepPanel>
 
@@ -264,6 +265,10 @@
                   <template v-else-if="form.file">
                     <div class="upload-summary-file">{{ form.file.name }}</div>
                     <small>{{ formatFileSize(form.file.size) }}</small>
+                    <template v-if="form.attachments.length">
+                      <div class="upload-summary-attachments">附件</div>
+                      <AttachmentList :files="form.attachments" />
+                    </template>
                   </template>
                 </section>
               </div>
@@ -347,6 +352,9 @@ import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
 import { useMountOnce } from '../utils/useMountOnce'
 import { formatFileSize } from '../utils/fileSize'
+import { saveAttachments } from '../utils/attachments'
+import AttachmentList from './AttachmentList.vue'
+import AttachmentPicker from './AttachmentPicker.vue'
 import UploadProgress from './UploadProgress.vue'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
@@ -449,6 +457,7 @@ const form = ref({
   hasAnswers: false,
   academicYear: null,
   file: null,
+  attachments: [],
 })
 
 const uploadStep = ref('1')
@@ -581,6 +590,7 @@ const handleUpload = async () => {
       progress.value = { step: percent < 100 ? 'uploading' : 'checking', percent }
     })
 
+    await addAttachments(uploaded)
     emit('upload-success', uploaded)
     if (props.modelValue) followProcessing(uploaded.archive)
   } catch (error) {
@@ -593,6 +603,33 @@ const handleUpload = async () => {
     })
   } finally {
     uploading.value = false
+  }
+}
+
+// The exam is saved by now, so attachments that fail are only reported
+async function addAttachments({ archive, course }) {
+  if (!form.value.attachments.length) return
+  const { attachments, problems } = await saveAttachments(
+    course.id,
+    archive.id,
+    form.value.attachments,
+    {
+      onProgress: (percent) => {
+        progress.value =
+          percent < 100
+            ? { step: 'uploading', percent, label: '附件上傳中' }
+            : { step: 'checking', label: '附件安全性掃描中' }
+      },
+    }
+  )
+  archive.attachments = attachments
+  if (problems.length) {
+    toast.add({
+      severity: 'warn',
+      summary: '考古題已上傳，但有附件上傳失敗',
+      detail: problems.join('；'),
+      life: 8000,
+    })
   }
 }
 
@@ -782,6 +819,7 @@ function resetForm() {
     hasAnswers: false,
     academicYear: null,
     file: null,
+    attachments: [],
   }
   uploadStep.value = '1'
   isFilenameValid.value = false
@@ -851,6 +889,11 @@ function resetForm() {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.upload-summary-attachments {
+  margin-top: 0.5rem;
+  color: var(--p-text-muted-color);
 }
 
 /* In line with the buttons of the footer, which brings its own space above them */

@@ -5,10 +5,11 @@ const PARALLEL_DOWNLOADS = 4
 // Characters that Windows does not allow in names, or that would make a folder
 const safeName = (name) => name.replace(/[\\/:*?"<>|]/g, '_')
 
-function uniqueNames(names) {
+function uniqueNames(files) {
   const used = new Set()
-  return names.map((name) => {
-    const [, base, extension] = safeName(name).match(/^(.*?)(\.[^.]*)?$/s)
+  return files.map(({ name, folder }) => {
+    const path = folder ? `${safeName(folder)}/${safeName(name)}` : safeName(name)
+    const [, base, extension] = path.match(/^(.*?)(\.[^.]*)?$/s)
     let unique = `${base}${extension ?? ''}`
     for (let n = 2; used.has(unique); n += 1) unique = `${base} (${n})${extension ?? ''}`
     used.add(unique)
@@ -16,11 +17,11 @@ function uniqueNames(names) {
   })
 }
 
-// Fetches `files` ([{ url, name }]) and saves them as one ZIP. `onProgress` gets the
-// number of files that arrived. Returns the names of those that failed; nothing is
-// saved when all of them did.
+// Fetches `files` ([{ url, name, folder? }]) and saves them as one ZIP. `onProgress` gets
+// the number of files that arrived. Returns those that failed; nothing is saved when all
+// of them did.
 export async function downloadAsZip(files, zipName, { onProgress, signal } = {}) {
-  const names = uniqueNames(files.map((file) => file.name))
+  const names = uniqueNames(files)
   const contents = new Array(files.length).fill(null)
   let next = 0
   let arrived = 0
@@ -55,5 +56,5 @@ export async function downloadAsZip(files, zipName, { onProgress, signal } = {})
     signal?.throwIfAborted()
     saveBytes(zip, safeName(zipName), 'application/zip')
   }
-  return names.filter((_, index) => !contents[index])
+  return files.filter((_, index) => !contents[index])
 }

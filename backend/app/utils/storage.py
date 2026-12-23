@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
@@ -57,8 +58,9 @@ def get_object_size(object_name: str) -> int:
 
 def _attachment(file_name: str) -> str:
     # The plain name is only for clients without RFC 6266 support
+    extension = re.search(r"\.[A-Za-z0-9]+$", file_name)
     return (
-        'attachment; filename="archive.pdf"; '
+        f'attachment; filename="archive{extension[0] if extension else ""}"; '
         f"filename*=UTF-8''{quote(file_name, safe='')}"
     )
 
