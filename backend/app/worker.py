@@ -11,13 +11,13 @@ from weakref import WeakKeyDictionary
 
 from arq import ArqRedis, create_pool, cron, func
 from arq.connections import RedisSettings
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.init_db import engine
-from app.models.models import Archive
+from app.models.models import Archive, ArchiveAttachment
 from app.utils.archive_processing import (
     COMPRESSING,
     READING_TEXT,
@@ -140,6 +140,29 @@ async def remove_object_task(_ctx, object_name: str) -> None:
     )
 
 
+# Longer than anyone needs to finish the form after adding a file to it
+_ATTACHMENT_WAITS = timedelta(days=1)
+
+
+async def remove_unused_attachments_task(_ctx) -> None:
+    """Delete attachments whose archive was never saved."""
+    async with AsyncSession(engine) as db:
+        object_names = (
+            await db.execute(
+                delete(ArchiveAttachment)
+                .where(
+                    ArchiveAttachment.archive_id.is_(None),
+                    ArchiveAttachment.created_at
+                    < datetime.now(UTC) - _ATTACHMENT_WAITS,
+                )
+                .returning(ArchiveAttachment.object_name)
+            )
+        ).scalars().all()
+        await db.commit()
+    for object_name in object_names:
+        await remove_object_task(_ctx, object_name)
+
+
 class WorkerSettings:
     """ARQ worker settings"""
 
@@ -156,7 +179,8 @@ class WorkerSettings:
             run_at_startup=True,
             keep_result=0,
             timeout=20 * 60,
-        )
+        ),
+        cron(remove_unused_attachments_task, minute=17, keep_result=0),
     ]
 
     # The cron job above picks up what an interrupted job left, so ARQ need not

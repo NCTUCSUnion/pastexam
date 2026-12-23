@@ -4,15 +4,17 @@ import logging
 import os
 import uuid
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile, status
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.api.services.attachments import AttachmentIds, set_attachments
 from app.core.config import settings
 from app.db.session import get_session
 from app.models.models import (
     Archive,
     ArchiveRead,
     ArchiveType,
+    AttachmentRead,
     Course,
     CourseCategory,
     CourseSummary,
@@ -43,11 +45,14 @@ async def upload_archive(
     has_answers: bool = Form(False),
     filename: str = Form(...),
     academic_year: int = Form(...),
+    attachment_ids: AttachmentIds = None,
+    request: Request = None,
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
-    Upload a new archive and create course if not exists
+    Upload a new archive and create course if not exists. Its attachments were uploaded
+    before; without all of them nothing is saved.
     """
     if not await get_active_user(db, current_user.user_id):
         raise HTTPException(
@@ -165,6 +170,16 @@ async def upload_archive(
         )
 
         db.add(archive)
+        await db.flush()
+        attachments = [
+            AttachmentRead.model_validate(attachment)
+            for attachment in await set_attachments(
+                db, archive.id, attachment_ids or [], current_user
+            )
+        ]
+        # Cancelled in the meantime, so it must not show up on the site
+        if request and await request.is_disconnected():
+            raise HTTPException(status_code=499, detail="Upload cancelled")
         await db.commit()
         await db.refresh(archive)
         await _start_processing()
@@ -178,19 +193,20 @@ async def upload_archive(
                 **ArchiveRead.model_validate(archive).model_dump(),
                 "is_mine": True,
                 "file_size": file_size,
+                "attachments": attachments,
             },
             "course": course_summary,
             "course_created": course_created,
         }
 
-    except HTTPException:
-        raise
     # Storage and database failures both end up here
-    except Exception:
-        logger.exception("Failed to upload archive %s", object_name)
+    except Exception as error:
         await db.rollback()
         if stored:
             await _remove_orphan(storage_client, object_name)
+        if isinstance(error, HTTPException):
+            raise
+        logger.exception("Failed to upload archive %s", object_name)
         # Details stay in the log: database errors include SQL and parameters
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

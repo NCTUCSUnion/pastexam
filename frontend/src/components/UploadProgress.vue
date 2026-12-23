@@ -93,7 +93,10 @@
       </g>
     </svg>
 
-    <div class="current" aria-live="polite">{{ current.label }}</div>
+    <div class="current" aria-live="polite">
+      {{ current.label
+      }}<span v-if="step !== 'done'" class="dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
+    </div>
     <div v-if="step === 'uploading'" class="bar"><span :style="{ width: `${percent}%` }" /></div>
     <div v-else-if="savedText" class="saved">{{ savedText }}</div>
 
@@ -322,6 +325,21 @@ const savedText = computed(() =>
   font-size: 1.125rem;
   font-weight: 600;
 }
+/* Beside the text, which stays centred */
+.dots {
+  position: absolute;
+  margin-left: 0.1em;
+}
+.dots i {
+  font-style: normal;
+  animation: dot 1.5s steps(1) infinite;
+}
+.dots i:nth-child(2) {
+  animation-name: dot-2;
+}
+.dots i:nth-child(3) {
+  animation-name: dot-3;
+}
 .bar {
   width: min(220px, 60vw);
   height: 6px;
@@ -366,6 +384,30 @@ const savedText = computed(() =>
   color: var(--p-green-500);
 }
 
+@keyframes dot {
+  0% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+}
+@keyframes dot-2 {
+  0% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes dot-3 {
+  0% {
+    opacity: 0;
+  }
+  75% {
+    opacity: 1;
+  }
+}
 @keyframes hop {
   0%,
   100% {
@@ -485,7 +527,8 @@ const savedText = computed(() =>
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stage * {
+  .stage *,
+  .dots i {
     animation: none !important;
   }
 }
