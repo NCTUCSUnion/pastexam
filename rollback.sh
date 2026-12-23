@@ -28,6 +28,8 @@ for service in backend frontend; do
     docker tag "$IMAGE:$service-$SHA" "$IMAGE:$service"
 done
 
+# Let a running AI job finish while the site is still up
+docker compose -f $COMPOSE_FILE stop worker
 docker compose -f $COMPOSE_FILE up -d
 # proxy/nginx.conf is a single-file bind mount: a running nginx keeps the file it
 # started with, so restart it to load the config of the current checkout
