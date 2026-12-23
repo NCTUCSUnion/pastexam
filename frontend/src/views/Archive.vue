@@ -80,6 +80,17 @@
             />
             <PanelMenu v-else :model="mobileMenuItems" multiple class="w-full" />
           </div>
+
+          <div v-if="isAuthenticatedRef" class="pt-3">
+            <Button
+              icon="pi pi-cloud-upload"
+              label="上傳考古題"
+              severity="success"
+              @click="openUploadFromDrawer"
+              class="w-full"
+              size="small"
+            />
+          </div>
         </div>
       </Drawer>
 
@@ -90,10 +101,30 @@
               <Tag severity="secondary" class="text-sm">
                 {{ getCategoryTag(getCategoryName(getCurrentCategory)) }}
               </Tag>
-              <span class="text-xl font-medium">{{ selectedSubject }}</span>
+              <span class="text-xl font-medium flex-1 min-w-0">{{ selectedSubject }}</span>
+              <Button
+                v-if="picking || archives.length"
+                :icon="picking ? 'pi pi-times' : 'pi pi-download'"
+                :label="picking ? '取消' : '批次下載'"
+                size="small"
+                severity="secondary"
+                class="flex-none"
+                @click="picking ? stopPicking() : startPicking()"
+              />
             </div>
           </div>
-          <Toolbar v-if="selectedSubject" class="m-3">
+          <div v-if="selectedSubject && isMobile" class="px-3 pt-3">
+            <Button
+              icon="pi pi-filter"
+              label="篩選"
+              size="small"
+              severity="secondary"
+              :badge="activeFilterCount ? String(activeFilterCount) : undefined"
+              :aria-expanded="filtersOpen"
+              @click="filtersOpen = !filtersOpen"
+            />
+          </div>
+          <Toolbar v-if="selectedSubject && (!isMobile || filtersOpen)" class="m-3">
             <template #start>
               <div class="flex flex-wrap gap-3 w-full">
                 <Select
@@ -149,6 +180,7 @@
                 multiple
                 lazy
                 class="max-w-[calc(100%-2rem)] mx-auto"
+                :class="{ 'mt-3': isMobile && !filtersOpen }"
               >
                 <AccordionPanel
                   v-for="group in groupedArchives"
@@ -157,7 +189,74 @@
                 >
                   <AccordionHeader>{{ group.year }} 年</AccordionHeader>
                   <AccordionContent>
-                    <div class="archive-table">
+                    <div v-if="isMobile" class="flex flex-column gap-2">
+                      <div
+                        v-for="data in group.list"
+                        :key="data.id"
+                        class="archive-card"
+                        :class="{ picked: picking && pickedIds.has(data.id) }"
+                        @click="picking && togglePicked(data.id)"
+                      >
+                        <div class="flex align-items-center gap-2.5">
+                          <!-- A click on the box reaches the card, which does the ticking -->
+                          <Checkbox
+                            v-if="picking"
+                            :modelValue="pickedIds.has(data.id)"
+                            :binary="true"
+                            :ariaLabel="`選取 ${data.name}`"
+                          />
+                          <div class="flex-1 min-w-0">
+                            <div class="font-semibold break-words">{{ data.name }}</div>
+                            <div class="archive-card-details">
+                              <span>{{ data.professor }}</span>
+                              <Tag
+                                :severity="archiveTypeConfig[data.type]?.severity || 'secondary'"
+                              >
+                                {{ archiveTypeConfig[data.type]?.name || data.type }}
+                              </Tag>
+                              <Tag v-if="data.hasAnswers" severity="info">附解答</Tag>
+                            </div>
+                          </div>
+                          <template v-if="!picking">
+                            <Button
+                              icon="pi pi-eye"
+                              severity="secondary"
+                              aria-label="預覽"
+                              @click="previewArchive(data)"
+                            />
+                            <Button
+                              icon="pi pi-download"
+                              severity="success"
+                              aria-label="下載"
+                              :loading="downloadingId === data.id"
+                              @click="downloadArchive(data)"
+                            />
+                          </template>
+                        </div>
+                        <div
+                          v-if="!picking && (canEditArchive(data) || canDeleteArchive(data))"
+                          class="flex justify-content-end gap-2 mt-2"
+                        >
+                          <Button
+                            v-if="canEditArchive(data)"
+                            icon="pi pi-pencil"
+                            @click="openEditDialog(data)"
+                            size="small"
+                            severity="warning"
+                            label="編輯"
+                          />
+                          <Button
+                            v-if="canDeleteArchive(data)"
+                            icon="pi pi-trash"
+                            @click="confirmDelete(data)"
+                            size="small"
+                            severity="danger"
+                            label="刪除"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <div v-else class="archive-table">
                       <div class="archive-table-container">
                         <table>
                           <thead>
@@ -175,7 +274,18 @@
                           </thead>
                           <tbody>
                             <tr v-for="data in group.list" :key="data.id">
-                              <td style="width: 10%">{{ data.professor }}</td>
+                              <td style="width: 10%">
+                                <div class="flex align-items-center gap-2.5">
+                                  <Checkbox
+                                    v-if="picking"
+                                    :modelValue="pickedIds.has(data.id)"
+                                    :binary="true"
+                                    :ariaLabel="`選取 ${data.name}`"
+                                    @change="togglePicked(data.id)"
+                                  />
+                                  {{ data.professor }}
+                                </div>
+                              </td>
                               <td style="width: 10%">
                                 <Tag
                                   :severity="archiveTypeConfig[data.type]?.severity || 'secondary'"
@@ -251,6 +361,29 @@
             </div>
           </div>
 
+          <div v-if="picking" class="picking-bar">
+            <div class="flex align-items-center gap-3">
+              <Button
+                :label="allPicked ? '取消全選' : '全選'"
+                severity="secondary"
+                size="small"
+                outlined
+                :disabled="zipping || !visibleIds.length"
+                @click="toggleAllPicked"
+              />
+              <span>已選 {{ pickedIds.size }} 份</span>
+            </div>
+            <Button
+              icon="pi pi-download"
+              :label="zipping ? `下載中 ${zipArrived}/${pickedIds.size}` : '下載'"
+              severity="success"
+              size="small"
+              :loading="zipping"
+              :disabled="!pickedIds.size"
+              @click="downloadPicked"
+            />
+          </div>
+
           <PdfPreviewModal
             v-if="previewMounted"
             :visible="showPreview"
@@ -317,6 +450,8 @@ import { notifyError } from '../utils/notifyError'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { setIssueContextProvider } from '../utils/issueContext'
 import { archiveFileName, saveBytes, startDownload } from '../utils/download'
+import { downloadAsZip } from '../utils/zipDownload'
+import { takeSharedArchive } from '../utils/sharedArchive'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('../components/PdfPreviewModal.vue'))
 const UploadArchiveDialog = defineAsyncComponent(
@@ -349,6 +484,10 @@ const filters = ref({
   type: '',
   hasAnswers: false,
 })
+
+// On a phone the filters are folded away behind a button that counts the active ones
+const filtersOpen = ref(false)
+const activeFilterCount = computed(() => Object.values(filters.value).filter(Boolean).length)
 
 // Track filter changes
 watch(
@@ -591,6 +730,107 @@ const groupedArchives = computed(() => {
   return Object.values(groups).sort((a, b) => b.year - a.year)
 })
 
+// Batch download: `picking` shows the boxes, and what is ticked stays ticked when the
+// filters change, so exams can be collected across them
+const picking = ref(false)
+const pickedIds = ref(new Set())
+const zipping = ref(false)
+const zipArrived = ref(0)
+let zipAbort = null
+
+const visibleIds = computed(() =>
+  groupedArchives.value.flatMap((group) => group.list.map((archive) => archive.id))
+)
+const allPicked = computed(
+  () => visibleIds.value.length > 0 && visibleIds.value.every((id) => pickedIds.value.has(id))
+)
+
+function startPicking() {
+  picking.value = true
+}
+
+function stopPicking() {
+  zipAbort?.abort()
+  picking.value = false
+  pickedIds.value = new Set()
+}
+onBeforeUnmount(stopPicking)
+
+function togglePicked(id) {
+  if (zipping.value) return
+  const next = new Set(pickedIds.value)
+  if (!next.delete(id)) next.add(id)
+  pickedIds.value = next
+}
+
+function toggleAllPicked() {
+  const next = new Set(pickedIds.value)
+  const change = allPicked.value ? (id) => next.delete(id) : (id) => next.add(id)
+  visibleIds.value.forEach(change)
+  pickedIds.value = next
+}
+
+async function downloadPicked() {
+  const courseId = selectedCourse.value
+  const courseName = selectedSubject.value
+  const picked = archives.value.filter((archive) => pickedIds.value.has(archive.id))
+  const abort = new AbortController()
+  zipAbort = abort
+  zipping.value = true
+  zipArrived.value = 0
+  try {
+    const { data: links } = await archiveService.getArchiveDownloadLinks(
+      courseId,
+      picked.map((archive) => archive.id)
+    )
+    if (abort.signal.aborted) return
+    const urls = new Map(links.map((link) => [link.id, link.url]))
+    const found = picked.filter((archive) => urls.has(archive.id))
+    found.forEach((archive) => incrementDownloadCount(archive.id))
+
+    const failed = await downloadAsZip(
+      found.map((archive) => ({
+        url: urls.get(archive.id),
+        name: archiveFileName({ ...archive, courseName }),
+      })),
+      `${courseName}_考古題.zip`,
+      {
+        signal: abort.signal,
+        onProgress: (arrived) => {
+          zipArrived.value = arrived
+        },
+      }
+    )
+    const missing = picked.length - found.length + failed.length
+    const saved = picked.length - missing
+    if (!saved) throw new Error('None of the archives could be downloaded')
+
+    trackEvent(EVENTS.DOWNLOAD_ARCHIVES_ZIP, { courseName, count: saved })
+    toast.add({
+      severity: missing ? 'warn' : 'success',
+      summary: missing ? '部分下載失敗' : '下載成功',
+      detail: missing
+        ? `已下載 ${saved} 份考古題，另外 ${missing} 份無法下載`
+        : `已下載 ${saved} 份考古題`,
+      life: missing ? 5000 : 3000,
+    })
+    stopPicking()
+  } catch (error) {
+    // Cancelled, or another course was opened
+    if (abort.signal.aborted) return
+    notifyError(toast, error, {
+      log: 'Batch download error:',
+      summary: '下載失敗',
+      detail: '無法下載選取的考古題，請稍後再試',
+    })
+  } finally {
+    if (zipAbort === abort) {
+      zipAbort = null
+      zipping.value = false
+    }
+  }
+}
+
 // Always take the new list: a rename keeps the count the same but must still show
 function showCourseMenu(response) {
   coursesList.value = response.data
@@ -624,6 +864,7 @@ function filterBySubject(course) {
     courseId: course.id,
   })
 
+  stopPicking()
   selectedSubject.value = course.label
   selectedCourse.value = course.id
   filters.value.professor = ''
@@ -687,6 +928,9 @@ function freshListPreviewUrl(archive) {
 // Shows `list` and rebuilds the filter options from it
 function setArchives(list) {
   archives.value = list
+  // Deleted meanwhile
+  const ids = new Set(list.map((archive) => archive.id))
+  pickedIds.value = new Set([...pickedIds.value].filter((id) => ids.has(id)))
 
   const uniqueYears = new Set()
   const uniqueTypes = new Set()
@@ -1073,7 +1317,10 @@ onMounted(async () => {
   isAdmin.value = user?.is_admin || false
   checkAuthentication()
 
-  const subjectData = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
+  const shared = takeSharedArchive()
+  const subjectData = shared
+    ? { id: shared.courseId }
+    : getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
   // Ask for the saved course's archives together with the course list; they are only
   // used once the list confirms the course still exists
   const savedArchivesRequest = subjectData?.id
@@ -1090,7 +1337,9 @@ onMounted(async () => {
 
   await fetchCourses()
 
-  if (subjectData) {
+  if (shared) {
+    await openSharedArchive(shared, savedArchivesRequest)
+  } else if (subjectData) {
     try {
       // Verify the course still exists in the current course list
       const courseExists = Object.values(coursesList.value).some((category) =>
@@ -1118,6 +1367,34 @@ onMounted(async () => {
     }
   }
 })
+
+async function openSharedArchive({ courseId, archiveId }, archivesRequest) {
+  const course = Object.values(coursesList.value)
+    .flat()
+    .find((item) => item.id === courseId)
+  if (course) {
+    selectedSubject.value = course.name
+    selectedCourse.value = course.id
+    setLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT, { label: course.name, id: course.id })
+    expandedMenuItems.value = { [getCategoryKeyForCourse(course.id)]: true }
+    await fetchArchives(archivesRequest)
+    // Another course was opened meanwhile, or the list failed to load, which was reported
+    if (archivesCourseId !== courseId) return
+    const archive = archives.value.find((item) => item.id === archiveId)
+    if (archive) {
+      previewArchive(archive)
+      return
+    }
+  } else if (isMobile.value) {
+    sidebarVisible.value = true
+  }
+  toast.add({
+    severity: 'warn',
+    summary: '找不到考古題',
+    detail: '這份考古題可能已被移動或刪除',
+    life: 5000,
+  })
+}
 
 // `result` holds the new archive and its course, so nothing has to be reloaded
 function handleUploadSuccess(result) {
@@ -1185,6 +1462,11 @@ const checkAuthentication = () => {
     isAuthenticatedRef.value = false
     userData.value = null
   }
+}
+
+function openUploadFromDrawer() {
+  sidebarVisible.value = false
+  showUploadDialog.value = true
 }
 
 const mobileMenuItems = computed(() => {
@@ -1294,6 +1576,42 @@ const mobileMenuItems = computed(() => {
   }
 }
 
+/* On a phone each archive is a card instead of a table row */
+.archive-card {
+  border: 1px solid var(--p-content-border-color);
+  border-radius: 10px;
+  padding: 0.75rem;
+}
+
+.archive-card.picked {
+  border-color: var(--p-primary-color);
+  background: color-mix(in srgb, var(--p-primary-color) 10%, transparent);
+}
+
+.archive-card-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.picking-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: auto;
+  padding: 0.75rem 1rem;
+  background: var(--p-content-background);
+  border-top: 1px solid var(--p-content-border-color);
+}
+
 /* Per-year archive tables, styled like the PrimeVue DataTable they replace */
 .archive-table {
   position: relative;
@@ -1386,43 +1704,6 @@ const mobileMenuItems = computed(() => {
     font-size: 0.875rem;
   }
 
-  /* Table responsive design for mobile */
-  .archive-table {
-    font-size: 0.75rem;
-    width: 100%;
-    max-width: 100%;
-  }
-
-  .archive-table-container {
-    width: 100%;
-    max-width: 100%;
-    overflow-x: auto;
-  }
-
-  .archive-table table {
-    font-size: 0.75rem;
-    min-width: 600px;
-    width: 100%;
-  }
-
-  .archive-table th {
-    font-size: 0.75rem;
-    padding: 0.5rem 0.25rem;
-    white-space: nowrap;
-  }
-
-  .archive-table td {
-    font-size: 0.75rem;
-    padding: 0.5rem 0.25rem;
-    white-space: nowrap;
-  }
-
-  .archive-table .p-button {
-    font-size: 0.75rem;
-    padding: 0.25rem 0.5rem;
-    white-space: nowrap;
-  }
-
   :deep(.p-tag) {
     font-size: 0.625rem;
     padding: 0.125rem 0.375rem;
@@ -1433,12 +1714,6 @@ const mobileMenuItems = computed(() => {
   :deep(.p-accordion-content) {
     padding: 0.5rem;
     overflow-x: auto;
-  }
-
-  /* Ensure buttons don't wrap */
-  .archive-table .flex.gap-2\.5 {
-    flex-wrap: nowrap;
-    gap: 0.25rem;
   }
 
   /* Accordion adjustments for mobile */

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.api.services.courses import (
     create_course,
@@ -219,6 +219,63 @@ async def test_get_archive_preview_url_returns_presigned_link(
             )
             await session.execute(
                 delete(Course).where(Course.id == course.id)
+            )
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_batch_download_links(
+    client: AsyncClient, session_maker, make_user, monkeypatch
+):
+    user = await make_user()
+    course = await _create_course(session_maker)
+    other_course = await _create_course(session_maker)
+    first, second, deleted = [
+        await _create_archive(session_maker, course_id=course.id, uploader_id=user.id)
+        for _ in range(3)
+    ]
+    elsewhere = await _create_archive(
+        session_maker, course_id=other_course.id, uploader_id=user.id
+    )
+    async with session_maker() as session:
+        await session.execute(
+            update(Archive)
+            .where(Archive.id == deleted.id)
+            .values(deleted_at=datetime.now(UTC))
+        )
+        await session.commit()
+    monkeypatch.setattr(
+        "app.api.services.courses.presigned_get_url", lambda name: f"signed:{name}"
+    )
+
+    path = f"/courses/{course.id}/archives/download-links"
+    ids = [first.id, second.id, deleted.id, elsewhere.id]
+    assert (await client.post(path, json={"archive_ids": ids})).status_code == 401
+
+    app.dependency_overrides[get_current_user] = _override_user(user)
+    try:
+        response = await client.post(path, json={"archive_ids": ids})
+        assert response.status_code == 200
+        assert sorted(response.json(), key=lambda link: link["id"]) == [
+            {"id": archive.id, "url": f"signed:{archive.object_name}"}
+            for archive in (first, second)
+        ]
+        async with session_maker() as session:
+            counts = [
+                (await session.get(Archive, archive_id)).download_count
+                for archive_id in ids
+            ]
+        assert counts == [1, 1, 0, 0]
+
+        for bad in ([], list(range(1, 202))):
+            response = await client.post(path, json={"archive_ids": bad})
+            assert response.status_code == 422
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.id.in_(ids)))
+            await session.execute(
+                delete(Course).where(Course.id.in_([course.id, other_course.id]))
             )
             await session.commit()
 

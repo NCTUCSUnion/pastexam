@@ -14,6 +14,8 @@ export const STORAGE_KEYS = {
   },
   session: {
     AUTH_TOKEN: 'auth-token',
+    // The shared exam to open once the archive page shows
+    SHARED_ARCHIVE: 'shared-archive',
   },
 }
 

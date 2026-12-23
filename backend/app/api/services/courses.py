@@ -23,8 +23,10 @@ from app.db import session as db_session
 from app.db.session import get_session
 from app.models.models import (
     Archive,
+    ArchiveBatchDownload,
     ArchiveDiscussionMessage,
     ArchiveDiscussionMessageRead,
+    ArchiveDownloadLink,
     ArchiveEditResult,
     ArchiveListItem,
     ArchiveRead,
@@ -243,6 +245,45 @@ async def get_archive_download_url(
         presigned_get_url, object_name, download_name=download_name
     )
     return {"url": url}
+
+
+@router.post(
+    "/{course_id}/archives/download-links", response_model=list[ArchiveDownloadLink]
+)
+async def get_archive_download_links(
+    course_id: int,
+    body: ArchiveBatchDownload,
+    current_user: UserRoles = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """
+    Get links to several archives of a course, and count their downloads. The page
+    fetches the files and packs them into one ZIP itself, which costs the server no
+    more than separate downloads. Archives that are gone are left out.
+    """
+    # One statement: it counts exactly the archives it returns
+    rows = (
+        await db.execute(
+            update(Archive)
+            .where(
+                Archive.course_id == course_id,
+                Archive.id.in_(body.archive_ids),
+                Archive.deleted_at.is_(None),
+            )
+            .values(download_count=Archive.download_count + 1)
+            .returning(Archive.id, Archive.object_name)
+            .execution_options(synchronize_session=False)
+        )
+    ).all()
+    await db.commit()
+
+    # The same link as the preview, so the browser reuses a file it already loaded
+    return await asyncio.to_thread(
+        lambda: [
+            ArchiveDownloadLink(id=archive_id, url=presigned_get_url(object_name))
+            for archive_id, object_name in rows
+        ]
+    )
 
 
 async def _fetch_archive_discussion_messages(

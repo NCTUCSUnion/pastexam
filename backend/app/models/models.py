@@ -333,6 +333,19 @@ class WsTicketRequest(BaseModel):
     purpose: str
 
 
+# More than any course has
+MAX_BATCH_DOWNLOAD = 200
+
+
+class ArchiveBatchDownload(BaseModel):
+    archive_ids: list[int] = PydanticField(min_length=1, max_length=MAX_BATCH_DOWNLOAD)
+
+
+class ArchiveDownloadLink(BaseModel):
+    id: int
+    url: str
+
+
 class ArchiveEditResult(ArchiveRead):
     # The course the archive is in after the edit
     course: CourseSummary
