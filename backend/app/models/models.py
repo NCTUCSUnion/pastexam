@@ -325,6 +325,8 @@ class ReviewItemType(str, PyEnum):
     # Noticed by the site while it processed an upload
     ORIENTATION = "orientation"
     PROCESSING_FAILED = "processing_failed"
+    # Someone downloaded unusually many files in a day
+    DOWNLOADS = "downloads"
 
 
 class ReviewItem(SQLModel, table=True):

@@ -88,9 +88,10 @@ const failedLogin = record({
 
 let wrapper
 
-async function mountTab(items = [edited, refused, failedLogin], total = items.length) {
+async function mountTab(items = [edited, refused, failedLogin], total = items.length, props = {}) {
   getOperationLogs.mockResolvedValue({ data: { items, total } })
   wrapper = mount(OperationLogTab, {
+    props,
     global: { plugins: [PrimeVue], stubs: { teleport: true, transition: false } },
   })
   await flushPromises()
@@ -156,6 +157,24 @@ describe('OperationLogTab', () => {
     ])
     // Only what still exists is a link
     expect(wrapper.findAll('.log-link')).toHaveLength(1)
+  })
+
+  it('shows what one user did on one day when asked to', async () => {
+    const request = { user: { id: 5, name: 'user02' }, action: 'download', day: '2026-12-21' }
+    const expected = {
+      page: 1,
+      page_size: 10,
+      user_id: 5,
+      action: 'download',
+      start: '2026-12-21',
+      end: '2026-12-21',
+    }
+    await mountTab([], 0, { request })
+    expect(lastParams()).toEqual(expected)
+
+    await wrapper.setProps({ request: { ...request, user: { id: 6, name: 'user03' } } })
+    await flushPromises()
+    expect(lastParams()).toEqual({ ...expected, user_id: 6 })
   })
 
   it('filters and pages on the server', async () => {

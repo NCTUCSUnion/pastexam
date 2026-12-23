@@ -342,7 +342,12 @@
           </TabPanel>
 
           <TabPanel value="3">
-            <ReviewItems v-if="currentTab === '3'" @pending-count="pendingCount = $event" />
+            <ReviewItems
+              v-if="currentTab === '3'"
+              @pending-count="pendingCount = $event"
+              @find-user="showInItsTab('user', $event)"
+              @show-downloads="showDownloads"
+            />
           </TabPanel>
 
           <TabPanel value="4">
@@ -350,6 +355,7 @@
               <OperationLogTab
                 v-if="logMounted"
                 :active="currentTab === '4'"
+                :request="logRequest"
                 @find="showInItsTab"
               />
             </div>
@@ -1512,6 +1518,18 @@ const handleTabChange = (value) => {
   trackEvent(EVENTS.SWITCH_TAB, {
     tab: tabNames[tabValue] || tabValue,
   })
+}
+
+// What the operation log is asked to show, from another tab
+const logRequest = ref(null)
+
+const showDownloads = ({ title, details }) => {
+  logRequest.value = {
+    user: { id: details.user_id, name: title },
+    action: 'download',
+    day: details.day,
+  }
+  handleTabChange('4')
 }
 
 // From the operation log: show the tab of a course, user or notification with only it

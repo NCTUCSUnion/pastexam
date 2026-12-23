@@ -223,6 +223,8 @@ import { formatFullTime, formatTimeOfYear } from '../utils/taiwanTime'
 const props = defineProps({
   // Whether the tab is shown; it stays mounted behind the others
   active: { type: Boolean, default: true },
+  // Shows only what one user did on one day: { user: { id, name }, action, day }
+  request: { type: Object, default: null },
 })
 
 // Asks the page to show a course, user or notification in its own tab: (type, name)
@@ -260,6 +262,8 @@ const total = ref(0)
 const first = ref(0)
 const rows = ref(10)
 const loading = ref(false)
+const opened = ref(null)
+const showRecord = ref(false)
 let requestSeq = 0
 let searchTimer = null
 
@@ -328,6 +332,30 @@ function onPage(event) {
   load()
 }
 
+function showOnly({ target = null, user = null }) {
+  showRecord.value = false
+  exactTarget.value = target
+  exactUser.value = user
+  targetQuery.value = target?.name ?? ''
+  userQuery.value = user?.name ?? ''
+  action.value = null
+  success.value = null
+}
+
+watch(
+  () => props.request,
+  (request) => {
+    if (!request) return
+    showOnly({ user: request.user })
+    action.value = request.action
+    const [year, month, day] = request.day.split('-').map(Number)
+    const date = new Date(year, month - 1, day)
+    range.value = CUSTOM_RANGE
+    customDates.value = [date, date]
+  },
+  { immediate: true }
+)
+
 watch([targetQuery, userQuery], () => {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(loadFromFirstPage, 300)
@@ -342,9 +370,6 @@ watch(
 load()
 
 onBeforeUnmount(() => clearTimeout(searchTimer))
-
-const opened = ref(null)
-const showRecord = ref(false)
 
 function openRecord(record) {
   opened.value = record
@@ -383,16 +408,6 @@ function openTarget(record) {
 function find(type, name) {
   showRecord.value = false
   emit('find', type, name)
-}
-
-function showOnly({ target = null, user = null }) {
-  showRecord.value = false
-  exactTarget.value = target
-  exactUser.value = user
-  targetQuery.value = target?.name ?? ''
-  userQuery.value = user?.name ?? ''
-  action.value = null
-  success.value = null
 }
 
 const showOnlyExam = (record) =>
