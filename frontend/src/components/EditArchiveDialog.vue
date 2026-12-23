@@ -162,6 +162,8 @@ const toast = useToast()
 
 const emptyForm = () => ({
   id: null,
+  // The page may open another course while this one is edited
+  courseId: null,
   name: '',
   professor: '',
   type: '',
@@ -183,6 +185,7 @@ function fillForm(archive) {
   editForm.value = {
     ...emptyForm(),
     id: archive.id,
+    courseId: props.courseId,
     name: archive.name,
     professor: archive.professor,
     type: archive.type,
@@ -217,7 +220,7 @@ const allAvailableCoursesForTransfer = computed(() => {
   }
 
   return categoryData
-    .filter((course) => course.id !== props.courseId)
+    .filter((course) => course.id !== editForm.value.courseId)
     .map((course) => ({
       id: course.id,
       label: course.name,
@@ -243,7 +246,6 @@ const handleEdit = async () => {
     editLoading.value = true
     // The upload takes a while, and the dialog may show another exam by then
     const form = editForm.value
-    const courseId = props.courseId
 
     // Nothing is saved unless every file is fine
     form.attachments = await uploadAttachments(form.attachments, {
@@ -281,7 +283,7 @@ const handleEdit = async () => {
       }
     }
 
-    const { data: saved } = await archiveService.updateArchive(courseId, form.id, changes)
+    const { data: saved } = await archiveService.updateArchive(form.courseId, form.id, changes)
 
     trackEvent(EVENTS.EDIT_ARCHIVE, {
       action: 'submit',

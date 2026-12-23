@@ -1,4 +1,3 @@
-
 import pytest
 from minio.error import S3Error
 
@@ -142,3 +141,45 @@ def test_storage_that_does_not_answer_is_given_up(monkeypatch):
     options = storage._get_client()._http.connection_pool_kw
     assert options["timeout"].connect_timeout + options["timeout"].read_timeout < 30
     assert options["retries"].total == 1
+
+
+def test_storage_that_pauses_while_taking_a_file_still_gets_it(monkeypatch):
+    import io
+    import socket
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    received = []
+
+    class SlowStorage(BaseHTTPRequestHandler):
+        def do_PUT(self):
+            time.sleep(4)
+            received.append(len(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("ETag", '"a"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), SlowStorage)
+    # Otherwise the file fits in the buffer and is never waiting to be sent
+    server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(storage, "_storage_client", None)
+    monkeypatch.setattr(
+        storage.settings, "RUSTFS_ENDPOINT", f"127.0.0.1:{server.server_port}"
+    )
+    size = 5 * 1024 * 1024
+    try:
+        storage._get_client().put_object(
+            bucket_name="bucket",
+            object_name="a.pdf",
+            data=io.BytesIO(b"x" * size),
+            length=size,
+        )
+    finally:
+        server.shutdown()
+    assert received == [size]

@@ -7,7 +7,7 @@
     :style="{ width: '32rem', maxWidth: '90vw' }"
     :autoFocus="false"
   >
-    <div style="color: var(--text-secondary)">{{ archiveTitle }}</div>
+    <div style="color: var(--text-secondary)">{{ archive.title }}</div>
     <div class="mt-3">
       <label for="report-reason" class="font-semibold">問題類型</label>
       <Select
@@ -61,6 +61,8 @@ const props = defineProps({
 })
 
 const toast = useToast()
+// The page may open another exam while the report is written
+const archive = ref({ id: null, title: '' })
 const reason = ref(null)
 const description = ref('')
 const sending = ref(false)
@@ -70,18 +72,23 @@ const canSend = computed(
   () => reason.value && (reason.value !== 'other' || description.value.trim())
 )
 
-watch(visible, (open) => {
-  if (!open) return
-  reason.value = null
-  description.value = ''
-})
+watch(
+  visible,
+  (open) => {
+    if (!open) return
+    archive.value = { id: props.archiveId, title: props.archiveTitle }
+    reason.value = null
+    description.value = ''
+  },
+  { immediate: true }
+)
 
 async function send() {
   sending.value = true
   try {
     await reportService.createReport({
       type: WRONG_ARCHIVE,
-      archive_id: props.archiveId,
+      archive_id: archive.value.id,
       reason: reason.value,
       description: description.value,
     })

@@ -89,14 +89,6 @@ test.describe('User › Archive browsing', () => {
       })
     })
 
-    await page.route('**/api/users/me', async (route) => {
-      await route.fulfill({
-        status: 200,
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ id: 2, name: '一般使用者', nickname: '' }),
-      })
-    })
-
     const exam = {
       id: 201,
       name: '期末考',

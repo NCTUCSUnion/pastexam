@@ -551,40 +551,7 @@ const filters = ref(noFilters())
 const filtersOpen = ref(false)
 const activeFilterCount = computed(() => Object.values(filters.value).filter(Boolean).length)
 
-// Track filter changes
-watch(
-  filters,
-  (newFilters, oldFilters) => {
-    shouldResetPanels.value = true
-
-    // Only track if at least one filter is active and different from old value
-    const hasActiveFilter =
-      newFilters.year || newFilters.professor || newFilters.type || newFilters.hasAnswers
-
-    if (hasActiveFilter && oldFilters) {
-      const changedFilters = {}
-      if (newFilters.year !== oldFilters.year) changedFilters.year = !!newFilters.year
-      if (newFilters.professor !== oldFilters.professor)
-        changedFilters.professor = !!newFilters.professor
-      if (newFilters.type !== oldFilters.type) changedFilters.type = !!newFilters.type
-      if (newFilters.hasAnswers !== oldFilters.hasAnswers)
-        changedFilters.hasAnswers = newFilters.hasAnswers
-
-      if (Object.keys(changedFilters).length > 0) {
-        trackEvent(EVENTS.FILTER_ARCHIVES, {
-          activeFilters: {
-            year: !!newFilters.year,
-            professor: !!newFilters.professor,
-            type: !!newFilters.type,
-            hasAnswers: newFilters.hasAnswers,
-          },
-          changedFilters,
-        })
-      }
-    }
-  },
-  { deep: true }
-)
+watch(filters, () => (shouldResetPanels.value = true), { deep: true })
 
 const showPreview = ref(false)
 const previewMounted = useMountOnce(showPreview)
@@ -1161,6 +1128,12 @@ function setArchives(list) {
     }))
 }
 
+// The latest years of another course open, whichever were open before
+function showListOf(courseId) {
+  if (archivesCourseId !== courseId) shouldResetPanels.value = true
+  archivesCourseId = courseId
+}
+
 // `pendingRequest` lets a request already started for this course be used instead of a new one
 async function fetchArchives(pendingRequest = null) {
   const requestId = ++archivesRequestSeq
@@ -1170,14 +1143,14 @@ async function fetchArchives(pendingRequest = null) {
   // replaces it when it arrives
   const cached = courseService.peekCourseArchives(courseId)
   if (cached) {
-    archivesCourseId = courseId
+    showListOf(courseId)
     setArchives(cached.data.map((archive) => toListArchive(archive, cached.receivedAt)))
   }
   try {
     loading.value = !cached
     const response = await (pendingRequest ?? courseService.getCourseArchives(courseId))
     if (requestId !== archivesRequestSeq) return
-    archivesCourseId = courseId
+    showListOf(courseId)
     setArchives(response.data.map((archive) => toListArchive(archive, response.receivedAt)))
   } catch (error) {
     if (requestId !== archivesRequestSeq) return
@@ -1468,6 +1441,7 @@ const openCardMenu = (event, archive) => {
 }
 
 const confirmDelete = (archive) => {
+  const courseId = selectedCourse.value
   confirm.require({
     message: '確定要刪除此考古題嗎？',
     header: '刪除確認',
@@ -1477,13 +1451,12 @@ const confirmDelete = (archive) => {
     rejectLabel: '取消',
     acceptLabel: '刪除',
     accept: () => {
-      deleteArchive(archive)
+      deleteArchive(archive, courseId)
     },
   })
 }
 
-const deleteArchive = async (archive) => {
-  const courseId = selectedCourse.value
+const deleteArchive = async (archive, courseId) => {
   try {
     await archiveService.deleteArchive(courseId, archive.id)
 
@@ -1545,8 +1518,11 @@ function refreshAfterEdit(result) {
   loadMyArchives()
   addCourseToList(result.course)
   if (result.course.id === selectedCourse.value) {
+    // Moved into this course, if it was opened while the exam was edited
     changeArchivesLocally((list) =>
-      list.map((item) => (item.id === result.id ? toListArchive(result) : item))
+      list.some((item) => item.id === result.id)
+        ? list.map((item) => (item.id === result.id ? toListArchive(result) : item))
+        : [toListArchive(result), ...list]
     )
   } else {
     // Moved to another course
@@ -1613,6 +1589,8 @@ watch(keptSharedArchives, async () => {
   if (!isAuthenticated()) return
   const shared = takeSharedArchive()
   if (!shared) return
+  // The preview belongs to the course that is open
+  closePreview()
   stopPicking()
   filters.value = noFilters()
   if (await fetchCourses()) await openSharedArchive(shared)
@@ -1928,7 +1906,6 @@ const mobileMenuItems = computed(() => {
   .archive-table-container {
     width: 100%;
     max-width: 100%;
-    overflow-x: auto;
   }
 
   .archive-table table {

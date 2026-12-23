@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { pushService } from '../api'
 import { PUSH_TYPES } from '../constants/push'
+import { takeTurn } from './takeTurn'
 import { getPushSubscription, isSubscribedWith, subscribeBrowser } from './webPush'
 
 const initialState = () => ({
@@ -19,13 +20,16 @@ let generation = 0
 
 // While one tab subscribes this browser, the server does not know it yet and another tab
 // would take the subscription for one that was left behind
-const takeTurn = (callback) =>
-  navigator.locks ? navigator.locks.request('pastexam-push', callback) : callback()
+const LOCK_NAME = 'pastexam-push'
 
-const load = () => takeTurn(loadState)
-
-async function loadState() {
+function load() {
   const requested = generation
+  return takeTurn(LOCK_NAME, () => loadState(requested))
+}
+
+async function loadState(requested) {
+  // Logged out while another tab had its turn
+  if (requested !== generation) return
   const subscription = await getPushSubscription()
   const { data } = await pushService.getState(subscription?.endpoint ?? null)
   if (requested !== generation) return
@@ -53,7 +57,7 @@ function preferencesOrDefault() {
 
 // The permission has to be granted already
 const enableDevice = (preferences = preferencesOrDefault()) =>
-  takeTurn(() => saveDevice(preferences))
+  takeTurn(LOCK_NAME, () => saveDevice(preferences))
 
 async function saveDevice(preferences) {
   const subscription = await subscribeBrowser(state.publicKey)

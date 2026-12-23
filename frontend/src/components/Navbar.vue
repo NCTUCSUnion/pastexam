@@ -138,7 +138,8 @@
     <IssueReportDialog
       v-if="issueReportMounted"
       v-model:visible="issueReportVisible"
-      :initialTab="issueReportTab"
+      v-model:tab="issueReportTab"
+      :openCount="issueReportOpenCount"
     />
   </div>
 </template>
@@ -181,6 +182,7 @@ export default {
       loading: false,
       issueReportVisible: false,
       issueReportTab: 'new',
+      issueReportOpenCount: 0,
       issueReportMounted: false,
       notificationCenterMounted: false,
     }
@@ -443,6 +445,7 @@ export default {
 
     openIssueReportDialog(tab = 'new') {
       this.issueReportTab = tab
+      this.issueReportOpenCount += 1
       this.issueReportVisible = true
       trackEvent(EVENTS.OPEN_ISSUE_REPORT)
     },
