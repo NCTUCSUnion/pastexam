@@ -98,6 +98,10 @@ class Archive(SQLModel, table=True):
     processed_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
+    # Of the file the uploader picked, and of the one stored now, which was cleaned and
+    # compressed. The worker fills in what is missing; empty when the file is gone.
+    original_sha256: str | None = Field(default=None, max_length=64, index=True)
+    file_sha256: str | None = Field(default=None, max_length=64, index=True)
 
     uploader_id: int | None = Field(default=None, foreign_key="users.id")
     uploader: Optional["User"] = Relationship(back_populates="archives")

@@ -14,6 +14,8 @@ const archiveServiceMock = vi.hoisted(() => ({
   uploadArchive: vi.fn(),
   getProcessingStatus: vi.fn(),
   uploadAttachment: vi.fn(),
+  findSameFile: vi.fn(async () => ({ data: null })),
+  getArchivePreviewUrl: vi.fn(),
 }))
 
 const trackEventMock = vi.hoisted(() => vi.fn())
@@ -276,6 +278,48 @@ describe('UploadArchiveDialog', () => {
 
     for (const part of parts) await part.get('button').trigger('click')
     expect(activate.mock.calls).toEqual([['1'], ['2'], ['3']])
+    wrapper.unmount()
+  })
+
+  it('tells when the site already has the file, and still uploads it', async () => {
+    const same = {
+      id: 7,
+      name: 'midterm',
+      academic_year: 2024,
+      archive_type: 'midterm',
+      professor: 'Prof. Chen',
+      course_id: 3,
+      course_name: 'Physics',
+    }
+    const pdf = (text) => new File([text], 'exam.pdf', { type: 'application/pdf' })
+    archiveServiceMock.findSameFile.mockResolvedValueOnce({ data: same })
+    const wrapper = mountDialog()
+    const { vm } = wrapper
+
+    vm.form.file = pdf('abc')
+    await vi.waitFor(() => expect(vm.sameFile).toEqual(same))
+    const hash = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    expect(archiveServiceMock.findSameFile).toHaveBeenLastCalledWith(hash)
+    expect(wrapper.text().replace(/\s+/g, ' ')).toContain('已有相同的檔案：Physics 2024 期中考')
+
+    archiveServiceMock.getArchivePreviewUrl.mockResolvedValueOnce({ data: { url: 'https://x/a' } })
+    await vm.previewSameFile()
+    expect(archiveServiceMock.getArchivePreviewUrl).toHaveBeenCalledWith(3, 7)
+    expect(vm.showUploadPreview).toBe(true)
+    expect(vm.uploadPreviewUrl).toBe('https://x/a')
+    expect(vm.uploadPreviewDetails.courseName).toBe('Physics')
+    vm.closeUploadPreview()
+
+    vm.form.academicYear = new Date('2023-01-01')
+    await vm.handleUpload()
+    const formData = archiveServiceMock.uploadArchive.mock.calls.at(-1)[0]
+    expect(formData.get('original_sha256')).toBe(hash)
+
+    // Another file clears the notice; a failed check leaves none
+    archiveServiceMock.findSameFile.mockRejectedValueOnce(new Error('offline'))
+    vm.form.file = pdf('other')
+    await flushPromises()
+    expect(vm.sameFile).toBeNull()
     wrapper.unmount()
   })
 

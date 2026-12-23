@@ -1,9 +1,11 @@
+import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from minio.error import S3Error
 from sqlalchemy import delete, select, update
 
 from app import worker
@@ -110,6 +112,7 @@ async def test_processing_replaces_the_file(uploaded, session_maker, monkeypatch
     assert archive.processed_at is not None
     assert archive.object_name != uploaded.name
     assert uploaded.storage.objects[archive.object_name] == b"smaller"
+    assert archive.file_sha256 == hashlib.sha256(b"smaller").hexdigest()
     # Links to the old file work for up to two hours, so it is deleted later
     assert uploaded.name in uploaded.storage.objects
     removal = redis.enqueue_job.await_args_list[0]
@@ -152,6 +155,32 @@ async def test_a_file_that_keeps_failing_is_left_alone(
     assert improve.await_count == 2
     assert archive.processed_at is not None
     assert archive.object_name == uploaded.name
+
+
+@pytest.mark.asyncio
+async def test_files_without_a_hash_get_one(uploaded, session_maker):
+    async with session_maker() as session:
+        # Those of other tests are not in this storage
+        await session.execute(
+            update(Archive)
+            .where(Archive.file_sha256.is_(None), Archive.id != uploaded.id)
+            .values(file_sha256="")
+        )
+        await session.commit()
+
+    await worker.hash_files_task({})
+    archive = await _stored(session_maker, uploaded.id)
+    assert archive.file_sha256 == hashlib.sha256(b"original").hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_file_does_not_stop_the_hashing(
+    uploaded, session_maker, monkeypatch
+):
+    missing = S3Error(None, "NoSuchKey", "", "", "", "")
+    monkeypatch.setattr(uploaded.storage, "get_object", Mock(side_effect=missing))
+    await worker.hash_files_task({})
+    assert (await _stored(session_maker, uploaded.id)).file_sha256 == ""
 
 
 @pytest.mark.asyncio

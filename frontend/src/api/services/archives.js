@@ -22,6 +22,11 @@ export const archiveService = {
     return response
   },
 
+  // The archive that has this very file, or null
+  findSameFile(sha256) {
+    return api.get('/archives/same-file', { params: { sha256 } })
+  },
+
   getProcessingStatus(archiveId) {
     return api.get(`/archives/${archiveId}/processing`)
   },

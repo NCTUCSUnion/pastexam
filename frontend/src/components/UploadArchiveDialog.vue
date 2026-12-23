@@ -235,6 +235,22 @@
                   </div>
                 </template>
               </FileUpload>
+              <Message v-if="sameFile" severity="warn" class="same-file">
+                <div class="flex align-items-center gap-3">
+                  <span class="flex-1">
+                    已有相同的檔案：{{ sameFile.course_name }} {{ sameFile.academic_year }}
+                    {{ getArchiveTypeName(sameFile.archive_type) }}
+                  </span>
+                  <Button
+                    label="檢視"
+                    icon="pi pi-eye"
+                    severity="secondary"
+                    size="small"
+                    class="flex-none"
+                    @click="previewSameFile"
+                  />
+                </div>
+              </Message>
               <AttachmentPicker v-model="form.attachments" />
             </div>
           </StepPanel>
@@ -328,13 +344,7 @@
       :visible="showUploadPreview"
       @update:visible="showUploadPreview = $event"
       :previewUrl="uploadPreviewUrl"
-      :title="form.file ? form.file.name : ''"
-      :academicYear="form.academicYear"
-      :archiveType="form.type || ''"
-      :courseName="typeof form.subject === 'string' ? form.subject : form.subject?.name || ''"
-      :professorName="
-        typeof form.professor === 'string' ? form.professor : form.professor?.name || ''
-      "
+      v-bind="uploadPreviewDetails"
       :loading="uploadPreviewLoading"
       :error="uploadPreviewError"
       :showDownload="false"
@@ -358,6 +368,7 @@ import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
 import { useMountOnce } from '../utils/useMountOnce'
 import { formatFileSize } from '../utils/fileSize'
+import { sha256Hex } from '../utils/fileHash'
 import { attachmentIds, hasProblem, uploadAttachments } from '../utils/attachments'
 import AttachmentPicker from './AttachmentPicker.vue'
 import UploadProgress from './UploadProgress.vue'
@@ -479,6 +490,50 @@ const uploadPreviewMounted = useMountOnce(showUploadPreview)
 const uploadPreviewUrl = ref('')
 const uploadPreviewLoading = ref(false)
 const uploadPreviewError = ref(false)
+// The preview shows either the picked file or the exam on the site that is the same
+const previewsSameFile = ref(false)
+
+const uploadPreviewDetails = computed(() => {
+  if (previewsSameFile.value && sameFile.value) {
+    return {
+      title: sameFile.value.name,
+      academicYear: sameFile.value.academic_year,
+      archiveType: sameFile.value.archive_type,
+      courseName: sameFile.value.course_name,
+      professorName: sameFile.value.professor,
+    }
+  }
+  const nameOf = (value) => (typeof value === 'string' ? value : value?.name || '')
+  return {
+    title: form.value.file?.name ?? '',
+    academicYear: form.value.academicYear,
+    archiveType: form.value.type || '',
+    courseName: nameOf(form.value.subject),
+    professorName: nameOf(form.value.professor),
+  }
+})
+
+// An exam on the site with exactly the picked file; it can still be uploaded
+const sameFile = ref(null)
+let fileHash = null
+watch(
+  () => form.value.file,
+  async (file) => {
+    sameFile.value = null
+    fileHash = null
+    if (!file) return
+    try {
+      const hash = await sha256Hex(file)
+      if (!hash || form.value.file !== file) return
+      fileHash = hash
+      const { data } = await archiveService.findSameFile(hash)
+      if (form.value.file === file) sameFile.value = data
+    } catch (error) {
+      // Only a hint, so uploading goes on without it
+      console.error('Same file check error:', error)
+    }
+  }
+)
 
 const availableSubjects = ref([])
 const availableProfessors = ref([])
@@ -606,6 +661,7 @@ const handleUpload = async () => {
     const year = new Date(form.value.academicYear).getFullYear()
     formData.append('academic_year', year)
     formData.append('attachment_ids', attachmentIds(form.value.attachments))
+    if (fileHash) formData.append('original_sha256', fileHash)
 
     progress.value = { step: 'uploading', percent: 0 }
     const { data: uploaded } = await archiveService.uploadArchive(
@@ -722,6 +778,7 @@ function clearSelectedFile(removeFileCallback) {
 function previewUploadFile() {
   if (!form.value.file) return
 
+  previewsSameFile.value = false
   uploadPreviewLoading.value = true
   uploadPreviewError.value = false
 
@@ -743,6 +800,27 @@ function previewUploadFile() {
       summary: '預覽失敗',
       detail: '無法預覽檔案',
       life: 3000,
+    })
+  } finally {
+    uploadPreviewLoading.value = false
+  }
+}
+
+async function previewSameFile() {
+  const { id, course_id: courseId } = sameFile.value
+  previewsSameFile.value = true
+  uploadPreviewLoading.value = true
+  uploadPreviewError.value = false
+  showUploadPreview.value = true
+  try {
+    const { data } = await archiveService.getArchivePreviewUrl(courseId, id)
+    uploadPreviewUrl.value = data.url
+  } catch (error) {
+    uploadPreviewError.value = true
+    notifyError(toast, error, {
+      log: 'Same file preview error:',
+      summary: '預覽失敗',
+      detail: '無法取得預覽連結',
     })
   } finally {
     uploadPreviewLoading.value = false
