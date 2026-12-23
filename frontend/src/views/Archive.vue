@@ -120,7 +120,11 @@
               />
             </div>
           </div>
-          <div v-if="selectedSubject && isMobile" class="px-3 pt-3">
+          <div
+            v-if="selectedSubject && isMobile"
+            class="px-3 pt-3"
+            :class="{ 'pb-3': !filtersOpen }"
+          >
             <Button
               icon="pi pi-filter"
               label="篩選"
@@ -179,7 +183,7 @@
             <ProgressSpinner class="app-progress-spinner" :strokeWidth="8" aria-label="載入中" />
           </div>
 
-          <div v-else>
+          <div v-else class="archive-list">
             <div v-if="selectedSubject">
               <!-- lazy: only expanded years are rendered; courses can have 15+ years -->
               <Accordion
@@ -187,7 +191,6 @@
                 multiple
                 lazy
                 class="max-w-[calc(100%-2rem)] mx-auto"
-                :class="{ 'mt-3': isMobile && !filtersOpen }"
               >
                 <AccordionPanel
                   v-for="group in groupedArchives"
@@ -1567,6 +1570,14 @@ const mobileMenuItems = computed(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+
+/* Only the list scrolls: the course, its filters and the download bar stay in view.
+   On a very low screen the list keeps a usable height and the page scrolls instead */
+.archive-list {
+  flex: 1 0 12rem;
+  height: 0;
+  overflow-y: auto;
 }
 
 .subject-header {
