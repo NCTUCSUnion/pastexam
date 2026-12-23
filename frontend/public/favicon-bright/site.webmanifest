@@ -1,6 +1,10 @@
 {
-  "name": "NYCU CS Past Exam",
-  "short_name": "past-exam",
+  "id": "/",
+  "name": "交大資工考古題系統",
+  "short_name": "考古題",
+  "lang": "zh-TW",
+  "start_url": "/",
+  "scope": "/",
   "icons": [
     {
       "src": "/favicon-bright/android-chrome-192x192.png",

@@ -34,6 +34,8 @@ const config: PlaywrightTestConfig = {
   outputDir: './playwright-results/',
   use: {
     baseURL,
+    // In WebKit, requests of a page with a service worker skip the tests' fake answers
+    serviceWorkers: 'block',
     trace: env.CI ? 'retain-on-failure' : 'on',
     screenshot: env.CI ? 'only-on-failure' : 'on',
   },

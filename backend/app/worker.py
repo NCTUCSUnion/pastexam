@@ -17,9 +17,20 @@ from sqlalchemy import delete, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.api.services.notifications import shown_now
 from app.core.config import settings
 from app.db.init_db import engine
-from app.models.models import Archive, ArchiveAttachment
+from app.models.models import (
+    Archive,
+    ArchiveAttachment,
+    Course,
+    CourseSubscription,
+    Notification,
+    PushSubscription,
+    PushType,
+    ReviewItem,
+    User,
+)
 from app.utils.archive_processing import (
     COMPRESSING,
     READING_TEXT,
@@ -28,6 +39,7 @@ from app.utils.archive_processing import (
 )
 from app.utils.pdf_processing import run_step
 from app.utils.pdf_safety import SAFE, check_pdf
+from app.utils.push import PushDeviceAddress, PushMessage, send_push
 from app.utils.storage import SIGNED_URL_LIFETIME, get_storage_client
 
 logger = logging.getLogger(__name__)
@@ -202,6 +214,108 @@ async def remove_unused_attachments_task(_ctx) -> None:
         await remove_object_task(_ctx, object_name)
 
 
+async def _push(push_type: PushType, message: PushMessage, *conditions) -> None:
+    """Send a message to the devices that want its type and meet the conditions."""
+    async with AsyncSession(engine) as db:
+        rows = await db.execute(
+            select(
+                PushSubscription.id,
+                PushSubscription.endpoint,
+                PushSubscription.p256dh,
+                PushSubscription.auth,
+            )
+            .join(User, User.id == PushSubscription.user_id)
+            .where(
+                User.deleted_at.is_(None),
+                PushSubscription.muted_types.any(push_type.value).is_(False),
+                *conditions,
+            )
+        )
+        devices = [PushDeviceAddress(*row) for row in rows]
+    gone = await send_push(devices, message)
+    if gone:
+        async with AsyncSession(engine) as db:
+            await db.execute(
+                delete(PushSubscription).where(PushSubscription.id.in_(gone))
+            )
+            await db.commit()
+
+
+async def push_announcements_task(_ctx) -> None:
+    """Push the announcements users can see since the last time this ran."""
+    async with AsyncSession(engine) as db:
+        # Marked before sending, so none is ever sent twice. Also marked while push is
+        # disabled: enabling it must not send all the old ones.
+        announcements = (
+            await db.execute(
+                update(Notification)
+                .where(Notification.pushed_at.is_(None), shown_now())
+                .values(pushed_at=datetime.now(UTC))
+                .returning(Notification.id, Notification.title)
+                .execution_options(synchronize_session=False)
+            )
+        ).all()
+        await db.commit()
+    for announcement_id, title in announcements:
+        await _push(
+            PushType.ANNOUNCEMENT,
+            PushMessage(
+                title="系統公告",
+                body=title,
+                url="/archive?notifications=open",
+                tag=f"announcement-{announcement_id}",
+            ),
+        )
+
+
+async def push_exam_task(_ctx, archive_id: int) -> None:
+    """Push a new exam to the users who subscribed to its course, but its uploader."""
+    async with AsyncSession(engine) as db:
+        row = (
+            await db.execute(
+                select(Archive, Course.name)
+                .join(Course, Course.id == Archive.course_id)
+                .where(Archive.id == archive_id, Archive.deleted_at.is_(None))
+            )
+        ).one_or_none()
+    if row is None:
+        return
+    archive, course_name = row
+    subscribers = select(CourseSubscription.user_id).where(
+        CourseSubscription.course_id == archive.course_id,
+        CourseSubscription.user_id.is_distinct_from(archive.uploader_id),
+    )
+    await _push(
+        PushType.COURSE_EXAM,
+        PushMessage(
+            title=course_name,
+            body=f"新考古題：{archive.academic_year} {archive.professor} {archive.name}",
+            url=f"/archive?course={archive.course_id}&archive={archive.id}",
+            # The newest of several uploads replaces the others
+            tag=f"course-{archive.course_id}",
+        ),
+        PushSubscription.user_id.in_(subscribers),
+    )
+
+
+async def push_report_result_task(_ctx, item_id: int) -> None:
+    """Tell a user that their report was handled."""
+    async with AsyncSession(engine) as db:
+        item = await db.get(ReviewItem, item_id)
+    if item is None or item.reporter_id is None:
+        return
+    await _push(
+        PushType.REPORT_RESULT,
+        PushMessage(
+            title="回報已處理",
+            body=item.title,
+            url="/archive?reports=open",
+            tag=f"report-{item.id}",
+        ),
+        PushSubscription.user_id == item.reporter_id,
+    )
+
+
 class WorkerSettings:
     """ARQ worker settings"""
 
@@ -209,9 +323,12 @@ class WorkerSettings:
     functions: ClassVar[list] = [
         func(process_archive_task, keep_result=0, timeout=20 * 60),
         remove_object_task,
+        func(push_announcements_task, keep_result=0, timeout=10 * 60),
+        func(push_exam_task, keep_result=0, timeout=10 * 60),
+        func(push_report_result_task, keep_result=0, timeout=10 * 60),
     ]
-    # Uploads start their job themselves. This picks up what a restart interrupted.
     cron_jobs: ClassVar[list] = [
+        # Uploads start their job themselves. This picks up what a restart interrupted.
         cron(
             process_archive_task,
             minute=set(range(0, 60, 5)),
@@ -227,6 +344,8 @@ class WorkerSettings:
             keep_result=0,
             timeout=20 * 60,
         ),
+        # Every minute, for announcements that start later
+        cron(push_announcements_task, keep_result=0, timeout=10 * 60),
     ]
 
     # The cron job above picks up what an interrupted job left, so ARQ need not

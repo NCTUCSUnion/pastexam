@@ -8,6 +8,7 @@ import './styles/primeflex-legacy.css'
 import App from './App.vue'
 import router from './router'
 import { keepSessionAlive } from './utils/session'
+import { registerServiceWorker } from './utils/webPush'
 import ToastService from 'primevue/toastservice'
 import ConfirmationService from 'primevue/confirmationservice'
 
@@ -45,3 +46,4 @@ app.use(ConfirmationService)
 
 app.mount('#app')
 keepSessionAlive()
+registerServiceWorker({ onOpen: (url) => router.push(url) })

@@ -1,0 +1,83 @@
+import { reactive } from 'vue'
+import { pushService } from '../api'
+import { PUSH_TYPES } from '../constants/push'
+import { getPushSubscription, isSubscribedWith, subscribeBrowser } from './webPush'
+
+const initialState = () => ({
+  loaded: false,
+  // null while the server has push notifications disabled
+  publicKey: null,
+  // { [type]: Boolean } of this device, null when it gets no notifications
+  preferences: null,
+  // The courses the user subscribed to: { id, name }
+  courses: [],
+})
+
+const state = reactive(initialState())
+// Bumped on logout, so an answer for the previous user is dropped
+let generation = 0
+
+async function load() {
+  const requested = generation
+  const subscription = await getPushSubscription()
+  const { data } = await pushService.getState(subscription?.endpoint ?? null)
+  if (requested !== generation) return
+  Object.assign(state, {
+    loaded: true,
+    publicKey: data.public_key,
+    preferences: isSubscribedWith(subscription, data.public_key) ? data.preferences : null,
+    courses: data.courses,
+  })
+}
+
+function reset() {
+  generation += 1
+  Object.assign(state, initialState())
+}
+
+// Every type is on until it is turned off
+function preferencesOrDefault() {
+  return { ...Object.fromEntries(PUSH_TYPES.map(({ key }) => [key, true])), ...state.preferences }
+}
+
+// The permission has to be granted already
+async function enableDevice(preferences = preferencesOrDefault()) {
+  const subscription = await subscribeBrowser(state.publicKey)
+  await pushService.saveDevice(subscription.toJSON(), preferences)
+  state.preferences = { ...preferences }
+}
+
+async function disableDevice() {
+  const subscription = await getPushSubscription()
+  if (subscription) {
+    await pushService.removeDevice(subscription.endpoint)
+    await subscription.unsubscribe()
+  }
+  state.preferences = null
+}
+
+const isCourseSubscribed = (courseId) => state.courses.some(({ id }) => id === courseId)
+
+async function subscribeCourse(course) {
+  await pushService.subscribeCourse(course.id)
+  if (!isCourseSubscribed(course.id)) state.courses = [...state.courses, course]
+}
+
+async function unsubscribeCourse(courseId) {
+  await pushService.unsubscribeCourse(courseId)
+  state.courses = state.courses.filter(({ id }) => id !== courseId)
+}
+
+export function usePush() {
+  return {
+    state,
+    load,
+    reset,
+    preferencesOrDefault,
+    enableDevice,
+    disableDevice,
+    isCourseSubscribed,
+    subscribeCourse,
+    unsubscribeCourse,
+  }
+}

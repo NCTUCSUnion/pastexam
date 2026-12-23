@@ -3,6 +3,8 @@ import { getIssueContext } from '@/utils/issueContext.js'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref, nextTick } from 'vue'
 import ArchiveView from '@/views/Archive.vue'
+import { keepSharedArchive } from '@/utils/sharedArchive'
+import { usePush } from '@/utils/usePush'
 
 const trackEventMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn())
@@ -74,6 +76,24 @@ const updatedArchives = baseArchives.map((archive, index) => ({
   download_count: archive.download_count + index + 1,
 }))
 
+const pushServiceMock = vi.hoisted(() => ({
+  getState: vi.fn(),
+  saveDevice: vi.fn(),
+  subscribeCourse: vi.fn(),
+  unsubscribeCourse: vi.fn(),
+}))
+const requestPushPermissionMock = vi.hoisted(() => vi.fn())
+const pushSubscriptionMock = vi.hoisted(() => ({
+  endpoint: 'https://fcm.googleapis.com/abc',
+  toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/abc', keys: {} }),
+}))
+vi.mock('@/utils/webPush', () => ({
+  getPushSubscription: async () => pushSubscriptionMock,
+  isSubscribedWith: () => true,
+  requestPushPermission: requestPushPermissionMock,
+  subscribeBrowser: async () => pushSubscriptionMock,
+}))
+
 vi.mock('primevue/usetoast', () => ({
   useToast: () => ({ add: toastAddMock }),
 }))
@@ -93,6 +113,7 @@ vi.mock('@/api', () => ({
     deleteArchive: deleteArchiveMock,
     updateArchive: updateArchiveMock,
   },
+  pushService: pushServiceMock,
 }))
 
 const downloadAsZipMock = vi.hoisted(() => vi.fn())
@@ -182,6 +203,10 @@ describe('ArchiveView', () => {
     trackEventMock.mockReset()
     isUnauthorizedErrorMock.mockReturnValue(false)
     listCoursesMock.mockResolvedValue({ data: sampleCourses })
+    usePush().reset()
+    pushServiceMock.getState.mockResolvedValue({
+      data: { public_key: null, preferences: null, courses: [] },
+    })
     getCourseArchivesMock.mockReset()
     peekCourseArchivesMock.mockReset()
     peekCourseArchivesMock.mockReturnValue(null)
@@ -870,6 +895,111 @@ describe('ArchiveView', () => {
       expect(wrapper.vm.selectedArchive.id).toBe('a2')
       expect(sessionStorage.getItem('shared-archive')).toBeNull()
       wrapper.unmount()
+    })
+
+    it('opens an exam whose notification is clicked while the page is open', async () => {
+      listCoursesMock.mockResolvedValue({
+        data: { ...sampleCourses, junior: [{ id: 7, name: 'Physics' }] },
+      })
+      const wrapper = mountView()
+      await flushPromises()
+      const { vm } = wrapper
+      vm.filters.year = '1999'
+      getCourseArchivesMock.mockReset()
+      getCourseArchivesMock.mockResolvedValue({ data: [{ ...baseArchives[0], id: 70 }] })
+
+      keepSharedArchive({ course: '7', archive: '70' })
+      await flushPromises()
+
+      expect(vm.selectedSubject).toBe('Physics')
+      expect(vm.filters.year).toBe('')
+      expect(vm.showPreview).toBe(true)
+      expect(vm.selectedArchive.id).toBe(70)
+      expect(sessionStorage.getItem('shared-archive')).toBeNull()
+      wrapper.unmount()
+    })
+
+    describe('course subscription', () => {
+      const button = (wrapper) => wrapper.find('[aria-pressed]')
+
+      async function openCourse(pushState) {
+        pushServiceMock.getState.mockResolvedValue({
+          data: { public_key: 'key', preferences: null, courses: [], ...pushState },
+        })
+        const wrapper = mountView()
+        await flushPromises()
+        wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+        await flushPromises()
+        return wrapper
+      }
+
+      it('subscribes, turns notifications on, and unsubscribes', async () => {
+        requestPushPermissionMock.mockResolvedValue('granted')
+        const wrapper = await openCourse()
+        expect(button(wrapper).attributes('label')).toBe('訂閱')
+
+        await button(wrapper).trigger('click')
+        await flushPromises()
+        expect(pushServiceMock.subscribeCourse).toHaveBeenCalledWith('c1')
+        expect(pushServiceMock.saveDevice).toHaveBeenCalledWith(pushSubscriptionMock.toJSON(), {
+          announcement: true,
+          course_exam: true,
+          report_result: true,
+        })
+        expect(button(wrapper).attributes('label')).toBe('已訂閱')
+        expect(toastAddMock).not.toHaveBeenCalled()
+
+        await button(wrapper).trigger('click')
+        await flushPromises()
+        expect(pushServiceMock.unsubscribeCourse).toHaveBeenCalledWith('c1')
+        expect(button(wrapper).attributes('label')).toBe('訂閱')
+        // Only asked for by the first click
+        expect(requestPushPermissionMock).toHaveBeenCalledTimes(1)
+        wrapper.unmount()
+      })
+
+      it('does not ask on a device that has notifications', async () => {
+        const wrapper = await openCourse({ preferences: { announcement: true } })
+        await button(wrapper).trigger('click')
+        await flushPromises()
+        expect(pushServiceMock.subscribeCourse).toHaveBeenCalledWith('c1')
+        expect(requestPushPermissionMock).not.toHaveBeenCalled()
+        wrapper.unmount()
+      })
+
+      it.each(['denied', 'default', 'unsupported'])(
+        'stays subscribed and says so when the permission is %s',
+        async (permission) => {
+          requestPushPermissionMock.mockResolvedValue(permission)
+          const wrapper = await openCourse()
+          await button(wrapper).trigger('click')
+          await flushPromises()
+          expect(button(wrapper).attributes('label')).toBe('已訂閱')
+          expect(pushServiceMock.saveDevice).not.toHaveBeenCalled()
+          expect(toastAddMock).toHaveBeenCalledWith(
+            expect.objectContaining({ detail: expect.stringContaining('通知設定') })
+          )
+          wrapper.unmount()
+        }
+      )
+
+      it('stays as it was when the server cannot be reached', async () => {
+        requestPushPermissionMock.mockResolvedValue('granted')
+        pushServiceMock.subscribeCourse.mockRejectedValueOnce(new Error('offline'))
+        const wrapper = await openCourse()
+        await button(wrapper).trigger('click')
+        await flushPromises()
+        expect(button(wrapper).attributes('label')).toBe('訂閱')
+        expect(pushServiceMock.saveDevice).not.toHaveBeenCalled()
+        expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '訂閱失敗' }))
+        wrapper.unmount()
+      })
+
+      it('is not offered while push notifications are disabled', async () => {
+        const wrapper = await openCourse({ public_key: null })
+        expect(button(wrapper).exists()).toBe(false)
+        wrapper.unmount()
+      })
     })
 
     it('says so when the shared exam is gone', async () => {

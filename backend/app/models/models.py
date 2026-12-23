@@ -4,7 +4,16 @@ from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from pydantic import Field as PydanticField
-from sqlalchemy import Column, DateTime, Index, String, Text, text
+from sqlalchemy import (
+    ARRAY,
+    Column,
+    DateTime,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Relationship, SQLModel
 
@@ -29,6 +38,14 @@ class ArchiveType(str, PyEnum):
 class NotificationSeverity(str, PyEnum):
     INFO = "info"
     DANGER = "danger"
+
+
+class PushType(str, PyEnum):
+    """What a device can be notified of. A new type is on for existing devices."""
+
+    ANNOUNCEMENT = "announcement"
+    COURSE_EXAM = "course_exam"
+    REPORT_RESULT = "report_result"
 
 
 class User(SQLModel, table=True):
@@ -207,6 +224,49 @@ class Notification(SQLModel, table=True):
         )
     )
     updated_at: datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            default=lambda: datetime.now(UTC),
+            nullable=False,
+        )
+    )
+    # When the worker sent it to the devices; empty while that is still to be done
+    pushed_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+
+
+class PushSubscription(SQLModel, table=True):
+    """A browser that receives notifications, for the user who last enabled them."""
+
+    __tablename__ = "push_subscriptions"
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True, ondelete="CASCADE")
+    # Whoever knows the endpoint and keys can address the device: never log or show them
+    endpoint: str = Field(unique=True)
+    p256dh: str
+    auth: str
+    # PushType values that are turned off
+    muted_types: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(ARRAY(String), nullable=False, server_default="{}"),
+    )
+    created_at: datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            default=lambda: datetime.now(UTC),
+            nullable=False,
+        )
+    )
+
+
+class CourseSubscription(SQLModel, table=True):
+    __tablename__ = "course_subscriptions"
+    __table_args__ = (UniqueConstraint("user_id", "course_id"),)
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", ondelete="CASCADE")
+    course_id: int = Field(foreign_key="courses.id", index=True, ondelete="CASCADE")
+    created_at: datetime = Field(
         sa_column=Column(
             DateTime(timezone=True),
             default=lambda: datetime.now(UTC),
@@ -577,3 +637,42 @@ class CourseRead(BaseModel):
     category: CourseCategory
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# Browsers' endpoints have a few hundred characters
+MAX_ENDPOINT_LENGTH = 2048
+
+
+class PushStateRequest(BaseModel):
+    # Of the browser that asks, if it has one
+    endpoint: str | None = PydanticField(default=None, max_length=MAX_ENDPOINT_LENGTH)
+
+
+class PushState(BaseModel):
+    # Browsers subscribe with this key; null while push notifications are disabled
+    public_key: str | None
+    # Of the browser that asks; null when it gets no notifications for this user
+    preferences: dict[PushType, bool] | None
+    courses: list[CourseInfo]
+
+
+class PushKeys(BaseModel):
+    p256dh: str = PydanticField(max_length=200)
+    auth: str = PydanticField(max_length=100)
+
+
+class PushDeviceSave(BaseModel):
+    endpoint: str = PydanticField(max_length=MAX_ENDPOINT_LENGTH)
+    keys: PushKeys
+    # Types left out are on
+    preferences: dict[PushType, bool] = {}
+
+
+class PushDevice(BaseModel):
+    endpoint: str = PydanticField(max_length=MAX_ENDPOINT_LENGTH)
+
+
+class LogoutRequest(BaseModel):
+    # Of the browser that logs out, if it receives notifications. Any length: refusing
+    # it would leave the user logged in.
+    push_endpoint: str | None = None

@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import and_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -13,6 +14,7 @@ from app.models.models import (
     UserRoles,
 )
 from app.utils.auth import require_admin
+from app.utils.push import queue_push
 
 router = APIRouter()
 
@@ -29,13 +31,14 @@ def _check_time_window(starts_at: datetime | None, ends_at: datetime | None) -> 
         )
 
 
-def _apply_time_filters(statement):
+def shown_now():
+    """The condition for a notification users see right now."""
     now = datetime.now(UTC)
-    return (
-        statement.where(Notification.deleted_at.is_(None))
-        .where(Notification.is_active.is_(True))
-        .where((Notification.starts_at.is_(None)) | (Notification.starts_at <= now))
-        .where((Notification.ends_at.is_(None)) | (Notification.ends_at >= now))
+    return and_(
+        Notification.deleted_at.is_(None),
+        Notification.is_active.is_(True),
+        Notification.starts_at.is_(None) | (Notification.starts_at <= now),
+        Notification.ends_at.is_(None) | (Notification.ends_at >= now),
     )
 
 
@@ -45,8 +48,9 @@ def _apply_time_filters(statement):
 async def list_public_notifications(
     db: AsyncSession = Depends(get_session),
 ):
-    query = select(Notification).order_by(Notification.updated_at.desc())
-    query = _apply_time_filters(query)
+    query = (
+        select(Notification).where(shown_now()).order_by(Notification.updated_at.desc())
+    )
     result = await db.execute(query)
     notifications = result.scalars().all()
     return [
@@ -90,6 +94,7 @@ async def create_notification(
     db.add(notification)
     await db.commit()
     await db.refresh(notification)
+    await queue_push("push_announcements_task")
     return NotificationRead.model_validate(notification)
 
 
@@ -101,15 +106,16 @@ async def update_notification(
     current_user: UserRoles = Depends(require_admin),
 ):
     result = await db.execute(
-        select(Notification).where(
+        select(Notification, shown_now()).where(
             Notification.id == notification_id, Notification.deleted_at.is_(None)
         )
     )
-    notification = result.scalar_one_or_none()
-    if not notification:
+    row = result.one_or_none()
+    if not row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found"
         )
+    notification, was_shown = row
 
     update_data = notification_data.model_dump(exclude_unset=True)
     _check_time_window(
@@ -120,10 +126,14 @@ async def update_notification(
         setattr(notification, field, value)
 
     notification.updated_at = datetime.now(UTC)
+    if not was_shown:
+        # Publishing it again is news; editing it while users see it is not
+        notification.pushed_at = None
 
     db.add(notification)
     await db.commit()
     await db.refresh(notification)
+    await queue_push("push_announcements_task")
     return NotificationRead.model_validate(notification)
 
 

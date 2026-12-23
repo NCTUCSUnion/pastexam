@@ -157,6 +157,11 @@ import MyReports from './MyReports.vue'
 
 const visible = defineModel('visible', { type: Boolean, default: false })
 
+const props = defineProps({
+  // 'new' or 'mine'
+  initialTab: { type: String, default: 'new' },
+})
+
 const ISSUE_TYPES = [{ label: '考古題缺失', value: MISSING_ARCHIVE }, ...SITE_ISSUE_KINDS]
 
 const route = useRoute()
@@ -191,7 +196,7 @@ watch(
   visible,
   (open) => {
     if (!open) return
-    tab.value = 'new'
+    tab.value = props.initialTab
     form.value = emptyForm()
     page = describePage()
   },
