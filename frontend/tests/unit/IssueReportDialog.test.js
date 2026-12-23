@@ -51,8 +51,11 @@ describe('IssueReportDialog', () => {
   it('goes to the reports when a notification about one is clicked while it is open', async () => {
     const wrapper = mountIt(IssueReportDialog, { tab: 'new' })
     expect(getMyReports).not.toHaveBeenCalled()
-    await wrapper.setProps({ tab: 'mine' })
+    await wrapper.setProps({ tab: 'mine', openCount: 1 })
     expect(getMyReports).toHaveBeenCalledTimes(1)
+    // Another one was handled while the reports are shown
+    await wrapper.setProps({ openCount: 2 })
+    expect(getMyReports).toHaveBeenCalledTimes(2)
   })
 
   it('sends a site issue with the page it is about, then shows the reports', async () => {
@@ -150,6 +153,15 @@ describe('MyReports', () => {
 })
 
 describe('ReportArchiveDialog', () => {
+  it('stays with its exam when the page opens another one', async () => {
+    const wrapper = mountIt(ReportArchiveDialog, { archiveId: 9, archiveTitle: '作業系統 2024' })
+    await wrapper.setProps({ archiveId: null, archiveTitle: '演算法' })
+    expect(wrapper.text()).toContain('作業系統 2024')
+    await wrapper.findAll('input')[0].setValue('incomplete')
+    await button(wrapper, '送出').trigger('click')
+    expect(createReport).toHaveBeenCalledWith(expect.objectContaining({ archive_id: 9 }))
+  })
+
   it('needs a reason, and an explanation for "other"', async () => {
     const wrapper = mountIt(ReportArchiveDialog, {
       archiveId: 9,

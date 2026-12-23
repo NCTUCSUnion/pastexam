@@ -22,7 +22,7 @@
     </Tabs>
     <!-- Only this part scrolls; tabs and buttons stay in view -->
     <div class="report-body" :class="{ 'is-list': tab === 'mine' }">
-      <MyReports v-if="tab === 'mine'" />
+      <MyReports v-if="tab === 'mine'" :key="openCount" />
       <template v-else>
         <div class="field">
           <label for="issue-type" class="font-semibold">問題類型</label>
@@ -158,6 +158,11 @@ const visible = defineModel('visible', { type: Boolean, default: false })
 
 // 'new' or 'mine'
 const tab = defineModel('tab', { type: String, default: 'new' })
+
+defineProps({
+  // Grows each time the dialog is asked for, also while it is open: the reports load again
+  openCount: { type: Number, default: 0 },
+})
 
 const ISSUE_TYPES = [{ label: '考古題缺失', value: MISSING_ARCHIVE }, ...SITE_ISSUE_KINDS]
 

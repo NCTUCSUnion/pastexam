@@ -1128,13 +1128,13 @@ function setArchives(list) {
     }))
 }
 
-// `pendingRequest` lets a request already started for this course be used instead of a new one
 // The latest years of another course open, whichever were open before
 function showListOf(courseId) {
   if (archivesCourseId !== courseId) shouldResetPanels.value = true
   archivesCourseId = courseId
 }
 
+// `pendingRequest` lets a request already started for this course be used instead of a new one
 async function fetchArchives(pendingRequest = null) {
   const requestId = ++archivesRequestSeq
   archivesInFlight = true
