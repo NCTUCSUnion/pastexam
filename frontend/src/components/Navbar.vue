@@ -148,13 +148,6 @@
       @cancel="closeIssueReportDialog"
       @submit="submitIssueReport"
     />
-
-    <GenerateAIExamModal
-      v-if="aiExamDialogMounted"
-      :visible="aiExamDialogVisible"
-      @update:visible="aiExamDialogVisible = $event"
-      :coursesList="coursesList"
-    />
   </div>
 </template>
 
@@ -168,7 +161,6 @@ import { authService, courseService, userService } from '../api'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { notifyError } from '../utils/notifyError'
 import { useNotifications } from '../utils/useNotifications'
 import { getIssueContext } from '../utils/issueContext'
 import { STORAGE_KEYS, removeLocalItem, getLocalJson, getLocalItem } from '../utils/storage'
@@ -176,7 +168,6 @@ import { STORAGE_KEYS, removeLocalItem, getLocalJson, getLocalItem } from '../ut
 export default {
   name: 'AppNavbar',
   components: {
-    GenerateAIExamModal: defineAsyncComponent(() => import('./GenerateAIExamModal.vue')),
     NotificationModal: defineAsyncComponent(() => import('./NotificationModal.vue')),
     NotificationCenterModal: defineAsyncComponent(() => import('./NotificationCenterModal.vue')),
     LoginDialog: defineAsyncComponent(() => import('./LoginDialog.vue')),
@@ -211,10 +202,7 @@ export default {
         { label: 'UI/UX 問題', value: 'ui-ux' },
         { label: '其他問題', value: 'question' },
       ],
-      aiExamDialogVisible: false,
-      aiExamDialogMounted: false,
       notificationCenterMounted: false,
-      coursesList: null,
     }
   },
   setup() {
@@ -264,12 +252,6 @@ export default {
       immediate: true,
       handler(value) {
         if (value) this.issueReportMounted = true
-      },
-    },
-    aiExamDialogVisible: {
-      immediate: true,
-      handler(value) {
-        if (value) this.aiExamDialogMounted = true
       },
     },
     'notificationStore.state.centerVisible': {
@@ -459,7 +441,6 @@ export default {
       removeToken()
       removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
       removeLocalItem(STORAGE_KEYS.local.ADMIN_CURRENT_TAB)
-      removeLocalItem(STORAGE_KEYS.local.AI_EXAM_CURRENT_TASK)
       this.isAuthenticated = false
       this.userData = null
 
@@ -491,26 +472,6 @@ export default {
         title: '',
         description: '',
         contact: '',
-      }
-    },
-
-    async openAIExamDialog() {
-      this.aiExamDialogVisible = true
-      try {
-        // Shared with the archive page, so usually already loaded; an old copy is
-        // shown at once and replaced when the newer one arrives
-        const { data } = await courseService.listCourses({
-          onRefresh: (response) => {
-            this.coursesList = response.data
-          },
-        })
-        this.coursesList = data
-      } catch (error) {
-        notifyError(this.toast, error, {
-          log: 'Failed to load courses:',
-          summary: '載入失敗',
-          detail: '無法載入課程列表',
-        })
       }
     },
 
@@ -737,11 +698,6 @@ export default {
       }
 
       const items = [
-        {
-          label: 'AI 模擬試題',
-          icon: 'pi pi-sparkles',
-          command: () => this.invokeMenuAction(() => this.openAIExamDialog()),
-        },
         {
           label: '公告中心',
           icon: 'pi pi-bell',

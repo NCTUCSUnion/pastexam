@@ -5,7 +5,6 @@ import logging
 import threading
 from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
@@ -638,46 +637,3 @@ async def test_reading_a_discussion_ends_with_the_login(
         url = await open_url(renewed.json()["access_token"])
         with ws_client.websocket_connect(url) as ws:
             assert ws.receive_json()["type"] == "history"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("ending", ["logout", "expiry"])
-async def test_following_an_ai_task_ends_with_the_login(make_user, monkeypatch, ending):
-    from app.api.services import ai_exam
-
-    user = await make_user()
-    access, cookie = await _login(user)
-    login = {**_claims(access), "token": access}
-    if ending == "logout":
-        await _post("/auth/logout", cookie=cookie)
-    else:
-        login["exp"] = datetime.now(UTC).timestamp() - 1
-
-    class FakeQueue:
-        async def get(self, _key):
-            return json.dumps({"user_id": user.id}).encode()
-
-    class RunningJob:
-        def __init__(self, *_args):
-            pass
-
-        async def status(self):
-            return ai_exam.JobStatus.in_progress
-
-    async def get_redis_pool():
-        return FakeQueue()
-
-    closed = []
-
-    async def send_json(_data):
-        pass
-
-    async def close(code):
-        closed.append(code)
-
-    monkeypatch.setattr("app.worker.get_redis_pool", get_redis_pool)
-    monkeypatch.setattr(ai_exam, "Job", RunningJob)
-    await ai_exam._stream_task_status(
-        SimpleNamespace(send_json=send_json, close=close), "task", login
-    )
-    assert closed == [4401]

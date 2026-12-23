@@ -535,9 +535,9 @@ async def create_ws_ticket(
     token: str = Depends(get_current_token),
 ):
     """
-    A one-time ticket to open a WebSocket (`discussion:<archive_id>` or
-    `task:<task_id>`), for connections that did not get one with an earlier
-    response, e.g. reconnects. The socket itself checks access to what it opens.
+    A one-time ticket to open a WebSocket (`discussion:<archive_id>`), for
+    connections that did not get one with an earlier response, e.g. reconnects.
+    The socket itself checks access to what it opens.
     """
     if not is_ws_ticket_purpose(body.purpose):
         raise HTTPException(

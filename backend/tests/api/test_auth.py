@@ -544,14 +544,14 @@ async def test_ws_ticket_for_reconnects(client, make_user):
     try:
         response = await client.post(
             "/auth/ws-ticket",
-            json={"purpose": "task:0f3a9c"},
+            json={"purpose": "discussion:42"},
             headers={"Authorization": "Bearer token-123"},
         )
         assert response.status_code == 200
         stored = await get_redis().get(f"ws_ticket:{response.json()['ticket']}")
         assert json.loads(stored) == {
             "uid": user.id,
-            "purpose": "task:0f3a9c",
+            "purpose": "discussion:42",
             "token": "token-123",
         }
 
@@ -566,5 +566,5 @@ async def test_ws_ticket_for_reconnects(client, make_user):
         app.dependency_overrides.pop(get_current_user, None)
 
     # Signed-in users only
-    anonymous = await client.post("/auth/ws-ticket", json={"purpose": "task:1"})
+    anonymous = await client.post("/auth/ws-ticket", json={"purpose": "discussion:1"})
     assert anonymous.status_code in (401, 403)

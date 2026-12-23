@@ -35,7 +35,7 @@ async def test_a_ticket_opens_one_socket_for_its_purpose():
 
 @pytest.mark.asyncio
 async def test_tickets_expire_within_a_minute():
-    ticket = await auth_ws.issue_ws_ticket(_token(), 7, "task:abc123")
+    ticket = await auth_ws.issue_ws_ticket(_token(), 7, "discussion:12")
 
     ttl = await get_redis().ttl(f"ws_ticket:{ticket}")
     assert 0 < ttl <= 60
@@ -72,7 +72,6 @@ async def test_sockets_without_a_valid_ticket_are_refused():
 
 def test_ticket_purposes_are_checked():
     assert auth_ws.is_ws_ticket_purpose("discussion:12")
-    assert auth_ws.is_ws_ticket_purpose("task:0f3a9c")
     assert not auth_ws.is_ws_ticket_purpose("discussion:abc")
     assert not auth_ws.is_ws_ticket_purpose("admin")
-    assert not auth_ws.is_ws_ticket_purpose("task:../x")
+    assert not auth_ws.is_ws_ticket_purpose("discussion:12/x")

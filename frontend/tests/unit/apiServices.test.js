@@ -3,7 +3,6 @@ import { courseService } from '@/api/services/courses.js'
 import { archiveService } from '@/api/services/archives.js'
 import { notificationService } from '@/api/services/notifications.js'
 import { authService } from '@/api/services/auth.js'
-import { aiExamService } from '@/api/services/aiExam.js'
 import { memeService } from '@/api/services/meme.js'
 import { statisticsService } from '@/api/services/statistics.js'
 import { discussionService } from '@/api/services/discussion.js'
@@ -138,62 +137,6 @@ describe('API service wrappers', () => {
     )
     await expect(authService.logout()).resolves.toBeUndefined()
     expect(postMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('ai exam service proxies', async () => {
-    const params = { archive_ids: ['a1'], prompt: 'test', temperature: 0.9 }
-    const taskId = 'task-1'
-    const originalWebSocket = globalThis.WebSocket
-    const webSocketMock = vi.fn(function WebSocket(url) {
-      return { url }
-    })
-    globalThis.WebSocket = webSocketMock
-    postMock.mockImplementation((url) =>
-      Promise.resolve(
-        url === '/auth/ws-ticket'
-          ? { data: { ticket: 'fresh-ticket' } }
-          : { data: { task_id: taskId, ws_ticket: 'submit-ticket' } }
-      )
-    )
-
-    await aiExamService.generateMockExam(params)
-    expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
-      archive_ids: params.archive_ids,
-      prompt: params.prompt,
-      temperature: params.temperature,
-    })
-
-    // The ticket from the submit response opens the socket without another request
-    sessionStorage.setItem('auth-token', 'session-token')
-    const ws = await aiExamService.openTaskStatusWebSocket(taskId)
-    expect(ws.url).toBe(`ws://localhost/ai-exam/ws/task/${taskId}?ticket=submit-ticket`)
-    expect(postMock).not.toHaveBeenCalledWith('/auth/ws-ticket', expect.anything())
-
-    // A reconnect (or a task resumed after a reload) asks for a fresh ticket
-    const again = await aiExamService.openTaskStatusWebSocket(taskId)
-    expect(postMock).toHaveBeenLastCalledWith('/auth/ws-ticket', { purpose: `task:${taskId}` })
-    expect(again.url).toBe(`ws://localhost/ai-exam/ws/task/${taskId}?ticket=fresh-ticket`)
-    // The access token never goes into the URL
-    expect(webSocketMock.mock.calls.every(([url]) => !url.includes('session-token'))).toBe(true)
-    sessionStorage.clear()
-
-    await aiExamService.generateMockExam({ archive_ids: ['a1'] })
-    expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
-      archive_ids: ['a1'],
-      prompt: null,
-      temperature: null,
-    })
-
-    aiExamService.deleteTask(taskId)
-    expect(deleteMock).toHaveBeenCalledWith(`/ai-exam/task/${taskId}`)
-
-    aiExamService.getApiKeyStatus()
-    expect(getMock).toHaveBeenCalledWith('/ai-exam/api-key')
-
-    aiExamService.updateApiKey('secret')
-    expect(putMock).toHaveBeenCalledWith('/ai-exam/api-key', { gemini_api_key: 'secret' })
-
-    globalThis.WebSocket = originalWebSocket
   })
 
   it('meme service proxies', () => {

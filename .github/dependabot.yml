@@ -67,10 +67,6 @@ updates:
         update-types:
           - "minor"
           - "patch"
-    ignore:
-      # marked-katex-extension (latest 5.1.13) supports katex <0.19 only
-      - dependency-name: "katex"
-        versions: [">=0.19.0"]
 
   - package-ecosystem: "docker"
     directory: "/backend"

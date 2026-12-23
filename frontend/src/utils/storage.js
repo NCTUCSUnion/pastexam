@@ -5,7 +5,6 @@ export const STORAGE_KEYS = {
     NOTIFICATION_SEEN: 'notification-seen',
     SELECTED_SUBJECT: 'selected-subject',
     ADMIN_CURRENT_TAB: 'admin-current-tab',
-    AI_EXAM_CURRENT_TASK: 'ai-exam-current-task',
     // Older versions kept a copy of the token here. It is never read, only cleared.
     LEGACY_AUTH_TOKEN: 'auth-token',
     // Id of the user the refresh cookie belongs to. Scripts cannot see the cookie, so
@@ -23,7 +22,6 @@ const LEGACY_KEYS = {
     [STORAGE_KEYS.local.NOTIFICATION_LAST_SEEN]: ['notification_last_seen'],
     [STORAGE_KEYS.local.SELECTED_SUBJECT]: ['selectedSubject'],
     [STORAGE_KEYS.local.ADMIN_CURRENT_TAB]: ['adminCurrentTab'],
-    [STORAGE_KEYS.local.AI_EXAM_CURRENT_TASK]: ['aiExamCurrentTask'],
     [STORAGE_KEYS.local.LEGACY_AUTH_TOKEN]: ['authToken'],
   },
   session: {
