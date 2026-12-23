@@ -13,6 +13,7 @@ const courseServiceMock = vi.hoisted(() => ({
 const archiveServiceMock = vi.hoisted(() => ({
   uploadArchive: vi.fn(),
   getProcessingStatus: vi.fn(),
+  addAttachment: vi.fn(),
 }))
 
 const trackEventMock = vi.hoisted(() => vi.fn())
@@ -338,6 +339,38 @@ describe('UploadArchiveDialog', () => {
     expect(vm.form.category).toBeNull()
     expect(vm.uploadStep).toBe('1')
 
+    wrapper.unmount()
+  })
+
+  it('adds the attachments after the exam and keeps the exam when one fails', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm
+    const uploaded = { archive: { id: 7, file_size: 10 }, course: { id: 'c1' } }
+    archiveServiceMock.uploadArchive.mockResolvedValueOnce({ data: uploaded })
+    archiveServiceMock.getProcessingStatus.mockResolvedValue({ data: { step: 'done' } })
+    archiveServiceMock.addAttachment
+      .mockResolvedValueOnce({ data: { id: 1, name: 'q1.c', size: 5 } })
+      .mockRejectedValueOnce({ response: { status: 503 } })
+    Object.assign(vm.form, {
+      category: 'freshman',
+      academicYear: new Date('2024-01-01'),
+      file: { name: 'midterm.pdf', size: 9, arrayBuffer: async () => new ArrayBuffer(8) },
+      attachments: [
+        { name: 'q1.c', size: 5 },
+        { name: 'q2.c', size: 5 },
+      ],
+    })
+    await vm.handleUpload()
+    await flushPromises()
+
+    expect(archiveServiceMock.addAttachment).toHaveBeenCalledTimes(2)
+    expect(archiveServiceMock.addAttachment.mock.calls[0].slice(0, 2)).toEqual(['c1', 7])
+    expect(wrapper.emitted('upload-success')[0][0].archive.attachments).toEqual([
+      { id: 1, name: 'q1.c', size: 5 },
+    ])
+    expect(toastAddMock).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 'warn', detail: 'q2.c：系統忙碌中，請稍後再試' })
+    )
     wrapper.unmount()
   })
 

@@ -137,11 +137,16 @@ const CONFETTI = [
 const props = defineProps({
   step: { type: String, required: true },
   percent: { type: Number, default: 0 },
+  // Instead of the label of the step
+  label: { type: String, default: '' },
   sizeBefore: { type: Number, default: 0 },
   sizeAfter: { type: Number, default: 0 },
 })
 
-const current = computed(() => STATES[props.step])
+const current = computed(() => ({
+  ...STATES[props.step],
+  ...(props.label && { label: props.label }),
+}))
 const stateOf = (index) =>
   index < current.value.index ? 'past' : index === current.value.index ? 'now' : 'next'
 const savedText = computed(() =>

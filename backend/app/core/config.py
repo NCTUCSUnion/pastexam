@@ -55,6 +55,7 @@ class Settings(BaseSettings):
 
     # Rate limits (per user, or per login name for failed logins)
     UPLOAD_LIMIT_PER_HOUR: int = 30
+    ATTACHMENT_LIMIT_PER_HOUR: int = 100
     DISCUSSION_MESSAGE_LIMIT_PER_MINUTE: int = 10
     LOGIN_FAILURE_LIMIT: int = 10
     LOGIN_FAILURE_WINDOW_SECONDS: int = 15 * 60

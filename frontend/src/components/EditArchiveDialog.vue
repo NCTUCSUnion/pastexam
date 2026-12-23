@@ -71,6 +71,8 @@
         <label for="edit-has-answers">附解答</label>
       </div>
 
+      <AttachmentPicker v-model="editForm.attachments" :disabled="editLoading" class="mt-3" />
+
       <Divider class="mt-3" />
 
       <div class="flex align-items-center gap-2">
@@ -116,7 +118,7 @@
         </div>
       </div>
     </div>
-    <div class="flex pt-6 justify-end gap-2.5">
+    <template #footer>
       <Button label="取消" icon="pi pi-times" severity="secondary" @click="closeDialog" />
       <Button
         :label="editForm.shouldTransfer ? '儲存並轉移' : '儲存'"
@@ -126,7 +128,7 @@
         :loading="editLoading"
         :disabled="editForm.shouldTransfer && !hasTransferTarget"
       />
-    </div>
+    </template>
   </Dialog>
 </template>
 
@@ -136,7 +138,9 @@ import { ref, computed, watch } from 'vue'
 import { archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
+import { saveAttachments } from '../utils/attachments'
 import { ARCHIVE_TYPE_OPTIONS } from '../constants/archive'
+import AttachmentPicker from './AttachmentPicker.vue'
 
 // Admin-only, so it is loaded on demand together with its DatePicker and AutoComplete
 const visible = defineModel('visible', { type: Boolean, default: false })
@@ -161,6 +165,7 @@ const emptyForm = () => ({
   type: '',
   hasAnswers: false,
   academicYear: null,
+  attachments: [],
   shouldTransfer: false,
   targetCategory: null,
   targetCourse: null,
@@ -181,6 +186,7 @@ function fillForm(archive) {
     type: archive.type,
     hasAnswers: archive.hasAnswers,
     academicYear: archive.year ? new Date(parseInt(archive.year), 0, 1) : null,
+    attachments: [...(archive.attachments ?? [])],
   }
   availableEditProfessors.value = props.professors
 }
@@ -252,6 +258,15 @@ const handleEdit = async () => {
 
     const { data: saved } = await archiveService.updateArchive(courseId, editForm.value.id, changes)
 
+    // In the course the archive is in now
+    const { attachments, problems } = await saveAttachments(
+      saved.course.id,
+      saved.id,
+      editForm.value.attachments,
+      { saved: saved.attachments }
+    )
+    saved.attachments = attachments
+
     trackEvent(EVENTS.EDIT_ARCHIVE, {
       action: 'submit',
       transferred,
@@ -270,6 +285,14 @@ const handleEdit = async () => {
       detail: successMessage,
       life: 3000,
     })
+    if (problems.length) {
+      toast.add({
+        severity: 'warn',
+        summary: '有附件沒有更新成功',
+        detail: problems.join('；'),
+        life: 8000,
+      })
+    }
   } catch (error) {
     notifyError(toast, error, {
       log: 'Update error:',

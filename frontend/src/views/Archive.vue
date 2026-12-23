@@ -225,6 +225,7 @@
                                 {{ archiveTypeConfig[data.type]?.name || data.type }}
                               </Tag>
                               <Tag v-if="data.hasAnswers" severity="info">附解答</Tag>
+                              <Tag v-if="data.attachments.length" severity="secondary">附件</Tag>
                             </div>
                           </div>
                           <template v-if="!picking">
@@ -293,10 +294,15 @@
                                 </Tag>
                               </td>
                               <td style="width: 15%">{{ data.name }}</td>
-                              <td style="width: 10%">
-                                <Tag :severity="data.hasAnswers ? 'info' : 'secondary'">
-                                  {{ data.hasAnswers ? '附解答' : '僅題目' }}
-                                </Tag>
+                              <td style="width: 15%">
+                                <div class="flex flex-wrap gap-2">
+                                  <Tag :severity="data.hasAnswers ? 'info' : 'secondary'">
+                                    {{ data.hasAnswers ? '附解答' : '僅題目' }}
+                                  </Tag>
+                                  <Tag v-if="data.attachments.length" severity="secondary">
+                                    附件
+                                  </Tag>
+                                </div>
                               </td>
                               <td style="width: 10%">
                                 <span>{{ formatDownloadCount(data.downloadCount) }}</span>
@@ -375,7 +381,7 @@
             </div>
             <Button
               icon="pi pi-download"
-              :label="zipping ? `下載中 ${zipArrived}/${pickedIds.size}` : '下載'"
+              :label="zipping ? `下載中 ${zipArrived}/${zipTotal}` : '下載'"
               severity="success"
               size="small"
               :loading="zipping"
@@ -396,11 +402,13 @@
             :archiveType="selectedArchive?.type || ''"
             :courseName="selectedSubject || ''"
             :professorName="selectedArchive?.professor || ''"
+            :attachments="selectedArchive?.attachments"
             :loading="previewLoading"
             :error="previewError"
             @hide="closePreview"
             @error="handlePreviewError"
             @download="handlePreviewDownload"
+            @download-attachment="downloadAttachment"
           />
 
           <UploadArchiveDialog
@@ -553,7 +561,7 @@ const ARCHIVE_COLUMNS = [
   { label: '教授', width: '10%' },
   { label: '類型', width: '10%' },
   { label: '考試名稱', width: '15%' },
-  { label: '解答', width: '10%' },
+  { label: '解答', width: '15%' },
   { label: '下載次數', width: '10%' },
   { label: '操作', width: '35%' },
 ]
@@ -738,7 +746,9 @@ const groupedArchives = computed(() => {
 const picking = ref(false)
 const pickedIds = ref(new Set())
 const zipping = ref(false)
+// In files, which are more than the archives when some have attachments
 const zipArrived = ref(0)
+const zipTotal = ref(0)
 let zipAbort = null
 
 const visibleIds = computed(() =>
@@ -781,39 +791,46 @@ async function downloadPicked() {
   zipAbort = abort
   zipping.value = true
   zipArrived.value = 0
+  zipTotal.value = picked.length
   try {
     const { data: links } = await archiveService.getArchiveDownloadLinks(
       courseId,
       picked.map((archive) => archive.id)
     )
     if (abort.signal.aborted) return
-    const urls = new Map(links.map((link) => [link.id, link.url]))
-    const found = picked.filter((archive) => urls.has(archive.id))
+    const linksById = new Map(links.map((link) => [link.id, link]))
+    const found = picked.filter((archive) => linksById.has(archive.id))
     found.forEach((archive) => incrementDownloadCount(archive.id))
 
-    const failed = await downloadAsZip(
-      found.map((archive) => ({
-        url: urls.get(archive.id),
-        name: archiveFileName({ ...archive, courseName }),
-      })),
-      `${courseName}_考古題.zip`,
-      {
-        signal: abort.signal,
-        onProgress: (arrived) => {
-          zipArrived.value = arrived
-        },
-      }
-    )
-    const missing = picked.length - found.length + failed.length
+    const files = found.flatMap((archive) => {
+      const { url, attachments = [] } = linksById.get(archive.id)
+      const name = archiveFileName({ ...archive, courseName })
+      const folder = name.replace(/\.pdf$/, '_附件')
+      return [
+        { archiveId: archive.id, url, name },
+        ...attachments.map((file) => ({ archiveId: archive.id, ...file, folder })),
+      ]
+    })
+    zipTotal.value = files.length
+    const failed = await downloadAsZip(files, `${courseName}_考古題.zip`, {
+      signal: abort.signal,
+      onProgress: (arrived) => {
+        zipArrived.value = arrived
+      },
+    })
+    const incomplete = new Set(failed.map((file) => file.archiveId)).size
+    const missing = picked.length - found.length + incomplete
     const saved = picked.length - missing
-    if (!saved) throw new Error('None of the archives could be downloaded')
+    if (failed.length === files.length) {
+      throw new Error('None of the archives could be downloaded')
+    }
 
     trackEvent(EVENTS.DOWNLOAD_ARCHIVES_ZIP, { courseName, count: saved })
     toast.add({
       severity: missing ? 'warn' : 'success',
       summary: missing ? '部分下載失敗' : '下載成功',
       detail: missing
-        ? `已下載 ${saved} 份考古題，另外 ${missing} 份無法下載`
+        ? `已下載 ${saved} 份考古題，另外 ${missing} 份${failed.some((file) => file.folder) ? '的附件不完整' : '無法下載'}`
         : `已下載 ${saved} 份考古題`,
       life: missing ? 5000 : 3000,
     })
@@ -909,6 +926,7 @@ function toListArchive(archive, receivedAt = Date.now()) {
     type: archive.archive_type,
     professor: archive.professor,
     hasAnswers: archive.has_answers,
+    attachments: archive.attachments ?? [],
     subject: selectedSubject.value,
     isMine: archive.is_mine,
     downloadCount: archive.download_count,
@@ -1450,6 +1468,19 @@ function formatDownloadCount(count) {
     return '0'
   }
   return count.toString()
+}
+
+async function downloadAttachment(attachment) {
+  try {
+    const { data } = await archiveService.getAttachmentDownloadUrl(
+      selectedCourse.value,
+      selectedArchive.value.id,
+      attachment.id
+    )
+    startDownload(data.url)
+  } catch (error) {
+    showDownloadError(error)
+  }
 }
 
 async function handlePreviewDownload(onComplete, getPdfBytes) {

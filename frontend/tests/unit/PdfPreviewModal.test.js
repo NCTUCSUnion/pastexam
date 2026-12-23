@@ -134,6 +134,29 @@ describe('PdfPreviewModal', () => {
     wrapper.unmount()
   })
 
+  it('lists the attachments and asks for the one to download', async () => {
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: '' },
+      global: {
+        stubs: {
+          Dialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          ProgressSpinner: stubComponent,
+          Popover: stubComponent,
+          Button: { props: ['label'], template: '<button>{{ label }}</button>' },
+        },
+      },
+    })
+    expect(wrapper.text()).not.toContain('附件')
+
+    const attachment = { id: 1, name: 'midterm.pka', size: 2048 }
+    await wrapper.setProps({ attachments: [attachment] })
+    expect(wrapper.text()).toContain('附件 (1)')
+    expect(wrapper.text()).toContain('2 KB')
+    await wrapper.find('[aria-label="下載 midterm.pka"]').trigger('click')
+    expect(wrapper.emitted('download-attachment')).toEqual([[attachment]])
+    wrapper.unmount()
+  })
+
   it('handles loading lifecycle for pdf task', async () => {
     const wrapper = mount(PdfPreviewModal, {
       props: {

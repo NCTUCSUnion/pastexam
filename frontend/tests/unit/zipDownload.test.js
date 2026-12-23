@@ -42,12 +42,24 @@ describe('downloadAsZip', () => {
     expect(saveBytesMock).toHaveBeenCalledWith('zip', 'C++_ 程式.zip', 'application/zip')
   })
 
+  it('puts files with a folder into it', async () => {
+    const inFolder = (name) => ({ ...file(name), folder: '2024_A/B_附件' })
+    await downloadAsZip([file('q1.c'), inFolder('q1.c'), inFolder('../q1.c')], 'z.zip')
+    expect(downloadZipMock.mock.calls[0][0].map((entry) => entry.name)).toEqual([
+      'q1.c',
+      '2024_A_B_附件/q1.c',
+      '2024_A_B_附件/.._q1.c',
+    ])
+  })
+
   it('leaves out files that fail and saves nothing when all do', async () => {
-    expect(await downloadAsZip([file('a.pdf'), file('b.pdf', 'gone')], 'z.zip')).toEqual(['b.pdf'])
+    expect(await downloadAsZip([file('a.pdf'), file('b.pdf', 'gone')], 'z.zip')).toEqual([
+      file('b.pdf', 'gone'),
+    ])
     expect(downloadZipMock.mock.calls[0][0]).toHaveLength(1)
 
     saveBytesMock.mockClear()
-    expect(await downloadAsZip([file('b.pdf', 'gone')], 'z.zip')).toEqual(['b.pdf'])
+    expect(await downloadAsZip([file('b.pdf', 'gone')], 'z.zip')).toEqual([file('b.pdf', 'gone')])
     expect(saveBytesMock).not.toHaveBeenCalled()
   })
 

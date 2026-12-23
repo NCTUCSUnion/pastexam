@@ -754,8 +754,16 @@ describe('ArchiveView', () => {
       expect(getArchiveDownloadLinksMock).toHaveBeenCalledWith('c1', ['a1', 'a2'])
       expect(downloadAsZipMock).toHaveBeenCalledWith(
         [
-          { url: 'https://files/a1', name: '2023_Calculus I_Prof. Chen_Midterm.pdf' },
-          { url: 'https://files/a2', name: '2022_Calculus I_Prof. Wang_Final.pdf' },
+          {
+            archiveId: 'a1',
+            url: 'https://files/a1',
+            name: '2023_Calculus I_Prof. Chen_Midterm.pdf',
+          },
+          {
+            archiveId: 'a2',
+            url: 'https://files/a2',
+            name: '2022_Calculus I_Prof. Wang_Final.pdf',
+          },
         ],
         'Calculus I_考古題.zip',
         expect.anything()
@@ -774,7 +782,7 @@ describe('ArchiveView', () => {
 
       wrapper.vm.startPicking()
       wrapper.vm.toggleAllPicked()
-      downloadAsZipMock.mockResolvedValueOnce(['one', 'two'])
+      downloadAsZipMock.mockImplementationOnce(async (files) => files)
       await wrapper.vm.downloadPicked()
       expect(toastAddMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ severity: 'error', summary: '下載失敗' })
@@ -782,13 +790,44 @@ describe('ArchiveView', () => {
       // Still ticked, to try again
       expect(wrapper.vm.pickedIds.size).toBe(2)
 
-      downloadAsZipMock.mockResolvedValueOnce(['one'])
+      downloadAsZipMock.mockImplementationOnce(async (files) => files.slice(1))
       await wrapper.vm.downloadPicked()
       expect(toastAddMock).toHaveBeenLastCalledWith(
         expect.objectContaining({
           severity: 'warn',
           detail: '已下載 1 份考古題，另外 1 份無法下載',
         })
+      )
+      wrapper.unmount()
+    })
+
+    it('adds the attachments in a folder of their own', async () => {
+      getArchiveDownloadLinksMock.mockImplementation(async (_course, ids) => ({
+        data: ids.map((id) => ({
+          id,
+          url: `https://files/${id}`,
+          attachments: id === 'a1' ? [{ name: 'q1.c', url: 'https://files/q1' }] : [],
+        })),
+      }))
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+
+      wrapper.vm.startPicking()
+      wrapper.vm.toggleAllPicked()
+      downloadAsZipMock.mockImplementationOnce(async (files) => [files[1]])
+      await wrapper.vm.downloadPicked()
+      const [files] = downloadAsZipMock.mock.calls.at(-1)
+      expect(files).toHaveLength(3)
+      expect(files[1]).toEqual({
+        archiveId: 'a1',
+        url: 'https://files/q1',
+        name: 'q1.c',
+        folder: '2023_Calculus I_Prof. Chen_Midterm_附件',
+      })
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ detail: '已下載 1 份考古題，另外 1 份的附件不完整' })
       )
       wrapper.unmount()
     })

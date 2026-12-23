@@ -124,6 +124,26 @@ class Archive(SQLModel, table=True):
     )
 
 
+class ArchiveAttachment(SQLModel, table=True):
+    __tablename__ = "archive_attachments"
+    id: int | None = Field(default=None, primary_key=True)
+    archive_id: int = Field(foreign_key="archives.id", index=True)
+    # The name the uploader gave the file, which is also the name it downloads under
+    name: str
+    size: int
+    object_name: str
+    created_at: datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            default=lambda: datetime.now(UTC),
+            nullable=False,
+        )
+    )
+    deleted_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+
+
 class ArchiveDiscussionMessage(SQLModel, table=True):
     __tablename__ = "archive_discussion_messages"
     # Discussion history pages through an archive's messages by id
@@ -323,9 +343,18 @@ class ArchiveRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AttachmentRead(BaseModel):
+    id: int
+    name: str
+    size: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ArchiveListItem(ArchiveRead):
     # Same as GET .../preview returns, so opening the preview needs no request
     preview_url: str | None = None
+    attachments: list[AttachmentRead] = []
 
 
 class WsTicketRequest(BaseModel):
@@ -341,15 +370,22 @@ class ArchiveBatchDownload(BaseModel):
     archive_ids: list[int] = PydanticField(min_length=1, max_length=MAX_BATCH_DOWNLOAD)
 
 
+class AttachmentLink(BaseModel):
+    name: str
+    url: str
+
+
 class ArchiveDownloadLink(BaseModel):
     id: int
     url: str
+    attachments: list[AttachmentLink] = []
 
 
 class ArchiveEditResult(ArchiveRead):
     # The course the archive is in after the edit
     course: CourseSummary
     course_created: bool = False
+    attachments: list[AttachmentRead] = []
 
 
 class ArchiveDiscussionMessageRead(BaseModel):
