@@ -16,6 +16,8 @@ export const STORAGE_KEYS = {
     AUTH_TOKEN: 'auth-token',
     // The shared exam to open once the archive page shows
     SHARED_ARCHIVE: 'shared-archive',
+    // What a clicked push notification leads to, while the user logs in
+    PUSH_TARGET: 'push-target',
   },
 }
 

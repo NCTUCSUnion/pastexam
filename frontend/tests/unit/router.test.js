@@ -8,15 +8,10 @@ const authMocks = vi.hoisted(() => ({
 }))
 const restoreSessionMock = vi.hoisted(() => vi.fn())
 const loadPageMock = vi.hoisted(() => vi.fn())
-const removeSessionItemMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/utils/auth.js', () => authMocks)
 vi.mock('@/utils/session.js', () => ({ restoreSession: restoreSessionMock }))
 vi.mock('@/utils/loadPage.js', () => ({ loadPage: loadPageMock }))
-vi.mock('@/utils/storage', async (importOriginal) => ({
-  ...(await importOriginal()),
-  removeSessionItem: removeSessionItemMock,
-}))
 // Route components are lazily imported; keep them out of the test
 vi.mock('@/views/Home.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/views/Archive.vue', () => ({ default: { template: '<div />' } }))
@@ -65,6 +60,17 @@ describe('router guard', () => {
     sessionStorage.clear()
     await router.push('/archive?course=3&archive=x')
     expect(getSessionJson('shared-archive')).toBeNull()
+  })
+
+  it('opens what a push notification is about after the login', async () => {
+    expect(await visit('/archive?reports=open')).toBe('Home')
+    login()
+    await visit('/archive')
+    expect(router.currentRoute.value.fullPath).toBe('/archive?reports=open')
+    // Only once
+    await router.push('/does-not-exist')
+    await visit('/archive')
+    expect(router.currentRoute.value.fullPath).toBe('/archive')
   })
 
   it('sends logged-in users from home to the archive', async () => {

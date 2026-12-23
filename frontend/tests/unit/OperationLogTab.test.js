@@ -237,6 +237,13 @@ describe('OperationLogTab', () => {
     expect(wrapper.find('.p-dialog').exists()).toBe(false)
   })
 
+  it('opens the details from the keyboard', async () => {
+    await mountTab()
+    await wrapper.find('button.log-time').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.opened.id).toBe(wrapper.vm.records[0].id)
+  })
+
   it('shows an edit with its values and then only that exam', async () => {
     await mountTab()
     const dialog = await openRow(0)

@@ -20,6 +20,7 @@ from app.models.models import (
     LogAction,
     Notification,
     OperationLog,
+    ReviewItem,
     User,
     UserRoles,
 )
@@ -725,6 +726,26 @@ async def test_only_old_logins_and_downloads_are_deleted(session_maker, monkeypa
     assert sorted(left) == sorted(
         {action.value for action in LogAction} - {"login", "logout", "download"}
     )
+
+
+async def test_old_download_alerts_are_deleted_too(session_maker):
+    title = f"alert {uuid.uuid4().hex[:8]}"
+    async with session_maker() as session:
+        for item_type, days in (("downloads", 181), ("downloads", 179), ("other", 181)):
+            session.add(
+                ReviewItem(
+                    type=item_type,
+                    title=title,
+                    created_at=datetime.now(UTC) - timedelta(days=days),
+                )
+            )
+        await session.commit()
+        await delete_old_logs(session)
+        mine = ReviewItem.title == title
+        rows = await session.execute(select(ReviewItem.type).where(mine))
+        assert sorted(rows.scalars()) == ["downloads", "other"]
+        await session.execute(delete(ReviewItem).where(mine))
+        await session.commit()
 
 
 def test_day_bounds():

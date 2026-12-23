@@ -412,13 +412,15 @@ const describeInvalidFile = (file) => {
   return null
 }
 
-// pdf-lib is large and only needed at upload time, but asked for when the dialog opens:
-// if a deploy replaced it meanwhile the page reloads, which must not cost a filled-in form
+// pdf-lib is large and only needed at upload time, but asked for when the dialog opens,
+// like the preview: if a deploy replaced them meanwhile the page reloads, which must not cost a filled-in form
 const loadPdfLib = () => import('pdf-lib')
 watch(
   () => props.modelValue,
   (open) => {
-    if (open) loadPdfLib().catch(() => {})
+    if (!open) return
+    loadPdfLib().catch(() => {})
+    import('./PdfPreviewModal.vue').catch(() => {})
   },
   { immediate: true }
 )

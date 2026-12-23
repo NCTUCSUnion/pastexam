@@ -439,6 +439,8 @@ export default {
       if (this.isAuthenticated) {
         trackEvent(EVENTS.NAVIGATE_ARCHIVE, { from: 'title-click' })
         this.$router.push('/archive')
+      } else {
+        this.$router.push('/')
       }
     },
 

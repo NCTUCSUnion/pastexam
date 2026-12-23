@@ -466,14 +466,14 @@ describe('Navbar methods', () => {
     expect(ctx.issueReportVisible).toBe(true)
   })
 
-  it('skips archive navigation when not authenticated', () => {
+  it('leads guests from the title to the home page', () => {
     const routerPush = vi.fn()
     Navbar.methods.handleTitleClick.call({
       isAuthenticated: false,
       $router: { push: routerPush },
     })
 
-    expect(routerPush).not.toHaveBeenCalled()
+    expect(routerPush).toHaveBeenCalledWith('/')
   })
 
   it('starts Google login and closes the login dialog', () => {

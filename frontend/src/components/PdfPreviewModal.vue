@@ -47,7 +47,9 @@
         style="width: 2.5rem; height: 2.5rem; padding: 0"
         @click="handleDiscussionClick"
       />
+      <!-- A phone has no room for it, and the dialog fills nearly all of it anyway -->
       <Button
+        v-if="!isMobile"
         :icon="maximized ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"
         severity="secondary"
         text
@@ -58,10 +60,10 @@
       />
     </template>
     <template #header>
-      <div class="flex align-items-center gap-2.5">
+      <div class="flex align-items-center gap-2.5 min-w-0">
         <i class="pi pi-file-pdf text-2xl" />
-        <div class="flex flex-column">
-          <div class="text-xl leading-tight">
+        <div class="flex flex-column min-w-0">
+          <div class="text-xl leading-tight truncate" :title="title">
             {{ title }}
           </div>
           <div

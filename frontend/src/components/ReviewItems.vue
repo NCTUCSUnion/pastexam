@@ -140,7 +140,7 @@
       v-model:visible="dialogVisible"
       modal
       :draggable="false"
-      :header="opened?.handled_at ? '回報內容' : '處理回報'"
+      :header="dialogTitle"
       :style="{ width: '36rem', maxWidth: '90vw' }"
       :autoFocus="false"
     >
@@ -265,6 +265,11 @@ const rows = ref(10)
 let requestSeq = 0
 
 const isNoticed = ({ type }) => [ORIENTATION, PROCESSING_FAILED, DOWNLOADS].includes(type)
+
+const dialogTitle = computed(() => {
+  if (opened.value && isNoticed(opened.value)) return '事項內容'
+  return opened.value?.handled_at ? '回報內容' : '處理回報'
+})
 
 const subjectOf = (item) => (item.type === SITE_ISSUE ? getReportReason(item) : item.title)
 

@@ -92,6 +92,7 @@ const requestPushPermissionMock = vi.hoisted(() => vi.fn())
 const pushSubscriptionMock = vi.hoisted(() => ({
   endpoint: 'https://fcm.googleapis.com/abc',
   toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/abc', keys: {} }),
+  unsubscribe: async () => true,
 }))
 vi.mock('@/utils/webPush', () => ({
   getPushSubscription: async () => pushSubscriptionMock,
@@ -861,6 +862,17 @@ describe('ArchiveView', () => {
 
       wrapper.vm.startPicking()
       wrapper.vm.toggleAllPicked()
+      // The PDF of one exam and the attachment of the other
+      downloadAsZipMock.mockImplementationOnce(async (files) => files.slice(1))
+      await wrapper.vm.downloadPicked()
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          detail: '已下載 1 份考古題，其中 1 份的附件不完整，另外 1 份無法下載',
+        })
+      )
+
+      wrapper.vm.startPicking()
+      wrapper.vm.toggleAllPicked()
       downloadAsZipMock.mockImplementationOnce(async (files) => [files[1]])
       await wrapper.vm.downloadPicked()
       const [files] = downloadAsZipMock.mock.calls.at(-1)
@@ -872,7 +884,7 @@ describe('ArchiveView', () => {
         folder: '2023_Calculus I_Prof. Chen_Midterm_附件',
       })
       expect(toastAddMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ detail: '已下載 1 份考古題，另外 1 份的附件不完整' })
+        expect.objectContaining({ detail: '已下載 2 份考古題，其中 1 份的附件不完整' })
       )
       wrapper.unmount()
     })

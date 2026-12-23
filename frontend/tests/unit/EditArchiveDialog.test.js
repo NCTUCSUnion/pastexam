@@ -137,6 +137,28 @@ describe('EditArchiveDialog', () => {
     expect(updateArchiveMock.mock.calls[0][2].attachment_ids).toBe('[2,3]')
   })
 
+  it('saves the exam it was asked to, whatever the dialog shows by then', async () => {
+    const wrapper = mountDialog()
+    wrapper.vm.editForm.attachments = [{ name: 'n.c', size: 5 }]
+    let finishUpload
+    uploadAttachmentMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishUpload = resolve
+      })
+    )
+    updateArchiveMock.mockResolvedValueOnce({ data: savedArchive })
+    const saving = wrapper.vm.handleEdit()
+    await nextTick()
+    wrapper.vm.fillForm({ ...archive, id: 'a2', name: 'Final' })
+    finishUpload({ data: { id: 3, name: 'n.c', size: 5 } })
+    await saving
+    expect(updateArchiveMock).toHaveBeenCalledWith(
+      'c1',
+      'a1',
+      expect.objectContaining({ name: 'Midterm', attachment_ids: '[3]' })
+    )
+  })
+
   it('saves details and the transfer in one request', async () => {
     const refresh = vi.fn()
     const wrapper = mountDialog({ refresh })
