@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from enum import Enum as PyEnum
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 from pydantic import Field as PydanticField
 from sqlalchemy import Column, DateTime, Index, String, Text, text
 from sqlmodel import Field, Relationship, SQLModel
@@ -325,7 +325,7 @@ class ArchiveListItem(ArchiveRead):
 
 
 class WsTicketRequest(BaseModel):
-    # discussion:<archive_id> or task:<task_id>
+    # discussion:<archive_id>
     purpose: str
 
 
@@ -362,64 +362,3 @@ class CourseRead(BaseModel):
     category: CourseCategory
 
     model_config = ConfigDict(from_attributes=True)
-
-
-# AI Exam related models
-
-
-# The generate modal lets a user pick at most this many archives
-AI_EXAM_MAX_ARCHIVES = 3
-AI_EXAM_MAX_PROMPT_LENGTH = 10_000
-
-
-class GenerateExamRequest(BaseModel):
-    # An empty list is answered with a 400 by the endpoint
-    archive_ids: list[int] = PydanticField(max_length=AI_EXAM_MAX_ARCHIVES)
-    prompt: str | None = PydanticField(
-        default=None, max_length=AI_EXAM_MAX_PROMPT_LENGTH
-    )
-    # Gemini 3 is tuned for its default temperature; only send one when asked to.
-    # Gemini accepts 0 to 2.
-    temperature: float | None = PydanticField(default=None, ge=0.0, le=2.0)
-
-    @field_validator("archive_ids")
-    @classmethod
-    def _archive_ids_unique(cls, value: list[int]) -> list[int]:
-        if len(set(value)) != len(value):
-            raise ValueError("archive_ids must not repeat")
-        return value
-
-
-class TaskSubmitResponse(BaseModel):
-    task_id: str
-    status: str
-    message: str
-    # Opens the task's status socket once, within a minute
-    ws_ticket: str | None = None
-
-
-class TaskStatusResponse(BaseModel):
-    task_id: str
-    status: str  # pending, in_progress, complete, failed, not_found
-    result: dict | None = None
-    error: str | None = None
-    created_at: str | None = None
-    completed_at: str | None = None
-
-
-class GenerateExamResponse(BaseModel):
-    success: bool
-    generated_content: str
-    archives_used: list[dict]
-
-
-# API Key related models
-
-
-class ApiKeyUpdate(BaseModel):
-    gemini_api_key: str | None = None
-
-
-class ApiKeyResponse(BaseModel):
-    has_api_key: bool
-    api_key_masked: str | None = None

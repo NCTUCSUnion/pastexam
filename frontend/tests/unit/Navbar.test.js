@@ -109,13 +109,6 @@ vi.mock('@/utils/http', () => ({
   isUnauthorizedError: isUnauthorizedErrorMock,
 }))
 
-vi.mock('@/components/GenerateAIExamModal.vue', () => ({
-  __esModule: true,
-  default: {
-    name: 'GenerateAIExamModal',
-    template: '<div class="ai-exam-modal"></div>',
-  },
-}))
 vi.mock('@/components/NotificationModal.vue', () => ({
   __esModule: true,
   default: {
@@ -502,57 +495,6 @@ describe('Navbar methods', () => {
     expect(ctx.loginVisible).toBe(false)
   })
 
-  it('opens AI exam dialog and handles loading outcomes', async () => {
-    const ctx = {
-      aiExamDialogVisible: false,
-      coursesList: null,
-      toast: { add: toastAddMock },
-    }
-
-    courseServiceListMock.mockResolvedValueOnce({ data: { freshman: [] } })
-    await Navbar.methods.openAIExamDialog.call(ctx)
-    expect(ctx.aiExamDialogVisible).toBe(true)
-    expect(courseServiceListMock).toHaveBeenCalled()
-    expect(ctx.coursesList).toEqual({ freshman: [] })
-
-    const errorCtx = {
-      aiExamDialogVisible: false,
-      coursesList: null,
-      toast: { add: toastAddMock },
-    }
-    toastAddMock.mockClear()
-    courseServiceListMock.mockRejectedValueOnce(new Error('failed'))
-    await Navbar.methods.openAIExamDialog.call(errorCtx)
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ severity: 'error', summary: '載入失敗' })
-    )
-
-    const unauthorizedCtx = {
-      aiExamDialogVisible: false,
-      coursesList: null,
-      toast: { add: toastAddMock },
-    }
-    toastAddMock.mockClear()
-    isUnauthorizedErrorMock.mockReturnValueOnce(true)
-    courseServiceListMock.mockRejectedValueOnce(new Error('unauthorized'))
-    await Navbar.methods.openAIExamDialog.call(unauthorizedCtx)
-    expect(toastAddMock).not.toHaveBeenCalled()
-
-    // The service keeps the list per login, so the dialog asks it every time it opens
-    const reopenCtx = {
-      aiExamDialogVisible: false,
-      coursesList: { freshman: [{ id: 1, name: 'Calc' }] },
-      toast: { add: toastAddMock },
-    }
-    toastAddMock.mockClear()
-    courseServiceListMock.mockClear()
-    courseServiceListMock.mockResolvedValueOnce({ data: { freshman: [{ id: 2, name: 'New' }] } })
-    await Navbar.methods.openAIExamDialog.call(reopenCtx)
-    expect(courseServiceListMock).toHaveBeenCalledTimes(1)
-    expect(reopenCtx.coursesList).toEqual({ freshman: [{ id: 2, name: 'New' }] })
-    expect(reopenCtx.aiExamDialogVisible).toBe(true)
-  })
-
   it('formats issue body with system information', () => {
     const ctx = {
       getBrowserInfo: vi.fn(() => 'Chrome 120'),
@@ -692,33 +634,35 @@ describe('Navbar methods', () => {
       userData: { is_admin: true },
       isDesktopView: true,
       invokeMenuAction: vi.fn((handler) => handler()),
-      openAIExamDialog: vi.fn(),
       openNotificationCenter: vi.fn(),
       openIssueReportDialog: vi.fn(),
       handleNavigateAdmin: vi.fn(),
       handleLogout: vi.fn(),
     }
     const actionsDesktop = Navbar.computed.moreActions.call(actionsCtxDesktop)
-    expect(actionsDesktop).toHaveLength(4)
+    expect(actionsDesktop.map((action) => action.label)).toEqual([
+      '公告中心',
+      '問題回報',
+      '系統管理',
+    ])
     actionsDesktop[0].command()
     expect(actionsCtxDesktop.invokeMenuAction).toHaveBeenCalled()
-    expect(actionsCtxDesktop.openAIExamDialog).toHaveBeenCalled()
+    expect(actionsCtxDesktop.openNotificationCenter).toHaveBeenCalled()
 
     const actionsCtxMobile = {
       isAuthenticated: true,
       userData: { is_admin: true },
       isDesktopView: false,
       invokeMenuAction: vi.fn((handler) => handler()),
-      openAIExamDialog: vi.fn(),
       openNotificationCenter: vi.fn(),
       openIssueReportDialog: vi.fn(),
       handleNavigateAdmin: vi.fn(),
       handleLogout: vi.fn(),
     }
     const actionsMobile = Navbar.computed.moreActions.call(actionsCtxMobile)
-    expect(actionsMobile).toHaveLength(6)
-    expect(actionsMobile[4]).toHaveProperty('separator')
-    expect(actionsMobile[5].label).toBe('登出')
+    expect(actionsMobile).toHaveLength(5)
+    expect(actionsMobile[3]).toHaveProperty('separator')
+    expect(actionsMobile[4].label).toBe('登出')
 
     const canSubmitCtx = {
       issueForm: { type: 'bug', title: 'Title', description: 'Desc' },
@@ -780,7 +724,6 @@ describe('Navbar methods', () => {
         },
         NotificationModal: false,
         NotificationCenterModal: false,
-        GenerateAIExamModal: false,
         Select: { name: 'SelectStub', template: '<select><slot /></select>' },
         InputText: { name: 'InputTextStub', template: '<input />' },
         Textarea: { name: 'TextareaStub', template: '<textarea></textarea>' },
