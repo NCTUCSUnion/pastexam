@@ -29,30 +29,89 @@
         />
       </div>
 
-      <div class="field mt-3">
-        <label for="issue-title" class="font-semibold">問題標題</label>
-        <InputText
-          id="issue-title"
-          v-model="title"
-          placeholder="簡短描述遇到的問題"
-          class="w-full mt-2"
-          :maxlength="100"
-        />
-        <small class="text-gray-500">{{ title.length }}/100</small>
-      </div>
+      <template v-if="type === MISSING_EXAM">
+        <div class="field mt-3">
+          <label for="missing-course" class="font-semibold">課程名稱</label>
+          <InputText
+            id="missing-course"
+            v-model="course"
+            placeholder="例如：作業系統"
+            class="w-full mt-2"
+            :maxlength="50"
+          />
+        </div>
+        <div class="field mt-3">
+          <label for="missing-professor" class="font-semibold">授課教授</label>
+          <InputText
+            id="missing-professor"
+            v-model="professor"
+            placeholder="例如：王小明"
+            class="w-full mt-2"
+            :maxlength="50"
+          />
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+          <div class="field">
+            <label for="missing-year" class="font-semibold">年份 (選填)</label>
+            <InputText
+              id="missing-year"
+              v-model="year"
+              placeholder="例如：2024"
+              class="w-full mt-2"
+              :maxlength="20"
+            />
+          </div>
+          <div class="field">
+            <label for="missing-type" class="font-semibold">考試類型 (選填)</label>
+            <Select
+              id="missing-type"
+              v-model="examType"
+              :options="ARCHIVE_TYPE_OPTIONS"
+              optionLabel="name"
+              optionValue="value"
+              placeholder="選擇考試類型"
+              class="w-full mt-2"
+            />
+          </div>
+        </div>
+        <div class="field mt-3">
+          <label for="missing-notes" class="font-semibold">補充說明 (選填)</label>
+          <Textarea
+            id="missing-notes"
+            v-model="description"
+            placeholder="例如：舊版系統有這份，新版找不到"
+            class="w-full mt-2"
+            rows="3"
+            :maxlength="2000"
+          />
+        </div>
+      </template>
+      <template v-else>
+        <div class="field mt-3">
+          <label for="issue-title" class="font-semibold">問題標題</label>
+          <InputText
+            id="issue-title"
+            v-model="title"
+            placeholder="簡短描述遇到的問題"
+            class="w-full mt-2"
+            :maxlength="100"
+          />
+          <small class="text-gray-500">{{ title.length }}/100</small>
+        </div>
 
-      <div class="field mt-3">
-        <label for="issue-description" class="font-semibold">詳細描述</label>
-        <Textarea
-          id="issue-description"
-          v-model="description"
-          placeholder="請詳細描述遇到的問題，包括：&#10;1. 操作步驟&#10;2. 預期結果&#10;3. 實際結果"
-          class="w-full mt-2"
-          rows="8"
-          :maxlength="2000"
-        />
-        <small class="text-gray-500">{{ description.length }}/2000</small>
-      </div>
+        <div class="field mt-3">
+          <label for="issue-description" class="font-semibold">詳細描述</label>
+          <Textarea
+            id="issue-description"
+            v-model="description"
+            placeholder="請詳細描述遇到的問題，包括：&#10;1. 操作步驟&#10;2. 預期結果&#10;3. 實際結果"
+            class="w-full mt-2"
+            rows="8"
+            :maxlength="2000"
+          />
+          <small class="text-gray-500">{{ description.length }}/2000</small>
+        </div>
+      </template>
 
       <div class="field mt-3">
         <label for="user-info" class="font-semibold">聯絡方式 (選填)</label>
@@ -89,18 +148,15 @@
             點擊「提交到 GitHub」將會跳轉到 GitHub 頁面，您可以在那裡完成問題提交
           </span>
         </div>
-        <div class="flex align-items-center mt-2">
-          <i class="pi pi-eye text-blue-600 mr-2"></i>
-          <span class="text-blue-800 issue-public-notice">
-            回報會成為公開的 GitHub issue，所有人都看得到內容與聯絡方式，請勿填寫個人資料
-          </span>
-        </div>
       </div>
     </div>
   </Dialog>
 </template>
 
 <script setup>
+import { ARCHIVE_TYPE_OPTIONS } from '../constants/archive'
+import { MISSING_EXAM } from '../utils/missingExam'
+
 // Markup of the Navbar issue report dialog; the form state and submit logic stay in Navbar.
 // Kept separate so its form components are only downloaded when someone opens it.
 const visible = defineModel('visible', { type: Boolean, default: false })
@@ -108,6 +164,10 @@ const type = defineModel('type', { type: String, default: '' })
 const title = defineModel('title', { type: String, default: '' })
 const description = defineModel('description', { type: String, default: '' })
 const contact = defineModel('contact', { type: String, default: '' })
+const course = defineModel('course', { type: String, default: '' })
+const professor = defineModel('professor', { type: String, default: '' })
+const year = defineModel('year', { type: String, default: '' })
+const examType = defineModel('examType', { type: String, default: '' })
 
 defineProps({
   issueTypes: { type: Array, required: true },

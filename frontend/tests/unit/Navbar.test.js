@@ -621,6 +621,45 @@ describe('Navbar methods', () => {
     openSpy.mockRestore()
   })
 
+  it('reports a missing exam with its own fields', () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => {})
+    const issueForm = {
+      type: 'missing-exam',
+      title: '',
+      description: ' 舊版有這份 ',
+      contact: '',
+      course: '作業系統',
+      professor: '',
+      year: '2024',
+      examType: 'final',
+    }
+    expect(Navbar.computed.canSubmitIssue.call({ issueForm })).toBeFalsy()
+    issueForm.professor = ' 王小明 '
+    expect(Navbar.computed.canSubmitIssue.call({ issueForm })).toBeTruthy()
+
+    const formatIssueBody = vi.fn(() => 'issue body')
+    Navbar.methods.submitIssueReport.call({
+      issueForm,
+      toast: { add: toastAddMock },
+      closeIssueReportDialog: vi.fn(),
+      getSystemInfo: vi.fn(() => ({})),
+      formatIssueBody,
+    })
+    const url = new URL(openSpy.mock.calls[0][0])
+    expect(url.searchParams.get('title')).toBe('[考古題缺失] 作業系統 - 王小明')
+    expect(formatIssueBody.mock.calls[0][0]).toBe(
+      [
+        '**課程名稱**：作業系統',
+        '**授課教授**：王小明',
+        '**年份**：2024',
+        '**考試類型**：期末考',
+        '**補充說明**：舊版有這份',
+      ].join('\n\n')
+    )
+    expect(formatIssueBody.mock.calls[0][3]).toBe('missing-exam')
+    openSpy.mockRestore()
+  })
+
   it('computes menu helpers correctly', () => {
     const pendingCtx = {
       notificationStore: { latestUnseenNotification: { value: { id: 99 } } },

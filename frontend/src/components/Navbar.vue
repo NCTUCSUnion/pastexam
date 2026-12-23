@@ -143,6 +143,10 @@
       v-model:title="issueForm.title"
       v-model:description="issueForm.description"
       v-model:contact="issueForm.contact"
+      v-model:course="issueForm.course"
+      v-model:professor="issueForm.professor"
+      v-model:year="issueForm.year"
+      v-model:examType="issueForm.examType"
       :issueTypes="issueTypes"
       :canSubmit="Boolean(canSubmitIssue)"
       @cancel="closeIssueReportDialog"
@@ -163,7 +167,20 @@ import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { useNotifications } from '../utils/useNotifications'
 import { getIssueContext } from '../utils/issueContext'
+import { MISSING_EXAM, missingExamDescription, missingExamTitle } from '../utils/missingExam'
 import { STORAGE_KEYS, removeLocalItem, getLocalJson, getLocalItem } from '../utils/storage'
+
+// Of a missing exam, course to examType are filled in instead of the title
+const emptyIssueForm = () => ({
+  type: '',
+  title: '',
+  description: '',
+  contact: '',
+  course: '',
+  professor: '',
+  year: '',
+  examType: '',
+})
 
 export default {
   name: 'AppNavbar',
@@ -189,13 +206,9 @@ export default {
       // State of the open page, taken when the issue dialog opens
       issueArchiveContext: null,
       issueReportMounted: false,
-      issueForm: {
-        type: '',
-        title: '',
-        description: '',
-        contact: '',
-      },
+      issueForm: emptyIssueForm(),
       issueTypes: [
+        { label: '考古題缺失', value: MISSING_EXAM },
         { label: 'Bug / 程式錯誤', value: 'bug' },
         { label: '功能建議', value: 'enhancement' },
         { label: '效能問題', value: 'performance' },
@@ -467,28 +480,23 @@ export default {
 
     closeIssueReportDialog() {
       this.issueReportVisible = false
-      this.issueForm = {
-        type: '',
-        title: '',
-        description: '',
-        contact: '',
-      }
+      this.issueForm = emptyIssueForm()
     },
 
     handleIssueReportDialogClose(visible) {
       this.issueReportVisible = visible
       if (!visible) {
-        this.issueForm = {
-          type: '',
-          title: '',
-          description: '',
-          contact: '',
-        }
+        this.issueForm = emptyIssueForm()
       }
     },
 
     submitIssueReport() {
-      const { type, title, description, contact } = this.issueForm
+      const { type, contact } = this.issueForm
+      const isMissingExam = type === MISSING_EXAM
+      const title = isMissingExam ? missingExamTitle(this.issueForm) : this.issueForm.title
+      const description = isMissingExam
+        ? missingExamDescription(this.issueForm)
+        : this.issueForm.description
 
       trackEvent(EVENTS.SUBMIT_ISSUE_REPORT, {
         type,
@@ -731,7 +739,9 @@ export default {
     },
 
     canSubmitIssue() {
-      return this.issueForm.type && this.issueForm.title.trim() && this.issueForm.description.trim()
+      const { type, title, description, course, professor } = this.issueForm
+      if (type === MISSING_EXAM) return course.trim() && professor.trim()
+      return type && title.trim() && description.trim()
     },
   },
 }
