@@ -44,7 +44,7 @@ describe('HomeView', () => {
     memeServiceMock.getRandomMeme.mockResolvedValue({ data: memeResponse })
     statisticsServiceMock.getSystemStatistics.mockReset()
     statisticsServiceMock.getSystemStatistics.mockResolvedValue({
-      data: { data: statisticsPayload },
+      data: { success: true, data: statisticsPayload },
     })
   })
 

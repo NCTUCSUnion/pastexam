@@ -164,6 +164,7 @@ import { useToast } from 'primevue/usetoast'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { discussionService, userService } from '../api'
 import { getCurrentUser } from '../utils/auth'
+import { notifyError } from '../utils/notifyError'
 import { formatRelativeTime } from '../utils/time'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { getBooleanPreference, setBooleanPreference } from '../utils/usePreferences'
@@ -533,12 +534,10 @@ async function deleteMessage(msg) {
     // optimistic; server will also broadcast delete
     messages.value = messages.value.filter((m) => m.id !== msg.id)
   } catch (error) {
-    console.error('Delete message error:', error)
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Delete message error:',
       summary: '刪除失敗',
       detail: '無法刪除訊息，請稍後再試',
-      life: 3000,
     })
   }
 }
@@ -550,8 +549,12 @@ function confirmDelete(msg) {
   }
   confirm.require({
     message: '確定要刪除這則訊息嗎？',
-    header: '確認刪除',
+    header: '刪除確認',
     icon: 'pi pi-exclamation-triangle',
+    rejectClass: 'p-button-secondary p-button-outlined',
+    acceptClass: 'p-button-danger',
+    rejectLabel: '取消',
+    acceptLabel: '刪除',
     accept: () => deleteMessage(msg),
   })
 }
@@ -615,13 +618,11 @@ async function saveNickname() {
     })
     closeNicknameDialog()
   } catch (error) {
-    console.error('Update nickname error:', error)
     const detail = error?.response?.data?.detail
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Update nickname error:',
       summary: '更新失敗',
       detail: typeof detail === 'string' && detail.trim() ? detail : '無法更新暱稱，請稍後再試',
-      life: 3000,
     })
   } finally {
     nicknameSaving.value = false

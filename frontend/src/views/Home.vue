@@ -280,7 +280,7 @@ async function fetchStatistics() {
   try {
     const response = await statisticsService.getSystemStatistics()
 
-    if (response.data && response.data.data) {
+    if (response.data?.success && response.data.data) {
       statisticsData.value = response.data.data
       animateCounters()
       statsLoaded.value = true
