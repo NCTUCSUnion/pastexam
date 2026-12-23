@@ -133,7 +133,7 @@
           @click="attachmentsPopover.toggle($event)"
         />
         <Popover ref="attachmentsPopover" class="w-80 max-w-[90vw]" aria-label="附件">
-          <AttachmentList :files="attachments">
+          <AttachmentList :files="attachments" class="max-h-[50vh] overflow-y-auto">
             <template #action="{ file }">
               <Button
                 icon="pi pi-download"
