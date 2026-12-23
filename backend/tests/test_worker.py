@@ -14,8 +14,10 @@ from app.models.models import (
     ArchiveAttachment,
     ArchiveType,
     Course,
+    OperationLog,
     ReviewItem,
 )
+from app.utils.activity import TAIPEI
 
 
 @pytest.mark.asyncio
@@ -314,3 +316,62 @@ async def test_attachments_that_no_archive_took_are_removed(uploaded, session_ma
         assert set(left.scalars()) == kept
         await session.execute(delete(ArchiveAttachment).where(ours))
         await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_many_downloads_are_listed_once_a_day(session_maker, make_user):
+    user = await make_user()
+    today = datetime.now(TAIPEI).date()
+
+    async def download(count):
+        async with session_maker() as session:
+            session.add(
+                OperationLog(user_id=user.id, action="download", file_count=count)
+            )
+            await session.commit()
+
+    async def listed():
+        async with session_maker() as session:
+            rows = await session.execute(
+                select(ReviewItem).where(
+                    ReviewItem.type == "downloads", ReviewItem.title == user.name
+                )
+            )
+            return rows.scalars().all()
+
+    try:
+        await download(100)
+        await worker.flag_downloads_task({})
+        assert await listed() == []
+
+        for total in (101, 102):
+            await download(1)
+            await worker.flag_downloads_task({})
+            (item,) = await listed()
+            assert item.details == {
+                "user_id": user.id,
+                "day": today.isoformat(),
+                "count": total,
+            }
+
+        # Handled: not again on the same day
+        async with session_maker() as session:
+            await session.execute(
+                update(ReviewItem)
+                .where(ReviewItem.id == item.id)
+                .values(handled_at=datetime.now(UTC))
+            )
+            await session.commit()
+        await download(50)
+        await worker.flag_downloads_task({})
+        (item,) = await listed()
+        assert item.details["count"] == 102
+    finally:
+        async with session_maker() as session:
+            await session.execute(
+                delete(ReviewItem).where(ReviewItem.type == "downloads")
+            )
+            await session.execute(
+                delete(OperationLog).where(OperationLog.user_id == user.id)
+            )
+            await session.commit()

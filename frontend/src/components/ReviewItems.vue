@@ -53,6 +53,14 @@
           >
             {{ data.title }}
           </a>
+          <a
+            v-else-if="data.type === DOWNLOADS"
+            href="/admin"
+            class="item-link item-text"
+            @click.prevent="emit('find-user', data.title)"
+          >
+            {{ data.title }}
+          </a>
           <span v-else class="item-text">{{ subjectOf(data) }}</span>
         </template>
       </Column>
@@ -97,6 +105,14 @@
               label="重新處理"
               :loading="busyId === data.id"
               @click="processAgain(data)"
+            />
+            <Button
+              v-else-if="data.type === DOWNLOADS"
+              icon="pi pi-list"
+              severity="secondary"
+              size="small"
+              label="檢視紀錄"
+              @click="emit('show-downloads', data)"
             />
             <Button
               v-else
@@ -203,6 +219,7 @@ import { useToast } from 'primevue/usetoast'
 import { courseService, reportService } from '../api'
 import { CATEGORY_OPTIONS } from '../constants/archive'
 import {
+  DOWNLOADS,
   MISSING_ARCHIVE,
   ORIENTATION,
   PROCESSING_FAILED,
@@ -223,7 +240,8 @@ const OrientationDialog = defineAsyncComponent(() => import('./OrientationDialog
 const EditArchiveDialog = defineAsyncComponent(() => import('./EditArchiveDialog.vue'))
 
 // How many items wait, for the badge on the tab
-const emit = defineEmits(['pending-count'])
+// `find-user` with a name and `show-downloads` with an item open other tabs of the page
+const emit = defineEmits(['pending-count', 'find-user', 'show-downloads'])
 
 const TYPE_OPTIONS = Object.entries(REVIEW_ITEM_TYPES).map(([value, { label }]) => ({
   name: label,
@@ -246,7 +264,7 @@ const rows = ref(10)
 // An answer to an earlier filter or page is dropped
 let requestSeq = 0
 
-const isNoticed = ({ type }) => [ORIENTATION, PROCESSING_FAILED].includes(type)
+const isNoticed = ({ type }) => [ORIENTATION, PROCESSING_FAILED, DOWNLOADS].includes(type)
 
 const subjectOf = (item) => (item.type === SITE_ISSUE ? getReportReason(item) : item.title)
 
@@ -255,6 +273,7 @@ function contentOf(item) {
   if (item.type === WRONG_ARCHIVE) return getReportReason(item)
   if (item.type === ORIENTATION) return `${item.details.pages.length} 頁方向無法判斷`
   if (item.type === PROCESSING_FAILED) return describeFailure(item.details)
+  if (item.type === DOWNLOADS) return `單日下載 ${item.details.count} 份`
   return item.description || '—'
 }
 

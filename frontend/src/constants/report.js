@@ -5,6 +5,7 @@ export const SITE_ISSUE = 'site_issue'
 // Noticed by the site itself
 export const ORIENTATION = 'orientation'
 export const PROCESSING_FAILED = 'processing_failed'
+export const DOWNLOADS = 'downloads'
 
 export const WRONG_ARCHIVE_REASONS = [
   { label: '年份或類型標錯', value: 'year_or_type' },
@@ -27,6 +28,7 @@ export const REVIEW_ITEM_TYPES = {
   [SITE_ISSUE]: { label: '網站問題', severity: 'info' },
   [ORIENTATION]: { label: '方向待確認', severity: 'warn' },
   [PROCESSING_FAILED]: { label: '處理失敗', severity: 'danger' },
+  [DOWNLOADS]: { label: '下載量異常', severity: 'warn' },
 }
 
 const FAILED_STEPS = {

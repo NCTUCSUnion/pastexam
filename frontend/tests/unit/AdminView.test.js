@@ -734,6 +734,14 @@ describe('AdminView', () => {
     vm.handleTabChange('4')
     await flushPromises()
 
+    vm.showDownloads({ title: 'Bob', details: { user_id: 2, day: '2026-12-21', count: 132 } })
+    expect(vm.logRequest).toEqual({
+      user: { id: 2, name: 'Bob' },
+      action: 'download',
+      day: '2026-12-21',
+    })
+    expect(vm.currentTab).toBe('4')
+
     vm.showInItsTab('course', 'Calculus')
     await flushPromises()
     expect(vm.currentTab).toBe('0')

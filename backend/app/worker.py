@@ -33,6 +33,7 @@ from app.models.models import (
     ReviewItemType,
     User,
 )
+from app.utils.activity import TAIPEI
 from app.utils.archive_processing import (
     COMPRESSING,
     READING_TEXT,
@@ -43,7 +44,7 @@ from app.utils.operation_log import delete_old_logs
 from app.utils.pdf_processing import PdfStepError, run_step, unsure_pages_file
 from app.utils.pdf_safety import SAFE, check_pdf
 from app.utils.push import PushDeviceAddress, PushMessage, send_push
-from app.utils.review_items import add_archive_item
+from app.utils.review_items import add_archive_item, flag_many_downloads
 from app.utils.storage import SIGNED_URL_LIFETIME, get_storage_client
 from app.utils.system_checks import (
     WORKER_SEEN_EVERY_SECONDS,
@@ -446,6 +447,15 @@ async def delete_old_logs_task(_ctx) -> None:
     logger.info("Deleted %d old operation log records", deleted)
 
 
+async def flag_downloads_task(_ctx) -> None:
+    today = datetime.now(TAIPEI).date()
+    async with AsyncSession(engine) as db:
+        # Yesterday too, for what came after its last run
+        for day in (today - timedelta(days=1), today):
+            await flag_many_downloads(db, day)
+        await db.commit()
+
+
 async def check_system_task(_ctx) -> None:
     await check_system()
 
@@ -513,6 +523,7 @@ class WorkerSettings:
         cron(push_announcements_task, keep_result=0, timeout=10 * 60),
         # 03:40 in Taiwan
         cron(delete_old_logs_task, hour=19, minute=40, keep_result=0),
+        cron(flag_downloads_task, minute=7, keep_result=0),
         cron(check_system_task, minute=0, run_at_startup=True, keep_result=0),
     ]
     on_startup = start_reporting

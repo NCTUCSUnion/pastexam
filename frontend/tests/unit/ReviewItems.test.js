@@ -112,6 +112,13 @@ describe('ReviewItems', () => {
     expect(getReviewItems).toHaveBeenCalledTimes(3)
   })
 
+  it('says how many files a user downloaded', async () => {
+    const wrapper = await mountList()
+    expect(wrapper.vm.contentOf({ type: 'downloads', details: { count: 132 } })).toBe(
+      '單日下載 132 份'
+    )
+  })
+
   it('opens the reported exam for editing', async () => {
     listCourses.mockResolvedValue({ data: { junior: [{ id: 7, name: '作業系統' }] } })
     getCourseArchives.mockResolvedValue({
