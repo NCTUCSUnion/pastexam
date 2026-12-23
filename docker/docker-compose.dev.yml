@@ -111,6 +111,24 @@ services:
     networks:
       - app_network
 
+  clamav:
+    image: clamav/clamav:1.5.5
+    container_name: pastexam-dev-clamav
+    # Needs 1 GB of memory: docker compose --profile clamav up, with CLAMAV_HOST=clamav
+    profiles: [clamav]
+    environment:
+      # The signatures take about 1 GB. By default every daily update loads them a
+      # second and a third time next to the ones in use.
+      CLAMD_CONF_ConcurrentDatabaseReload: "no"
+      FRESHCLAM_CONF_TestDatabases: "no"
+      CLAMD_CONF_MaxThreads: "2"
+    volumes:
+      - clamav_data:/var/lib/clamav
+    networks:
+      app_network:
+        aliases:
+          - clamav
+
   nginx:
     image: nginx:1.30.9
     container_name: pastexam-dev-nginx
@@ -137,3 +155,5 @@ volumes:
     name: pastexam-dev-rustfs-data
   redis_data:
     name: pastexam-dev-redis-data
+  clamav_data:
+    name: pastexam-dev-clamav-data

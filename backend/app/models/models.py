@@ -54,7 +54,6 @@ class User(SQLModel, table=True):
     is_admin: bool = Field(default=False)
     password_hash: str | None = Field(default=None)
     is_local: bool = Field(default=False)
-    gemini_api_key: str | None = Field(default=None)
     deleted_at: datetime | None = Field(
         sa_column=Column(DateTime(timezone=True), nullable=True)
     )
@@ -94,6 +93,11 @@ class Archive(SQLModel, table=True):
     download_count: int = Field(default=0)
 
     object_name: str
+    # When the worker finished compressing the file and reading its text; empty while
+    # that is still to be done
+    processed_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
 
     uploader_id: int | None = Field(default=None, foreign_key="users.id")
     uploader: Optional["User"] = Relationship(back_populates="archives")

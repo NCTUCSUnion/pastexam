@@ -49,7 +49,9 @@ class Settings(BaseSettings):
 
     REDIS_URL: str
 
-    GEMINI_MODEL: str = "gemini-3.8-flash"
+    # ClamAV service that scans uploads. Empty skips the scan.
+    CLAMAV_HOST: str = ""
+    CLAMAV_PORT: int = 3310
 
     # Rate limits (per user, or per login name for failed logins)
     UPLOAD_LIMIT_PER_HOUR: int = 30

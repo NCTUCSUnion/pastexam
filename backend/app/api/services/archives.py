@@ -18,11 +18,13 @@ from app.models.models import (
     CourseSummary,
     UserRoles,
 )
+from app.utils.archive_processing import DONE, WAITING, get_step
 from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
 from app.utils.pdf_safety import UNREADABLE, UNSAFE, PdfCheckBusyError, check_pdf
 from app.utils.rate_limit import hit
-from app.utils.storage import get_storage_client
+from app.utils.storage import get_object_size, get_storage_client
+from app.utils.virus_scan import VirusScanUnavailableError, is_infected
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +112,18 @@ async def upload_archive(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="PDF contains scripts or attachments",
         )
+    try:
+        infected = await is_infected(file_content)
+    except VirusScanUnavailableError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Virus scan is unavailable, please try again later",
+            headers={"Retry-After": "60"},
+        )
+    if infected:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="File contains malware"
+        )
 
     course = await find_course(db, subject, category)
     course_created = course is None
@@ -153,6 +167,7 @@ async def upload_archive(
         db.add(archive)
         await db.commit()
         await db.refresh(archive)
+        await _start_processing()
 
         # Everything the page needs to show the new archive (and course) without
         # reloading the lists
@@ -181,6 +196,35 @@ async def upload_archive(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to upload file",
         )
+
+
+async def _start_processing() -> None:
+    from app.worker import get_redis_pool
+
+    try:
+        pool = await get_redis_pool()
+        await pool.enqueue_job("process_archive_task")
+    except Exception:
+        # The file is saved, and the worker looks for waiting files by itself too
+        logger.warning("Could not start processing an upload", exc_info=True)
+
+
+@router.get("/{archive_id}/processing")
+async def get_processing_status(
+    archive_id: int,
+    current_user: UserRoles = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """How far the worker is with an uploaded file."""
+    archive = await db.get(Archive, archive_id)
+    if archive is None or archive.deleted_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
+        )
+    if archive.processed_at is None:
+        return {"step": await get_step(archive_id) or WAITING, "file_size": None}
+    file_size = await asyncio.to_thread(get_object_size, archive.object_name)
+    return {"step": DONE, "file_size": file_size}
 
 
 async def _remove_orphan(storage_client, object_name: str) -> None:

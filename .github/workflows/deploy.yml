@@ -46,7 +46,7 @@ jobs:
               echo "proxy/nginx.conf failed nginx -t; nothing was restarted"
               exit 1
             fi
-            # Let a running AI job finish (up to 75 s) while the site is still up. `up` alone
+            # Let a running job finish (up to 75 s) while the site is still up. `up` alone
             # would stop the database and Redis first and keep the site down meanwhile.
             docker compose stop worker
             docker compose up -d

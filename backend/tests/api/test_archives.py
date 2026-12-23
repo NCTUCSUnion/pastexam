@@ -1,5 +1,7 @@
 import io
 import uuid
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pikepdf
 import pytest
@@ -11,8 +13,10 @@ from starlette.datastructures import UploadFile
 from app.api.services.archives import upload_archive
 from app.main import app
 from app.models.models import Archive, Course, CourseCategory, User, UserRoles
+from app.utils.archive_processing import set_step
 from app.utils.auth import get_current_user
 from app.utils.pdf_safety import PdfCheckBusyError
+from app.utils.virus_scan import VirusScanUnavailableError
 
 
 def _make_pdf(open_action=None) -> bytes:
@@ -26,6 +30,14 @@ def _make_pdf(open_action=None) -> bytes:
 
 
 SAMPLE_PDF = _make_pdf()
+
+
+@pytest.fixture(autouse=True)
+def queued_jobs(monkeypatch):
+    """Uploads only queue their processing here; a running worker must not see it."""
+    pool = AsyncMock()
+    monkeypatch.setattr("app.worker.get_redis_pool", AsyncMock(return_value=pool))
+    return pool.enqueue_job
 
 
 async def _course_exists(session_maker, name: str) -> bool:
@@ -811,3 +823,80 @@ async def test_upload_rejects_blank_names(client, make_user, monkeypatch):
 
     assert response.status_code == 400
     assert response.json()["detail"] == "Professor cannot be empty"
+
+
+async def _upload(client: AsyncClient, subject: str):
+    return await client.post(
+        "/archives/upload",
+        files={"file": ("sample.pdf", io.BytesIO(SAMPLE_PDF), "application/pdf")},
+        data={
+            "subject": subject,
+            "category": CourseCategory.GENERAL.value,
+            "professor": "Prof",
+            "archive_type": "final",
+            "filename": "final",
+            "academic_year": 2024,
+        },
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scan", "status_code"),
+    [
+        (AsyncMock(return_value=True), 400),
+        (AsyncMock(side_effect=VirusScanUnavailableError), 503),
+    ],
+)
+async def test_upload_needs_a_clean_virus_scan(
+    client, session_maker, make_user, monkeypatch, scan, status_code
+):
+    user = await make_user()
+    monkeypatch.setattr("app.api.services.archives.is_infected", scan)
+    app.dependency_overrides[get_current_user] = lambda: UserRoles(
+        user_id=user.id, is_admin=False
+    )
+    try:
+        response = await _upload(client, "Never Scanned")
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert response.status_code == status_code
+    assert not await _course_exists(session_maker, "Never Scanned")
+
+
+@pytest.mark.asyncio
+async def test_processing_status_follows_the_worker(client, session_maker, make_user):
+    user = await make_user()
+    subject = f"Processing {uuid.uuid4().hex[:8]}"
+    app.dependency_overrides[get_current_user] = lambda: UserRoles(
+        user_id=user.id, is_admin=False
+    )
+    try:
+        archive_id = (await _upload(client, subject)).json()["archive"]["id"]
+        url = f"/archives/{archive_id}/processing"
+
+        assert (await client.get(url)).json() == {"step": "waiting", "file_size": None}
+        await set_step(archive_id, "compressing")
+        assert (await client.get(url)).json()["step"] == "compressing"
+
+        async with session_maker() as session:
+            archive = await session.get(Archive, archive_id)
+            archive.processed_at = datetime.now(UTC)
+            await session.commit()
+        assert (await client.get(url)).json() == {
+            "step": "done",
+            "file_size": len(SAMPLE_PDF),
+        }
+
+        async with session_maker() as session:
+            archive = await session.get(Archive, archive_id)
+            archive.deleted_at = datetime.now(UTC)
+            await session.commit()
+        assert (await client.get(url)).status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.uploader_id == user.id))
+            await session.execute(delete(Course).where(Course.name == subject))
+            await session.commit()

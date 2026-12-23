@@ -8,6 +8,8 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+# Only the migration that encrypted the Gemini API keys (b2f6c1d8e4a7) still needs this
+
 ENCRYPTED_PREFIX = "enc:v1:"
 
 
