@@ -4,7 +4,7 @@ import { getCurrentUser } from './auth'
 import { isUnauthorizedError } from './http'
 
 // How many the course menu shows of each list
-export const MENU_SIZE = 5
+const MENU_SIZE = 5
 
 const emptyLists = () => ({ favorites: { items: [], ids: [] }, recent: [] })
 

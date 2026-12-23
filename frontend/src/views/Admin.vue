@@ -1611,13 +1611,6 @@ watch(
   position: relative;
 }
 
-.search-container {
-  display: flex;
-  gap: 1rem;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
 /* Mobile responsive adjustments */
 @media (max-width: 768px) {
   :deep(.p-dialog .p-dialog-content) {
