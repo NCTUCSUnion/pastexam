@@ -5,12 +5,16 @@ readers, which may run what a PDF contains.
 """
 
 import asyncio
+import fcntl
 import io
 import logging
 import re
 import resource
 import sys
-from pathlib import PurePath
+import tempfile
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path, PurePath
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +51,28 @@ _TIMEOUT_SECONDS = 15
 # Waiting and checking together stay below nginx's 60 s, after which the page would
 # show an error for an upload that is still saved
 _QUEUE_TIMEOUT_SECONDS = 20
-_one_at_a_time = asyncio.Semaphore(1)
+# The server has little memory to spare, so all uvicorn processes share one turn
+_LOCK_FILE = Path(tempfile.gettempdir()) / "pastexam-pdf-check.lock"
 
 
 class PdfCheckBusyError(Exception):
     """Too many files are waiting to be checked."""
+
+
+@asynccontextmanager
+async def _turn():
+    deadline = time.monotonic() + _QUEUE_TIMEOUT_SECONDS
+    # Closing the file gives the turn back, also when this process dies
+    with _LOCK_FILE.open("w") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise PdfCheckBusyError from None
+                await asyncio.sleep(0.05)
+        yield
 
 
 def _attaches_only_data(value) -> bool:
@@ -118,11 +139,7 @@ async def check_pdf(content: bytes) -> str:
     Can take many seconds, so callers must not hold a database connection meanwhile.
     Raises PdfCheckBusyError when the file did not get its turn in time.
     """
-    try:
-        await asyncio.wait_for(_one_at_a_time.acquire(), _QUEUE_TIMEOUT_SECONDS)
-    except TimeoutError:
-        raise PdfCheckBusyError from None
-    try:
+    async with _turn():
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-I",
@@ -144,8 +161,6 @@ async def check_pdf(content: bytes) -> str:
             if process.returncode is None:
                 process.kill()
                 await process.wait()
-    finally:
-        _one_at_a_time.release()
 
     verdict = output.decode().strip()
     if process.returncode == 0 and verdict in (SAFE, UNSAFE, UNREADABLE):

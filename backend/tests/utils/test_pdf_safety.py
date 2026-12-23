@@ -1,4 +1,5 @@
 import asyncio
+import fcntl
 import io
 import zlib
 
@@ -180,7 +181,9 @@ async def test_file_that_unpacks_past_the_memory_limit_only_ends_the_check():
 async def test_waiting_for_a_turn_is_limited(monkeypatch):
     monkeypatch.setattr(pdf_safety, "_QUEUE_TIMEOUT_SECONDS", 0.05)
 
-    async with pdf_safety._one_at_a_time:
+    # A lock of its own, like that of another uvicorn process
+    with pdf_safety._LOCK_FILE.open("w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
         with pytest.raises(pdf_safety.PdfCheckBusyError):
             await check_pdf(_pdf())
 
