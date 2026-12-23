@@ -46,7 +46,9 @@ describe('attachments', () => {
       return { data: { id: 2, name, size: 10 } }
     })
 
-    const files = await uploadAttachments([kept, file('virus.c'), file('new.c')])
+    const files = await uploadAttachments([kept, file('virus.c'), file('new.c')], {
+      archive_name: '線性代數 2025 midterm',
+    })
     expect(files).toEqual([
       { ...file('virus.c'), problem: '未通過安全性掃描' },
       kept,
@@ -54,6 +56,12 @@ describe('attachments', () => {
     ])
     expect(hasProblem(files)).toBe(true)
     expect(attachmentIds(files.slice(1))).toBe('[1,2]')
+
+    // The operation log shows both files as one upload
+    const contexts = archiveServiceMock.uploadAttachment.mock.calls.map((call) => call[3])
+    expect(contexts[0]).toMatchObject({ archive_name: '線性代數 2025 midterm' })
+    expect(contexts[0].upload_key).toBeTruthy()
+    expect(contexts[1]).toEqual(contexts[0])
 
     // Not the fault of the file, so it can be tried again
     archiveServiceMock.uploadAttachment.mockRejectedValueOnce({ response: { status: 503 } })

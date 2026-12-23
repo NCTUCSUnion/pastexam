@@ -39,11 +39,18 @@ from app.utils.archive_processing import (
     count_attempt,
     set_step,
 )
+from app.utils.operation_log import delete_old_logs
 from app.utils.pdf_processing import PdfStepError, run_step, unsure_pages_file
 from app.utils.pdf_safety import SAFE, check_pdf
 from app.utils.push import PushDeviceAddress, PushMessage, send_push
 from app.utils.review_items import add_archive_item
 from app.utils.storage import SIGNED_URL_LIFETIME, get_storage_client
+from app.utils.system_checks import (
+    WORKER_SEEN_EVERY_SECONDS,
+    check_system,
+    report_worker_alive,
+    report_worker_start,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -433,6 +440,39 @@ async def push_report_result_task(_ctx, item_id: int) -> None:
     )
 
 
+async def delete_old_logs_task(_ctx) -> None:
+    async with AsyncSession(engine) as db:
+        deleted = await delete_old_logs(db)
+    logger.info("Deleted %d old operation log records", deleted)
+
+
+async def check_system_task(_ctx) -> None:
+    await check_system()
+
+
+async def _report_alive() -> None:
+    """Keep telling the system status page that this worker runs."""
+    while True:
+        await asyncio.sleep(WORKER_SEEN_EVERY_SECONDS)
+        try:
+            await report_worker_alive()
+        except Exception:
+            logger.warning("Could not report that the worker runs", exc_info=True)
+
+
+async def start_reporting(ctx) -> None:
+    try:
+        await report_worker_start()
+    except Exception:
+        # Not worth keeping uploads waiting for
+        logger.warning("Could not report that the worker started", exc_info=True)
+    ctx["reporting"] = asyncio.create_task(_report_alive())
+
+
+async def stop_reporting(ctx) -> None:
+    ctx["reporting"].cancel()
+
+
 class WorkerSettings:
     """ARQ worker settings"""
 
@@ -471,7 +511,12 @@ class WorkerSettings:
         ),
         # Every minute, for announcements that start later
         cron(push_announcements_task, keep_result=0, timeout=10 * 60),
+        # 03:40 in Taiwan
+        cron(delete_old_logs_task, hour=19, minute=40, keep_result=0),
+        cron(check_system_task, minute=0, run_at_startup=True, keep_result=0),
     ]
+    on_startup = start_reporting
+    on_shutdown = stop_reporting
 
     # The cron job above picks up what an interrupted job left, so ARQ need not
     retry_jobs = False

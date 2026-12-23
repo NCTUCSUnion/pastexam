@@ -238,7 +238,9 @@ const handleEdit = async () => {
     const courseId = props.courseId
 
     // Nothing is saved unless every file is fine
-    editForm.value.attachments = await uploadAttachments(editForm.value.attachments)
+    editForm.value.attachments = await uploadAttachments(editForm.value.attachments, {
+      archive_id: editForm.value.id,
+    })
     if (hasProblem(editForm.value.attachments)) {
       toast.add({
         severity: 'error',

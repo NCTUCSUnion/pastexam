@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import Enum as PyEnum
 from typing import Annotated, Literal, Optional
 
@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from pydantic import Field as PydanticField
 from sqlalchemy import (
     ARRAY,
+    BigInteger,
     Column,
     DateTime,
     Index,
@@ -458,6 +459,123 @@ class PageTurns(BaseModel):
     turns: dict[int, Annotated[int, PydanticField(ge=0, le=3)]]
 
 
+class LogAction(str, PyEnum):
+    LOGIN = "login"
+    LOGOUT = "logout"
+    DOWNLOAD = "download"
+    UPLOAD_ARCHIVE = "upload_archive"
+    UPDATE_ARCHIVE = "update_archive"
+    DELETE_ARCHIVE = "delete_archive"
+    CREATE_COURSE = "create_course"
+    UPDATE_COURSE = "update_course"
+    DELETE_COURSE = "delete_course"
+    CREATE_USER = "create_user"
+    UPDATE_USER = "update_user"
+    SUSPEND_USER = "suspend_user"
+    RESTORE_USER = "restore_user"
+    CREATE_NOTIFICATION = "create_notification"
+    UPDATE_NOTIFICATION = "update_notification"
+    DELETE_NOTIFICATION = "delete_notification"
+
+
+class LogTarget(str, PyEnum):
+    ARCHIVE = "archive"
+    COURSE = "course"
+    USER = "user"
+    NOTIFICATION = "notification"
+
+
+class OperationLog(SQLModel, table=True):
+    """What someone did; written with app/utils/operation_log.py."""
+
+    __tablename__ = "operation_logs"
+    __table_args__ = (
+        Index("ix_operation_logs_created_at_id", "created_at", "id"),
+        Index("ix_operation_logs_user_id_created_at", "user_id", "created_at"),
+        Index("ix_operation_logs_action_created_at", "action", "created_at"),
+        Index(
+            "ix_operation_logs_target_type_target_id_created_at",
+            "target_type",
+            "target_id",
+            "created_at",
+        ),
+    )
+    id: int | None = Field(
+        default=None, sa_column=Column(BigInteger, primary_key=True)
+    )
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    # No foreign keys: a record outlives what it is about, so it keeps the names too
+    user_id: int | None = None
+    user_name: str | None = None
+    # A LogAction, as text so that a new one needs no migration
+    action: str
+    target_type: str | None = None
+    target_id: int | None = None
+    target_name: str | None = None
+    success: bool = True
+    # Files handed out by a download, else 0
+    file_count: int = 0
+    details: dict = Field(
+        default_factory=dict, sa_column=Column(JSONB, nullable=False)
+    )
+    ip: str | None = None
+    device: str | None = None
+    user_agent: str | None = None
+
+
+class SystemCheckStatus(str, PyEnum):
+    OK = "ok"
+    UNREACHABLE = "unreachable"
+    ERROR = "error"
+    # Not configured, or nothing to judge yet
+    DISABLED = "disabled"
+
+
+class SystemCheck(SQLModel, table=True):
+    """The latest result for each item of the system status."""
+
+    __tablename__ = "system_checks"
+    item: str = Field(primary_key=True)
+    status: str
+    detail: str
+    checked_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+
+
+class SystemCheckDay(SQLModel, table=True):
+    """The Taiwan days on which an item was checked."""
+
+    __tablename__ = "system_check_days"
+    item: str = Field(primary_key=True)
+    day: date = Field(primary_key=True)
+
+
+class SystemIncident(SQLModel, table=True):
+    __tablename__ = "system_incidents"
+    # One open incident per item
+    __table_args__ = (
+        Index(
+            "ix_system_incidents_open_item",
+            "item",
+            unique=True,
+            postgresql_where=text("ended_at IS NULL"),
+        ),
+    )
+    id: int | None = Field(default=None, primary_key=True)
+    item: str
+    status: str
+    started_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    ended_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+
+
 class UserRead(BaseModel):
     id: int
     email: str
@@ -737,3 +855,67 @@ class LogoutRequest(BaseModel):
     # Of the browser that logs out, if it receives notifications. Any length: refusing
     # it would leave the user logged in.
     push_endpoint: str | None = None
+
+
+class LogTargetNow(BaseModel):
+    """What a record is about, as it is now; the page links to it."""
+
+    name: str
+    # The course an exam is in
+    course_id: int | None = None
+
+
+class OperationLogRead(BaseModel):
+    id: int
+    created_at: datetime
+    user_id: int | None
+    user_name: str | None
+    # The account's name now, None when it is gone
+    user_now: str | None = None
+    action: str
+    target_type: str | None
+    target_id: int | None
+    target_name: str | None
+    # None for deleted targets
+    target_now: LogTargetNow | None = None
+    success: bool
+    file_count: int
+    details: dict
+    ip: str | None
+    device: str | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OperationLogPage(BaseModel):
+    items: list[OperationLogRead]
+    total: int
+    page: int
+    page_size: int
+
+
+class SystemItemRead(BaseModel):
+    item: str
+    # All empty until the first check
+    status: SystemCheckStatus | None = None
+    detail: str | None = None
+    # Start of the trouble that is still going on
+    since: datetime | None = None
+    checked_at: datetime | None = None
+    # Oldest first; None for days without a check
+    days: list[bool | None]
+
+
+class SystemIncidentRead(BaseModel):
+    id: int
+    item: str
+    status: SystemCheckStatus
+    started_at: datetime
+    ended_at: datetime | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SystemStatusRead(BaseModel):
+    items: list[SystemItemRead]
+    incidents: list[SystemIncidentRead]

@@ -20,7 +20,11 @@ from sqlalchemy import or_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.api.services.attachments import AttachmentIds, set_attachments
+from app.api.services.attachments import (
+    AttachmentIds,
+    list_waiting_attachments,
+    set_attachments,
+)
 from app.core.config import settings
 from app.db.session import get_session
 from app.models.models import (
@@ -32,14 +36,29 @@ from app.models.models import (
     Course,
     CourseCategory,
     CourseSummary,
+    LogAction,
+    LogTarget,
     UserRoles,
 )
 from app.utils.archive_processing import DONE, WAITING, get_step, start_job
 from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
+from app.utils.operation_log import (
+    Target,
+    archive_target,
+    course_target,
+    log_change,
+    write_log,
+)
 from app.utils.pdf_safety import UNREADABLE, UNSAFE, PdfCheckBusyError, check_pdf
 from app.utils.push import queue_push
 from app.utils.rate_limit import hit
+from app.utils.scan_results import (
+    FAILED,
+    scan_result,
+    scan_verdict,
+    scanned_attachments,
+)
 from app.utils.storage import get_object_size, get_storage_client
 from app.utils.virus_scan import VirusScanUnavailableError, is_infected
 
@@ -103,6 +122,85 @@ async def upload_archive(
     Upload a new archive and create course if not exists. Its attachments were uploaded
     before; without all of them nothing is saved.
     """
+    # Filled in on the way, so that a failure is recorded with what is known by then
+    pdf = scan_result(file.filename or "", file.size or 0)
+    try:
+        return await _save_archive(
+            file,
+            subject,
+            category,
+            professor,
+            archive_type,
+            has_answers,
+            filename,
+            academic_year,
+            attachment_ids,
+            original_sha256,
+            request,
+            current_user,
+            db,
+            pdf,
+        )
+    except Exception as error:
+        await _log_failed_upload(
+            request,
+            db,
+            current_user,
+            error,
+            f"{subject} {academic_year} {filename}",
+            pdf,
+            attachment_ids or [],
+        )
+        raise
+
+
+async def _log_failed_upload(
+    request, db, user, error, archive_name, pdf, attachment_ids
+) -> None:
+    refused = isinstance(error, HTTPException)
+    # Once an hour is enough for someone who is over the limit
+    if (
+        refused
+        and error.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        and await hit(f"upload-log:{user.user_id}", 1, 60 * 60)
+    ):
+        return
+    files = [pdf]
+    try:
+        await db.rollback()
+        attachments = await list_waiting_attachments(db, attachment_ids, user)
+        files += scanned_attachments(attachments)
+        await db.rollback()
+    except Exception:
+        # The page must still get the error that made the upload fail
+        logger.exception("Could not list the attachments of a failed upload")
+    await write_log(
+        request,
+        LogAction.UPLOAD_ARCHIVE,
+        user_id=user.user_id,
+        target=Target(LogTarget.ARCHIVE, None, archive_name),
+        success=False,
+        reason=error.detail if refused else "Failed to upload file",
+        files=files,
+    )
+
+
+async def _save_archive(
+    file: UploadFile,
+    subject: str,
+    category: CourseCategory,
+    professor: str,
+    archive_type: ArchiveType,
+    has_answers: bool,
+    filename: str,
+    academic_year: int,
+    attachment_ids: list[int] | None,
+    original_sha256: str | None,
+    request: Request | None,
+    current_user: UserRoles,
+    db: AsyncSession,
+    pdf: dict,
+) -> dict:
     if not await get_active_user(db, current_user.user_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
@@ -142,8 +240,10 @@ async def upload_archive(
 
     if file_size > MAX_UPLOAD_BYTES:
         raise too_large
+    pdf["size"] = file_size
     # The PDF header may follow some junk bytes, but must be near the start
     if b"%PDF-" not in file_content[:1024]:
+        pdf["result"] = FAILED
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="File is not a valid PDF"
         )
@@ -157,6 +257,8 @@ async def upload_archive(
             detail="Too many uploads are being checked, please try again later",
             headers={"Retry-After": "30"},
         )
+    if verdict in (UNREADABLE, UNSAFE):
+        pdf["result"] = FAILED
     if verdict == UNREADABLE:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="File is not a valid PDF"
@@ -174,6 +276,7 @@ async def upload_archive(
             detail="Virus scan is unavailable, please try again later",
             headers={"Retry-After": "60"},
         )
+    pdf["result"] = FAILED if infected else scan_verdict()
     if infected:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="File contains malware"
@@ -222,12 +325,27 @@ async def upload_archive(
 
         db.add(archive)
         await db.flush()
-        attachments = [
-            AttachmentRead.model_validate(attachment)
-            for attachment in await set_attachments(
-                db, archive.id, attachment_ids or [], current_user
+        rows = await set_attachments(
+            db, archive.id, attachment_ids or [], current_user
+        )
+        attachments = [AttachmentRead.model_validate(row) for row in rows]
+        if course_created:
+            await log_change(
+                db,
+                request,
+                current_user.user_id,
+                LogAction.CREATE_COURSE,
+                course_target(course),
+                category=category,
             )
-        ]
+        await log_change(
+            db,
+            request,
+            current_user.user_id,
+            LogAction.UPLOAD_ARCHIVE,
+            archive_target(archive.id, course.name, academic_year, filename),
+            files=[pdf, *scanned_attachments(rows)],
+        )
         # Cancelled in the meantime, so it must not show up on the site
         if request and await request.is_disconnected():
             raise HTTPException(status_code=499, detail="Upload cancelled")

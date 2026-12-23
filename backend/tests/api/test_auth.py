@@ -305,7 +305,7 @@ async def test_login_direct_returns_token(
 
     async with session_maker() as session:
         response = await auth_service.login(
-            request=SimpleNamespace(scope={}, headers={}),
+            request=SimpleNamespace(scope={}, headers={}, client=None),
             response=Response(),
             form_data=SimpleNamespace(
                 username=user.name,
@@ -329,7 +329,7 @@ async def test_login_direct_rejects_unknown_user(session_maker):
     async with session_maker() as session:
         with pytest.raises(HTTPException) as exc:
             await auth_service.login(
-                request=SimpleNamespace(scope={}, headers={}),
+                request=SimpleNamespace(scope={}, headers={}, client=None),
                 response=Response(),
                 form_data=SimpleNamespace(
                     username="missing",

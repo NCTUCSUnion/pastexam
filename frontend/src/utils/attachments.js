@@ -43,7 +43,10 @@ const REFUSALS = {
 // Uploads the picked files among `files`, so that an archive can be saved with them.
 // Returns the list with { id, name, size } in their place. Files the server refuses come
 // first, as { name, size, problem }. Anything else that goes wrong is thrown.
-export async function uploadAttachments(files, onProgress, signal) {
+// `exam` is what the files are for: { archive_name } or, for a saved one, { archive_id }.
+export async function uploadAttachments(files, exam, onProgress, signal) {
+  // Files with the same key are one upload in the operation log
+  const context = { upload_key: `${Date.now()}-${Math.random().toString(36).slice(2)}`, ...exam }
   const uploaded = []
   const refused = []
   for (const file of files) {
@@ -52,7 +55,7 @@ export async function uploadAttachments(files, onProgress, signal) {
       continue
     }
     try {
-      const { data } = await archiveService.uploadAttachment(file, onProgress, signal)
+      const { data } = await archiveService.uploadAttachment(file, onProgress, signal, context)
       uploaded.push(data)
     } catch (error) {
       const problem = REFUSALS[error?.response?.data?.detail]

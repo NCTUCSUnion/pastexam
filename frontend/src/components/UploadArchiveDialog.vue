@@ -693,6 +693,13 @@ async function sendAttachments(signal) {
   if (!form.value.attachments.length) return true
   form.value.attachments = await uploadAttachments(
     form.value.attachments,
+    {
+      archive_name: [
+        String(form.value.subject).trim(),
+        new Date(form.value.academicYear).getFullYear(),
+        form.value.filename.trim(),
+      ].join(' '),
+    },
     (percent) => {
       progress.value =
         percent < 100

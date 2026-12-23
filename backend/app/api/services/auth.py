@@ -16,6 +16,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.core.config import settings
 from app.db.session import get_session
 from app.models.models import (
+    LogAction,
     LogoutRequest,
     PushSubscription,
     User,
@@ -32,12 +33,14 @@ from app.utils.auth import (
     read_expired_access_token,
 )
 from app.utils.auth_ws import is_ws_ticket_purpose, issue_ws_ticket
+from app.utils.client_info import get_client_ip
 from app.utils.cookies import (
     delete_refresh_cookie,
     read_refresh_cookie,
     set_refresh_cookie,
 )
 from app.utils.jwt import jwt
+from app.utils.operation_log import write_log
 from app.utils.rate_limit import hit, reset
 from app.utils.redis import get_redis
 from app.utils.sessions import (
@@ -58,6 +61,9 @@ router = APIRouter()
 # started the login (prevents login CSRF with someone else's token).
 OAUTH_CODE_TTL_SECONDS = 60
 OAUTH_CODE_KEY_PREFIX = "oauth_code:"
+
+# Anyone can fail to log in, so this bounds how fast one address can fill the log
+FAILED_LOGIN_LOGS_PER_HOUR = 60
 
 
 class OAuthCodeExchange(BaseModel):
@@ -116,7 +122,50 @@ async def _start_session(
     if user.deleted_at is not None or user.password_hash != password_hash:
         await revoke_session(refresh.session_id)
         return None
+    # Give the connection back: the login is recorded with one of its own
+    await db.commit()
     return refresh
+
+
+async def _log_failed_login(
+    request: Request,
+    db: AsyncSession,
+    provider: str | None,
+    reason: str,
+    user_id: int | None = None,
+) -> None:
+    await db.rollback()
+    if await hit(
+        f"login-log:{get_client_ip(request)}", FAILED_LOGIN_LOGS_PER_HOUR, 60 * 60
+    ):
+        return
+    await write_log(
+        request,
+        LogAction.LOGIN,
+        user_id=user_id,
+        success=False,
+        provider=provider,
+        reason=reason,
+    )
+
+
+async def _log_failed_local_login(
+    request: Request, db: AsyncSession, name: str, reason: str
+) -> None:
+    """Record a failed password login, with a better reason if the account has one.
+
+    A name without an account is not recorded: it may be a password typed into the
+    wrong field.
+    """
+    user = (await db.execute(select(User).where(User.name == name))).scalar_one_or_none()
+    user_id = user.id if user else None
+    if user is None:
+        reason = "unknown_account"
+    elif user.deleted_at is not None:
+        reason = "suspended"
+    elif not user.is_local or not user.password_hash:
+        reason = "no_password"
+    await _log_failed_login(request, db, "local", reason, user_id)
 
 
 def _login_callback_redirect(**params: str) -> RedirectResponse:
@@ -125,7 +174,20 @@ def _login_callback_redirect(**params: str) -> RedirectResponse:
     )
 
 
-async def _finish_oauth_login(request: Request, user: User) -> RedirectResponse:
+async def _reject_oauth_login(
+    request: Request,
+    db: AsyncSession,
+    provider: str,
+    error: str,
+    user_id: int | None = None,
+) -> RedirectResponse:
+    await _log_failed_login(request, db, provider, error, user_id)
+    return _login_callback_redirect(error=error)
+
+
+async def _finish_oauth_login(
+    request: Request, user: User, provider: str
+) -> RedirectResponse:
     """Hand the browser a one-time code it can trade for its tokens."""
     exchange_code = secrets.token_urlsafe(32)
     await get_redis().setex(
@@ -134,15 +196,21 @@ async def _finish_oauth_login(request: Request, user: User) -> RedirectResponse:
         str(user.id),
     )
     request.session["oauth_code"] = exchange_code
+    request.session["oauth_provider"] = provider
     return _login_callback_redirect(code=exchange_code)
 
 
 async def _sign_in(
-    request: Request, db: AsyncSession, user: User, *, new: bool = False
+    request: Request,
+    db: AsyncSession,
+    user: User,
+    provider: str,
+    *,
+    new: bool = False,
 ) -> RedirectResponse:
     """Save a new or returning OAuth user and finish the login with a redirect."""
     if not new and user.deleted_at is not None:
-        return _login_callback_redirect(error="suspended")
+        return await _reject_oauth_login(request, db, provider, "suspended", user.id)
     user.last_login = datetime.now(UTC)
     if new:
         db.add(user)
@@ -154,9 +222,9 @@ async def _sign_in(
         # No identifiers in the log: the subject is the student's NYCU id.
         await db.rollback()
         logger.warning("An OAuth sign-in conflicts with an existing account")
-        return _login_callback_redirect(error="conflict")
+        return await _reject_oauth_login(request, db, provider, "conflict")
     await db.refresh(user)
-    return await _finish_oauth_login(request, user)
+    return await _finish_oauth_login(request, user, provider)
 
 
 async def _find_user_by_email(db: AsyncSession, email: str) -> User | None:
@@ -186,6 +254,9 @@ async def login(
         settings.LOGIN_FAILURE_WINDOW_SECONDS,
     )
     if retry_after is not None:
+        await _log_failed_local_login(
+            request, db, form_data.username, "too_many_attempts"
+        )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many failed login attempts, please try again later",
@@ -199,6 +270,9 @@ async def login(
     )
     user = await authenticate_user(form_data.username, form_data.password, db)
     if not user:
+        await _log_failed_local_login(
+            request, db, form_data.username, "wrong_password"
+        )
         raise invalid_credentials
     password_hash = user.password_hash
 
@@ -210,7 +284,11 @@ async def login(
 
     refresh = await _start_session(db, user, password_hash)
     if refresh is None:
+        await _log_failed_local_login(
+            request, db, form_data.username, "wrong_password"
+        )
         raise invalid_credentials
+    await write_log(request, LogAction.LOGIN, user_id=user.id, provider="local")
     return _access_token_response(request, response, user, refresh)
 
 
@@ -251,18 +329,18 @@ async def auth_callback_endpoint(
     """
     stored_state = request.session.pop("csrf_token", None)
     if error or not code:
-        return _login_callback_redirect(error="denied")
+        return await _reject_oauth_login(request, db, "nycu", "denied")
 
     try:
         info = await oauth_callback(code, state, stored_state)
     except HTTPException as exc:
         logger.warning("OAuth callback failed: %s", exc.detail)
-        return _login_callback_redirect(
-            error="state" if exc.status_code == 400 else "provider"
+        return await _reject_oauth_login(
+            request, db, "nycu", "state" if exc.status_code == 400 else "provider"
         )
     if not info.get("sub") or not info.get("email"):
         logger.warning("OAuth provider returned no subject or email")
-        return _login_callback_redirect(error="provider")
+        return await _reject_oauth_login(request, db, "nycu", "provider")
 
     result = await db.execute(
         select(User).where(
@@ -292,9 +370,10 @@ async def auth_callback_endpoint(
                 nickname=info["name"],
                 is_local=False,
             ),
+            "nycu",
             new=True,
         )
-    return await _sign_in(request, db, user)
+    return await _sign_in(request, db, user, "nycu")
 
 
 @router.get("/providers")
@@ -344,20 +423,20 @@ async def google_callback_endpoint(
     if not settings.google_login_enabled:
         return _login_callback_redirect(error="provider")
     if error or not code:
-        return _login_callback_redirect(error="denied")
+        return await _reject_oauth_login(request, db, "google", "denied")
 
     try:
         info = await google_callback(code, state, stored_state)
     except HTTPException as exc:
         logger.warning("Google callback failed: %s", exc.detail)
-        return _login_callback_redirect(
-            error="state" if exc.status_code == 400 else "provider"
+        return await _reject_oauth_login(
+            request, db, "google", "state" if exc.status_code == 400 else "provider"
         )
 
     email = info.get("email") or ""
     if not info.get("sub") or not email:
         logger.warning("Google returned no subject or email")
-        return _login_callback_redirect(error="provider")
+        return await _reject_oauth_login(request, db, "google", "provider")
 
     # Only verified addresses of the school's own Google Workspace: `hd` is set by
     # Google for Workspace accounts and cannot be chosen by the user
@@ -367,7 +446,7 @@ async def google_callback_endpoint(
         or (info.get("hd") or "").lower() != domain
         or not email.endswith(f"@{domain}")
     ):
-        return _login_callback_redirect(error="domain")
+        return await _reject_oauth_login(request, db, "google", "domain")
 
     result = await db.execute(select(User).where(User.google_sub == info["sub"]))
     user = result.scalar_one_or_none()
@@ -379,7 +458,7 @@ async def google_callback_endpoint(
             # bound to another Google account (e.g. a reissued address) stays closed
             if user.is_local or user.google_sub is not None:
                 logger.warning("Google sign-in matched an account it may not open")
-                return _login_callback_redirect(error="conflict")
+                return await _reject_oauth_login(request, db, "google", "conflict")
             user.google_sub = info["sub"]
 
     if user is None:
@@ -398,9 +477,10 @@ async def google_callback_endpoint(
                 nickname=local_part,
                 is_local=False,
             ),
+            "google",
             new=True,
         )
-    return await _sign_in(request, db, user)
+    return await _sign_in(request, db, user, "google")
 
 
 @router.post("/oauth/exchange")
@@ -416,10 +496,12 @@ async def oauth_exchange(
     Only the browser session that completed the callback can redeem it.
     """
     stored_code = request.session.pop("oauth_code", None)
+    provider = request.session.pop("oauth_provider", None)
     # Compare bytes: compare_digest rejects non-ASCII str with a TypeError (500)
     if not stored_code or not hmac.compare_digest(
         stored_code.encode(), body.code.encode()
     ):
+        await _log_failed_login(request, db, provider, "code")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid login code"
         )
@@ -431,9 +513,11 @@ async def oauth_exchange(
     )
     refresh = await _start_session(db, user, user.password_hash) if user else None
     if refresh is None:
+        await _log_failed_login(request, db, provider, "code")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid login code"
         )
+    await write_log(request, LogAction.LOGIN, user_id=user.id, provider=provider)
     return _access_token_response(request, response, user, refresh)
 
 
@@ -545,6 +629,7 @@ async def logout(
     if user:
         user.last_logout = datetime.now(UTC)
         await db.commit()
+        await write_log(request, LogAction.LOGOUT, user_id=user.id)
     return {"message": "Successfully logged out"}
 
 

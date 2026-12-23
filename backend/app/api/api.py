@@ -8,9 +8,11 @@ from app.api.services import (
     meme,
     my_archives,
     notifications,
+    operation_logs,
     push,
     reports,
     statistics,
+    system_status,
     users,
 )
 
@@ -32,3 +34,9 @@ api_router.include_router(
 )
 api_router.include_router(reports.router, prefix="/reports", tags=["reports"])
 api_router.include_router(push.router, prefix="/push", tags=["push"])
+api_router.include_router(
+    operation_logs.router, prefix="/operation-logs", tags=["operation-logs"]
+)
+api_router.include_router(
+    system_status.router, prefix="/system-status", tags=["system-status"]
+)

@@ -47,10 +47,12 @@ export const archiveService = {
     return api.post(`/courses/${courseId}/archives/download-links`, { archive_ids: archiveIds })
   },
 
-  // Belongs to no archive until one is saved with its id; answers with { id, name, size }
-  uploadAttachment(file, onProgress, signal) {
+  // Belongs to no archive until one is saved with its id; answers with { id, name, size }.
+  // `context` tells the operation log which upload the file is part of.
+  uploadAttachment(file, onProgress, signal, context = {}) {
     const formData = new FormData()
     formData.append('file', file)
+    Object.entries(context).forEach(([key, value]) => formData.append(key, value))
     return api.post('/attachments', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
       onUploadProgress: ({ progress }) => onProgress?.(Math.round((progress ?? 0) * 100)),

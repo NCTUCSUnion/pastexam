@@ -1,12 +1,13 @@
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import and_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.db.session import get_session
 from app.models.models import (
+    LogAction,
     Notification,
     NotificationCreate,
     NotificationRead,
@@ -14,6 +15,7 @@ from app.models.models import (
     UserRoles,
 )
 from app.utils.auth import require_admin
+from app.utils.operation_log import list_changes, log_change, notification_target
 from app.utils.push import queue_push
 
 router = APIRouter()
@@ -82,6 +84,7 @@ async def list_admin_notifications(
 )
 async def create_notification(
     notification_data: NotificationCreate,
+    request: Request = None,
     db: AsyncSession = Depends(get_session),
     current_user: UserRoles = Depends(require_admin),
 ):
@@ -92,6 +95,14 @@ async def create_notification(
     notification.updated_at = now
 
     db.add(notification)
+    await db.flush()
+    await log_change(
+        db,
+        request,
+        current_user.user_id,
+        LogAction.CREATE_NOTIFICATION,
+        notification_target(notification),
+    )
     await db.commit()
     await db.refresh(notification)
     await queue_push("push_announcements_task")
@@ -102,6 +113,7 @@ async def create_notification(
 async def update_notification(
     notification_id: int,
     notification_data: NotificationUpdate,
+    request: Request = None,
     db: AsyncSession = Depends(get_session),
     current_user: UserRoles = Depends(require_admin),
 ):
@@ -122,6 +134,7 @@ async def update_notification(
         update_data.get("starts_at", notification.starts_at),
         update_data.get("ends_at", notification.ends_at),
     )
+    before = {field: getattr(notification, field) for field in update_data}
     for field, value in update_data.items():
         setattr(notification, field, value)
 
@@ -129,6 +142,15 @@ async def update_notification(
     if not was_shown:
         # Publishing it again is news; editing it while users see it is not
         notification.pushed_at = None
+    if changes := list_changes(before, update_data):
+        await log_change(
+            db,
+            request,
+            current_user.user_id,
+            LogAction.UPDATE_NOTIFICATION,
+            notification_target(notification),
+            changes=changes,
+        )
 
     db.add(notification)
     await db.commit()
@@ -142,6 +164,7 @@ async def update_notification(
 )
 async def delete_notification(
     notification_id: int,
+    request: Request = None,
     db: AsyncSession = Depends(get_session),
     current_user: UserRoles = Depends(require_admin),
 ):
@@ -159,4 +182,11 @@ async def delete_notification(
     now = datetime.now(UTC)
     notification.deleted_at = now
     notification.updated_at = now
+    await log_change(
+        db,
+        request,
+        current_user.user_id,
+        LogAction.DELETE_NOTIFICATION,
+        notification_target(notification),
+    )
     await db.commit()
