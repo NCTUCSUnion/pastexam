@@ -21,9 +21,7 @@ test.describe('Admin Dashboard › Users', () => {
     await page.goto('/admin', { waitUntil: 'networkidle' })
     await expect(page).toHaveURL(/\/admin$/)
 
-    const tabs = page.getByRole('tab')
-    await expect(tabs).toHaveCount(3)
-    const userTab = tabs.nth(1)
+    const userTab = page.getByRole('tab', { name: '使用者管理' })
     await clickWhenVisible(userTab)
 
     await expect(page.getByRole('row', { name: /Admin/ })).toBeVisible()

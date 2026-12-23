@@ -123,12 +123,20 @@
     </div>
 
     <template #footer>
-      <template v-if="attachments.length">
+      <div class="flex gap-2 mr-auto">
         <Button
+          v-if="courseId && archiveId"
+          label="回報"
+          icon="pi pi-flag"
+          severity="secondary"
+          aria-haspopup="dialog"
+          @click="showReport = true"
+        />
+        <Button
+          v-if="attachments.length"
           :label="`附件 (${attachments.length})`"
           icon="pi pi-paperclip"
           severity="secondary"
-          class="mr-auto"
           aria-haspopup="dialog"
           @click="attachmentsPopover.toggle($event)"
         />
@@ -147,7 +155,7 @@
             </template>
           </AttachmentList>
         </Popover>
-      </template>
+      </div>
       <Button
         v-if="showDownload"
         label="下載"
@@ -158,6 +166,13 @@
       />
     </template>
   </Dialog>
+
+  <ReportArchiveDialog
+    v-if="reportMounted"
+    v-model:visible="showReport"
+    :archiveId="archiveId"
+    :archiveTitle="[courseName, displayYear, archiveTypeLabel].filter(Boolean).join(' ')"
+  />
 
   <Dialog
     v-if="discussionEnabled"
@@ -217,7 +232,15 @@
 import { useToast } from 'primevue/usetoast'
 import { useBreakpoint } from '../utils/useBreakpoint'
 import { ARCHIVE_TYPES } from '../constants/archive'
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue'
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 // No '@tato30/vue-pdf/style.css': it only styles the text and annotation layers,
@@ -226,10 +249,13 @@ import { VuePDF } from '@tato30/vue-pdf/minimal'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
 import AttachmentList from './AttachmentList.vue'
+import { useMountOnce } from '../utils/useMountOnce'
 import { getBooleanPreference } from '../utils/usePreferences'
 import { STORAGE_KEYS } from '../utils/storage'
 import { sharedArchiveLink } from '../utils/sharedArchive'
 import { trackEvent, EVENTS } from '../utils/analytics'
+
+const ReportArchiveDialog = defineAsyncComponent(() => import('./ReportArchiveDialog.vue'))
 
 // The minimal build leaves the worker to us; serve the version-matched file ourselves
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl
@@ -337,14 +363,16 @@ const archiveTypeLabel = computed(() => {
   return ARCHIVE_TYPES[archiveTypeKey] || (props.archiveType || '').trim()
 })
 
-const metaTextItems = computed(() => {
-  let year = ''
-  if (props.academicYear instanceof Date) {
-    year = String(props.academicYear.getFullYear())
-  } else if (props.academicYear !== null && props.academicYear !== undefined) {
-    year = String(props.academicYear).trim()
-  }
+const displayYear = computed(() => {
+  if (props.academicYear instanceof Date) return String(props.academicYear.getFullYear())
+  return String(props.academicYear ?? '').trim()
+})
 
+const showReport = ref(false)
+const reportMounted = useMountOnce(showReport)
+
+const metaTextItems = computed(() => {
+  const year = displayYear.value
   const courseName = (props.courseName || '').trim()
   const professorName = (props.professorName || '').trim()
   const typeLabel = (archiveTypeLabel.value || '').trim()

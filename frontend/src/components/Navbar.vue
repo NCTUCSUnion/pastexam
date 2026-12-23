@@ -135,29 +135,12 @@
       @google-login="handleGoogleLogin"
     />
 
-    <IssueReportDialog
-      v-if="issueReportMounted"
-      :visible="issueReportVisible"
-      @update:visible="handleIssueReportDialogClose"
-      v-model:type="issueForm.type"
-      v-model:title="issueForm.title"
-      v-model:description="issueForm.description"
-      v-model:contact="issueForm.contact"
-      v-model:course="issueForm.course"
-      v-model:professor="issueForm.professor"
-      v-model:year="issueForm.year"
-      v-model:examType="issueForm.examType"
-      :issueTypes="issueTypes"
-      :canSubmit="Boolean(canSubmitIssue)"
-      @cancel="closeIssueReportDialog"
-      @submit="submitIssueReport"
-    />
+    <IssueReportDialog v-if="issueReportMounted" v-model:visible="issueReportVisible" />
   </div>
 </template>
 
 <script>
 import { useBreakpoint } from '../utils/useBreakpoint'
-import { formatZhTw } from '../utils/time'
 import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken, removeToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
@@ -166,21 +149,7 @@ import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { useNotifications } from '../utils/useNotifications'
-import { getIssueContext } from '../utils/issueContext'
-import { MISSING_EXAM, missingExamDescription, missingExamTitle } from '../utils/missingExam'
-import { STORAGE_KEYS, removeLocalItem, getLocalJson, getLocalItem } from '../utils/storage'
-
-// Of a missing exam, course to examType are filled in instead of the title
-const emptyIssueForm = () => ({
-  type: '',
-  title: '',
-  description: '',
-  contact: '',
-  course: '',
-  professor: '',
-  year: '',
-  examType: '',
-})
+import { STORAGE_KEYS, removeLocalItem } from '../utils/storage'
 
 export default {
   name: 'AppNavbar',
@@ -203,18 +172,7 @@ export default {
       userData: null,
       loading: false,
       issueReportVisible: false,
-      // State of the open page, taken when the issue dialog opens
-      issueArchiveContext: null,
       issueReportMounted: false,
-      issueForm: emptyIssueForm(),
-      issueTypes: [
-        { label: '考古題缺失', value: MISSING_EXAM },
-        { label: 'Bug / 程式錯誤', value: 'bug' },
-        { label: '功能建議', value: 'enhancement' },
-        { label: '效能問題', value: 'performance' },
-        { label: 'UI/UX 問題', value: 'ui-ux' },
-        { label: '其他問題', value: 'question' },
-      ],
       notificationCenterMounted: false,
     }
   },
@@ -473,225 +431,8 @@ export default {
     },
 
     openIssueReportDialog() {
-      this.issueArchiveContext = getIssueContext()
       this.issueReportVisible = true
       trackEvent(EVENTS.OPEN_ISSUE_REPORT)
-    },
-
-    closeIssueReportDialog() {
-      this.issueReportVisible = false
-      this.issueForm = emptyIssueForm()
-    },
-
-    handleIssueReportDialogClose(visible) {
-      this.issueReportVisible = visible
-      if (!visible) {
-        this.issueForm = emptyIssueForm()
-      }
-    },
-
-    submitIssueReport() {
-      const { type, contact } = this.issueForm
-      const isMissingExam = type === MISSING_EXAM
-      const title = isMissingExam ? missingExamTitle(this.issueForm) : this.issueForm.title
-      const description = isMissingExam
-        ? missingExamDescription(this.issueForm)
-        : this.issueForm.description
-
-      trackEvent(EVENTS.SUBMIT_ISSUE_REPORT, {
-        type,
-        hasContact: !!contact,
-        titleLength: title.length,
-        descriptionLength: description.length,
-      })
-
-      const systemInfo = this.getSystemInfo()
-      const issueBody = this.formatIssueBody(description, contact, systemInfo, type)
-      const repoOwner = 'nctucsunion'
-      const repoName = 'pastexam'
-      const githubUrl =
-        `https://github.com/${repoOwner}/${repoName}/issues/new?` +
-        `title=${encodeURIComponent(title)}&` +
-        `body=${encodeURIComponent(issueBody)}`
-
-      window.open(githubUrl, '_blank')
-
-      this.closeIssueReportDialog()
-      this.toast.add({
-        severity: 'success',
-        summary: '已跳轉到 GitHub',
-        detail: '請在 GitHub 頁面完成問題提交',
-        life: 3000,
-      })
-    },
-
-    getSystemInfo() {
-      const nav = navigator
-      return {
-        userAgent: nav.userAgent,
-        platform: nav.platform,
-        language: nav.language,
-        url: window.location.href,
-        route: {
-          path: this.$route?.path || null,
-          name: this.$route?.name || null,
-          fullPath: this.$route?.fullPath || null,
-        },
-        pageContext: this.getIssuePageContext?.() ?? null,
-        timestamp: new Date().toISOString(),
-      }
-    },
-
-    getIssuePageContext() {
-      const context = {
-        selectedSubject: null,
-        adminCurrentTab: null,
-        archiveContext: null,
-      }
-
-      try {
-        context.selectedSubject = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
-      } catch {
-        context.selectedSubject = null
-      }
-
-      try {
-        context.adminCurrentTab = getLocalItem(STORAGE_KEYS.local.ADMIN_CURRENT_TAB)
-      } catch {
-        context.adminCurrentTab = null
-      }
-
-      context.archiveContext = this.issueArchiveContext ?? null
-
-      return context
-    },
-
-    getBrowserInfo(userAgent) {
-      if (userAgent.includes('Chrome') && !userAgent.includes('Edge')) {
-        const chromeMatch = userAgent.match(/Chrome\/(\d+\.\d+)/)
-        return chromeMatch ? `Chrome ${chromeMatch[1]}` : 'Chrome'
-      } else if (userAgent.includes('Firefox')) {
-        const firefoxMatch = userAgent.match(/Firefox\/(\d+\.\d+)/)
-        return firefoxMatch ? `Firefox ${firefoxMatch[1]}` : 'Firefox'
-      } else if (userAgent.includes('Safari') && !userAgent.includes('Chrome')) {
-        const safariMatch = userAgent.match(/Safari\/(\d+\.\d+)/)
-        return safariMatch ? `Safari ${safariMatch[1]}` : 'Safari'
-      } else if (userAgent.includes('Edge')) {
-        const edgeMatch = userAgent.match(/Edge\/(\d+\.\d+)/)
-        return edgeMatch ? `Edge ${edgeMatch[1]}` : 'Edge'
-      }
-      return 'Unknown Browser'
-    },
-
-    getOSInfo(platform, userAgent) {
-      if (userAgent.includes('Mac OS X')) {
-        const macMatch = userAgent.match(/Mac OS X (\d+_\d+)/)
-        if (macMatch) {
-          const version = macMatch[1].replace('_', '.')
-          return `macOS ${version}`
-        }
-        return 'macOS'
-      } else if (userAgent.includes('Windows')) {
-        if (userAgent.includes('Windows NT 10.0')) return 'Windows 10/11'
-        if (userAgent.includes('Windows NT 6.3')) return 'Windows 8.1'
-        if (userAgent.includes('Windows NT 6.1')) return 'Windows 7'
-        return 'Windows'
-      } else if (userAgent.includes('Linux')) {
-        return 'Linux'
-      } else if (userAgent.includes('Android')) {
-        const androidMatch = userAgent.match(/Android (\d+\.\d+)/)
-        return androidMatch ? `Android ${androidMatch[1]}` : 'Android'
-      } else if (userAgent.includes('iPhone') || userAgent.includes('iPad')) {
-        const iosMatch = userAgent.match(/OS (\d+_\d+)/)
-        if (iosMatch) {
-          const version = iosMatch[1].replace('_', '.')
-          return `iOS ${version}`
-        }
-        return 'iOS'
-      }
-      return platform || 'Unknown System'
-    },
-
-    formatTimestamp(timestamp) {
-      const options = {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        timeZone: 'Asia/Taipei',
-        hour12: false,
-      }
-      return formatZhTw(timestamp, options) + ' (UTC+8)'
-    },
-
-    formatIssueBody(description, contact, systemInfo, type) {
-      let body = ''
-
-      body += `<!-- type: ${type || 'question'} -->\n\n`
-
-      body += '## 問題描述\n\n' + description + '\n\n'
-
-      if (contact) {
-        body += '## 聯絡方式\n\n' + contact + '\n\n'
-      }
-
-      const browserInfo = this.getBrowserInfo(systemInfo.userAgent)
-      const osInfo = this.getOSInfo(systemInfo.platform, systemInfo.userAgent)
-      const formattedTime = this.formatTimestamp(systemInfo.timestamp)
-
-      const ctx = systemInfo.pageContext || {}
-      const archiveCtx = ctx.archiveContext || {}
-      const course = archiveCtx.course || {}
-      const preview = archiveCtx.preview || {}
-      const filters = archiveCtx.filters || {}
-
-      body += '## 頁面資訊\n\n'
-      body += `| 項目 | 資訊 |\n`
-      body += `|------|------|\n`
-      body += `| 目前頁面 | ${systemInfo.route?.fullPath || systemInfo.url} |\n`
-      if (course?.name || ctx.selectedSubject?.label) {
-        body += `| 課程 | ${(course?.name || ctx.selectedSubject?.label || '').trim()} |\n`
-      }
-      if (course?.id || ctx.selectedSubject?.id) {
-        body += `| 課程 ID | ${course?.id ?? ctx.selectedSubject?.id} |\n`
-      }
-      if (filters?.year || filters?.professor || filters?.type || filters?.hasAnswers) {
-        body += `| 篩選 | year=${filters?.year || '-'}, professor=${filters?.professor || '-'}, type=${filters?.type || '-'}, hasAnswers=${filters?.hasAnswers ? 'Y' : 'N'} |\n`
-      }
-      if (filters?.searchQuery) {
-        body += `| 搜尋 | ${filters.searchQuery} |\n`
-      }
-      if (preview?.open) {
-        body += `| 預覽 | open=true, archiveId=${preview.archiveId || '-'}, name=${preview.name || '-'} |\n`
-      }
-      if (systemInfo.route?.path === '/admin' && ctx.adminCurrentTab !== null) {
-        body += `| 管理頁籤 | ${ctx.adminCurrentTab} |\n`
-      }
-      body += '\n'
-
-      body += '## 環境資訊\n\n'
-      body += `| 項目 | 資訊 |\n`
-      body += `|------|------|\n`
-      body += `| 瀏覽器 | ${browserInfo} |\n`
-      body += `| 作業系統 | ${osInfo} |\n`
-      body += `| 語言設定 | ${systemInfo.language} |\n`
-      body += `| 回報時間 | ${formattedTime} |\n\n`
-
-      body += '<details>\n<summary>詳細系統資訊</summary>\n\n'
-      body += '```\n'
-      body += `User Agent: ${systemInfo.userAgent}\n`
-      body += `Platform: ${systemInfo.platform}\n`
-      body += `Timestamp: ${systemInfo.timestamp}\n`
-      body += `Route: ${JSON.stringify(systemInfo.route || {})}\n`
-      body += `Page Context: ${JSON.stringify(systemInfo.pageContext || {})}\n`
-      body += '```\n'
-      body += '</details>\n\n'
-
-      body += '---\n*此問題由交大資工考古題系統自動產生*'
-
-      return body
     },
   },
 
@@ -736,12 +477,6 @@ export default {
       }
 
       return items
-    },
-
-    canSubmitIssue() {
-      const { type, title, description, course, professor } = this.issueForm
-      if (type === MISSING_EXAM) return course.trim() && professor.trim()
-      return type && title.trim() && description.trim()
     },
   },
 }
