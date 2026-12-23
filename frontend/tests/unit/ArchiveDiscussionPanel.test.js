@@ -109,6 +109,30 @@ describe('ArchiveDiscussionPanel', () => {
     expect(sockets.length).toBe(2)
   })
 
+  it('replaces a socket that ended with the access token without showing it', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+    const first = lastSocket()
+    first.onopen()
+    await receive(first, { type: 'history', messages: [message(1)] })
+
+    first.onclose({ code: 4401 })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('msg 1')
+    expect(wrapper.text()).not.toContain('無法連線到討論區')
+    expect(wrapper.find('textarea').attributes('disabled')).toBeUndefined()
+    await flushPromises()
+    expect(sockets.length).toBe(2)
+
+    // What was posted in between comes with the new history, or before it
+    const second = lastSocket()
+    second.onopen()
+    await receive(second, { type: 'message', message: message(3) })
+    await receive(second, { type: 'history', messages: [message(1), message(2)] })
+    const text = wrapper.text()
+    expect(['msg 1', 'msg 2', 'msg 3'].map((m) => text.split(m).length - 1)).toEqual([1, 1, 1])
+  })
+
   it('shows the empty state once history is loaded', async () => {
     const wrapper = mountPanel()
     await flushPromises()

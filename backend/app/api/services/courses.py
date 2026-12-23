@@ -43,10 +43,14 @@ from app.utils.auth import (
     get_active_user,
     get_current_token,
     get_current_user,
-    is_token_blacklisted,
     require_admin,
 )
-from app.utils.auth_ws import get_ws_ticket_payload, issue_ws_ticket
+from app.utils.auth_ws import (
+    get_ws_ticket_payload,
+    is_ws_login_over,
+    issue_ws_ticket,
+    seconds_to_next_ws_check,
+)
 from app.utils.discussion_hub import discussion_hub
 from app.utils.names import find_course, require_name
 from app.utils.rate_limit import hit
@@ -55,6 +59,7 @@ from app.utils.storage import presigned_get_url
 router = APIRouter()
 
 DISCUSSION_MESSAGE_MAX_LENGTH = 200
+DISCUSSION_LOGIN_CHECK_SECONDS = 30
 
 
 def _discussion_public_display_name(*, nickname: str | None, name: str | None) -> str:
@@ -291,15 +296,13 @@ async def archive_discussion_ws(
     # a pooled DB connection: every query below opens and closes its own session.
     await websocket.accept()
 
-    payload = await get_ws_ticket_payload(websocket, f"discussion:{archive_id}")
-    if not payload:
+    login = await get_ws_ticket_payload(websocket, f"discussion:{archive_id}")
+    if not login:
         await websocket.close(code=4401)
         return
 
-    user_id = payload["uid"]
-    token = payload["token"]
-    exp = payload.get("exp")
-    exp_ts = float(exp) if exp is not None else None
+    user_id = login["uid"]
+    receiving: asyncio.Task | None = None
 
     try:
         # One session for the checks and the history
@@ -334,10 +337,23 @@ async def archive_discussion_ws(
         )
 
         while True:
-            raw = await websocket.receive_text()
-            if exp_ts is not None and exp_ts < datetime.now(UTC).timestamp():
+            # Expiry, logging out and being suspended must end the socket even if
+            # the user only reads, so check now and then while nothing arrives. The
+            # receive goes on meanwhile; cancelling it could lose a message.
+            if receiving is None:
+                receiving = asyncio.create_task(websocket.receive_text())
+            await asyncio.wait(
+                {receiving},
+                timeout=seconds_to_next_ws_check(login, DISCUSSION_LOGIN_CHECK_SECONDS),
+            )
+            # Raises once the client has left
+            raw = receiving.result() if receiving.done() else None
+            if await is_ws_login_over(login):
                 await websocket.close(code=4401)
                 return
+            if raw is None:
+                continue
+            receiving = None
             try:
                 data = json.loads(raw)
             except json.JSONDecodeError:
@@ -365,11 +381,6 @@ async def archive_discussion_ws(
                     )
                 )
                 continue
-
-            # Logging out or being deleted must also end an already open socket.
-            if await is_token_blacklisted(token):
-                await websocket.close(code=4401)
-                return
 
             retry_after = await hit(
                 f"discussion:{user_id}",
@@ -424,6 +435,9 @@ async def archive_discussion_ws(
     finally:
         # Also after a failed history query; a no-op for a socket that never joined
         discussion_hub.disconnect(archive_id, websocket)
+        if receiving is not None:
+            receiving.cancel()
+            await asyncio.gather(receiving, return_exceptions=True)
 
 
 @router.delete("/{course_id}/archives/{archive_id}/discussion/{message_id}")

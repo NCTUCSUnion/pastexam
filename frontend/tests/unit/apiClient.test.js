@@ -10,6 +10,8 @@ let toastAddMock
 let routerPushMock
 let handlerStore
 let currentRouteMock
+let apiCallMock
+let refreshSessionMock
 
 const setupClientModule = async () => {
   handlerStore = {
@@ -19,28 +21,35 @@ const setupClientModule = async () => {
     responseErr: [],
   }
 
-  axiosCreateSpy = vi.fn(() => ({
-    interceptors: {
-      request: {
-        use: (success, error) => {
-          handlerStore.request.push(success)
-          handlerStore.requestErr.push(error)
+  // The instance is itself callable: api(config) sends a request again
+  apiCallMock = vi.fn()
+  axiosCreateSpy = vi.fn(() =>
+    Object.assign(apiCallMock, {
+      interceptors: {
+        request: {
+          use: (success, error) => {
+            handlerStore.request.push(success)
+            handlerStore.requestErr.push(error)
+          },
+        },
+        response: {
+          use: (success, error) => {
+            handlerStore.response.push(success)
+            handlerStore.responseErr.push(error)
+          },
         },
       },
-      response: {
-        use: (success, error) => {
-          handlerStore.response.push(success)
-          handlerStore.responseErr.push(error)
-        },
-      },
-    },
-  }))
+    })
+  )
 
   vi.doMock('axios', () => ({
     default: {
       create: axiosCreateSpy,
     },
   }))
+
+  refreshSessionMock = vi.fn(async () => false)
+  vi.doMock('@/utils/session', () => ({ refreshSession: refreshSessionMock }))
 
   toastAddMock = vi.fn()
   vi.doMock('@/utils/toast', () => ({
@@ -141,30 +150,46 @@ describe('api client interceptors', () => {
     dispatchSpy.mockRestore()
   })
 
-  it('handles unauthorized websocket close code', async () => {
-    sessionStorage.setItem('auth-token', 'token-xyz')
-    localStorage.setItem('auth-token', 'token-xyz')
-    const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
+  it('sends a request again once with the renewed token', async () => {
+    refreshSessionMock.mockResolvedValue(true)
+    apiCallMock.mockResolvedValue({ data: 'ok' })
+    const config = { method: 'get', url: '/courses', headers: { Authorization: 'Bearer old' } }
 
-    const { bindUnauthorizedWebSocket, WS_UNAUTHORIZED_CLOSE_CODE } =
-      await import('@/api/services/client.js')
+    await expect(responseError({ response: { status: 401 }, config })).resolves.toEqual({
+      data: 'ok',
+    })
+    expect(apiCallMock).toHaveBeenCalledTimes(1)
+    const retried = apiCallMock.mock.calls[0][0]
+    expect(retried).toMatchObject({ method: 'get', url: '/courses' })
 
-    const closeHandlers = []
-    const ws = {
-      addEventListener: vi.fn((type, handler) => {
-        if (type === 'close') closeHandlers.push(handler)
-      }),
-    }
-
-    bindUnauthorizedWebSocket(ws)
-    closeHandlers.forEach((handler) => handler({ code: WS_UNAUTHORIZED_CLOSE_CODE }))
-
-    expect(sessionStorage.getItem('auth-token')).toBeNull()
-    expect(localStorage.getItem('auth-token')).toBeNull()
-    expect(dispatchSpy).toHaveBeenCalledWith(expect.any(CustomEvent))
+    // Still refused: no second round, the user is logged out
+    const error = { response: { status: 401 }, config: retried }
+    await expect(responseError(error)).rejects.toBe(error)
+    expect(refreshSessionMock).toHaveBeenCalledTimes(1)
+    expect(apiCallMock).toHaveBeenCalledTimes(1)
     expect(routerPushMock).toHaveBeenCalledWith('/')
+  })
 
-    dispatchSpy.mockRestore()
+  it('does not refresh again for a request sent before the last refresh', async () => {
+    sessionStorage.setItem('auth-token', 'new')
+    apiCallMock.mockResolvedValue({ data: 'ok' })
+    const config = { method: 'get', url: '/courses', headers: { Authorization: 'Bearer old' } }
+
+    await responseError({ response: { status: 401 }, config })
+    expect(refreshSessionMock).not.toHaveBeenCalled()
+    expect(apiCallMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the user logged in when the refresh could not be asked for', async () => {
+    sessionStorage.setItem('auth-token', 'old')
+    const offline = new Error('Network Error')
+    refreshSessionMock.mockRejectedValue(offline)
+    const config = { method: 'get', url: '/courses', headers: { Authorization: 'Bearer old' } }
+
+    await expect(responseError({ response: { status: 401 }, config })).rejects.toBe(offline)
+    expect(sessionStorage.getItem('auth-token')).toBe('old')
+    expect(toastAddMock).not.toHaveBeenCalled()
+    expect(routerPushMock).not.toHaveBeenCalled()
   })
 
   it('does not redirect when already on root path', async () => {

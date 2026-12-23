@@ -23,6 +23,7 @@ from app.utils.auth import (
     get_password_hash,
     require_admin,
 )
+from app.utils.sessions import revoke_user_sessions
 
 router = APIRouter()
 
@@ -252,6 +253,9 @@ async def update_user(
 
     await db.commit()
     await db.refresh(user)
+    if user_data.password is not None:
+        # Whoever knew the old password must sign in again
+        await revoke_user_sessions(user_id)
 
     return user
 
@@ -283,6 +287,8 @@ async def delete_user(
     # Restoring brings the account back as a regular user
     user.is_admin = False
     await db.commit()
+    # Restoring the account later must not bring old logins back
+    await revoke_user_sessions(user_id)
 
     return {"detail": "User suspended successfully"}
 

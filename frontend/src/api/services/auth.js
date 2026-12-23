@@ -1,6 +1,7 @@
 import { api } from './client'
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL
+const LOGOUT_TIMEOUT_MS = 5_000
 
 export const authService = {
   login() {
@@ -31,7 +32,21 @@ export const authService = {
     return response.data
   },
 
-  logout() {
-    return api.post('/auth/logout')
+  // Rejects when the server could not be told after two attempts: the login session,
+  // and the cookie that scripts cannot remove, then go on
+  async logout() {
+    const attempt = async () => {
+      try {
+        await api.post('/auth/logout', null, { timeout: LOGOUT_TIMEOUT_MS })
+      } catch (error) {
+        // Refused: the session was already over
+        if (!(error.response?.status < 500)) throw error
+      }
+    }
+    try {
+      await attempt()
+    } catch {
+      await attempt()
+    }
   },
 }

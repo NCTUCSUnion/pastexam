@@ -332,7 +332,8 @@ function scheduleReconnect() {
   }, delay)
 }
 
-async function connect() {
+// `renew` replaces a socket that ended with its access token: the panel stays as it is
+async function connect({ renew = false } = {}) {
   const seq = (connectSeq += 1)
   closeSocket()
   if (!props.enabled) return
@@ -341,10 +342,12 @@ async function connect() {
   if (!courseId || !archiveId) return
   if (!currentUser.value) return
 
-  connecting.value = true
-  connected.value = false
-  loading.value = true
-  historyLoaded.value = false
+  if (!renew) {
+    connecting.value = true
+    connected.value = false
+    loading.value = true
+    historyLoaded.value = false
+  }
 
   let ws
   try {
@@ -354,6 +357,7 @@ async function connect() {
     if (seq !== connectSeq) return
     loading.value = false
     connecting.value = false
+    connected.value = false
     // A logged-out user is sent to log in by the API client
     if (error?.response?.status !== 401) scheduleReconnect()
     return
@@ -375,6 +379,7 @@ async function connect() {
 
   // The server joins the discussion before it reads the history, so messages and
   // deletions can arrive ahead of the history that may not reflect them yet
+  let historyReceived = false
   const early = []
   const deletedIds = new Set()
 
@@ -402,10 +407,11 @@ async function connect() {
         messages.value = [...data.messages, ...early.filter((m) => !known.has(m.id))]
           .filter((m) => !deletedIds.has(m.id))
           .sort((a, b) => a.id - b.id)
+        historyReceived = true
         historyLoaded.value = true
         loading.value = false
         await nextTick()
-        scrollToBottom()
+        if (!renew) scrollToBottom()
         return
       }
       if (data.type === 'error') {
@@ -423,7 +429,7 @@ async function connect() {
       }
       if (data.type === 'message' && data.message) {
         const incoming = data.message
-        if (!historyLoaded.value) early.push(incoming)
+        if (!historyReceived) early.push(incoming)
         if (messages.value.some((m) => m.id === incoming.id)) return
         const user = currentUser.value
         const preferredName = (profile.value.nickname || profile.value.name || '').trim()
@@ -440,7 +446,7 @@ async function connect() {
         return
       }
       if (data.type === 'delete' && data.message_id) {
-        if (!historyLoaded.value) deletedIds.add(data.message_id)
+        if (!historyReceived) deletedIds.add(data.message_id)
         messages.value = messages.value.filter((m) => m.id !== data.message_id)
       }
     } catch {
@@ -462,10 +468,19 @@ async function connect() {
   ws.onclose = (event) => {
     if (seq !== connectSeq) return
     if (ws.__manualClose) return
+    // The access token ran out: the next ticket comes with a new one, or the API
+    // client logs the user out
+    if (event?.code === 4401 && historyReceived) {
+      // Not sent in time; hand the text back
+      if (pendingContent !== null && !draft.value) draft.value = pendingContent
+      pendingContent = null
+      socket = null
+      connect({ renew: true })
+      return
+    }
     connected.value = false
     connecting.value = false
     loading.value = false
-    if (event?.code === 4401) return
     scheduleReconnect()
   }
 }

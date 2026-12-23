@@ -1,10 +1,11 @@
 import json
 import re
 import secrets
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, WebSocket
 
-from app.utils.auth import decode_access_token
+from app.utils.auth import decode_access_token, is_token_blacklisted
 from app.utils.redis import get_redis
 
 # Browsers cannot send headers with a WebSocket, so sockets authenticate with a
@@ -63,3 +64,22 @@ async def get_ws_ticket_payload(websocket: WebSocket, purpose: str) -> dict | No
     if payload.get("uid") != data.get("uid"):
         return None
     return {**payload, "token": data["token"]}
+
+
+def seconds_to_next_ws_check(payload: dict, interval: float) -> float:
+    """How long an open socket may wait before is_ws_login_over: `interval`, or less
+    when its access token expires sooner."""
+    exp = payload.get("exp")
+    if exp is None:
+        return interval
+    left = float(exp) - datetime.now(UTC).timestamp()
+    return min(interval, max(left, 0) + 0.05)
+
+
+async def is_ws_login_over(payload: dict) -> bool:
+    """Whether the access token behind an open socket has expired or its session was
+    logged out. `payload` comes from get_ws_ticket_payload."""
+    exp = payload.get("exp")
+    if exp is not None and float(exp) < datetime.now(UTC).timestamp():
+        return True
+    return await is_token_blacklisted(payload["token"])
