@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.db.session import get_session
 from app.models.models import SystemStatusRead, UserRoles
 from app.utils.auth import require_admin
-from app.utils.rate_limit import hit
+from app.utils.rate_limit import limit_requests
 from app.utils.system_checks import check_system, read_status
 
 router = APIRouter()
@@ -32,13 +32,9 @@ async def check_system_now(
     Check every part of the site now (admin only)
     """
     # One count for all admins: each check asks the login servers
-    retry_after = await hit("system-check", CHECKS_PER_MINUTE, 60)
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many checks, please try again later",
-            headers={"Retry-After": str(retry_after)},
-        )
+    await limit_requests(
+        "system-check", CHECKS_PER_MINUTE, 60, "Too many checks, please try again later"
+    )
     # Give the connection back while the checks wait for others
     await db.rollback()
     await check_system()

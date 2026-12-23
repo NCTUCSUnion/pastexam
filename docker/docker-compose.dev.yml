@@ -16,9 +16,7 @@ services:
       - /app/node_modules
       - ../frontend:/app
     networks:
-      app_network:
-        aliases:
-          - frontend
+      - app_network
 
   backend:
     build: 
@@ -41,9 +39,7 @@ services:
     env_file:
       - ../backend/.env
     networks:
-      app_network:
-        aliases:
-          - backend
+      - app_network
 
   worker:
     image: pastexam-backend-dev:latest
@@ -97,9 +93,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      app_network:
-        aliases:
-          - rustfs
+      - app_network
 
   redis:
     image: redis:7.4.5-alpine3.21
@@ -125,9 +119,7 @@ services:
     volumes:
       - clamav_data:/var/lib/clamav
     networks:
-      app_network:
-        aliases:
-          - clamav
+      - app_network
 
   nginx:
     image: nginx:1.30.9

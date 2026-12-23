@@ -31,7 +31,7 @@ from app.models.models import (
 from app.utils.archive_processing import forget_attempts, start_processing
 from app.utils.auth import get_current_user, require_admin
 from app.utils.push import queue_push
-from app.utils.rate_limit import hit
+from app.utils.rate_limit import limit_requests
 from app.utils.review_items import archive_title
 
 router = APIRouter()
@@ -96,15 +96,12 @@ async def create_report(
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
-    retry_after = await hit(
-        f"report:{current_user.user_id}", settings.REPORT_LIMIT_PER_HOUR, 60 * 60
+    await limit_requests(
+        f"report:{current_user.user_id}",
+        settings.REPORT_LIMIT_PER_HOUR,
+        60 * 60,
+        "Too many reports, please try again later",
     )
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many reports, please try again later",
-            headers={"Retry-After": str(retry_after)},
-        )
     user_agent = request.headers.get("user-agent", "")[:MAX_USER_AGENT_LENGTH]
     item = await _build_item(db, report, user_agent)
     item.reporter_id = current_user.user_id

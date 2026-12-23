@@ -32,9 +32,10 @@ from app.models.models import (
     LogTarget,
     UserRoles,
 )
+from app.utils.archives import get_archive_or_404, remove_orphan
 from app.utils.auth import get_current_user
 from app.utils.operation_log import Target, archive_target, write_log
-from app.utils.rate_limit import hit
+from app.utils.rate_limit import hit, limit_requests
 from app.utils.scan_results import FAILED, log_attachment, scan_result, scan_verdict
 from app.utils.storage import get_storage_client, object_exists, presigned_get_url
 from app.utils.virus_scan import VirusScanUnavailableError, is_infected
@@ -100,22 +101,6 @@ def _clean_name(file_name: str | None) -> str:
     if extension.lower() not in ALLOWED_EXTENSIONS:
         raise _bad_request("Attachment type is not allowed")
     return name
-
-
-async def _get_archive_or_404(
-    db: AsyncSession, course_id: int, archive_id: int
-) -> Archive:
-    query = select(Archive).where(
-        Archive.id == archive_id,
-        Archive.course_id == course_id,
-        Archive.deleted_at.is_(None),
-    )
-    archive = (await db.execute(query)).scalar_one_or_none()
-    if not archive:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
-        )
-    return archive
 
 
 async def _get_attachment_or_404(
@@ -289,17 +274,12 @@ async def _save_attachment(
 ) -> AttachmentRead:
     # Like uploads: every attempt counts, and admins work in bulk
     if not current_user.is_admin:
-        retry_after = await hit(
+        await limit_requests(
             f"attachment:{current_user.user_id}",
             settings.ATTACHMENT_LIMIT_PER_HOUR,
             60 * 60,
+            "Upload limit reached, please try again later",
         )
-        if retry_after is not None:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Upload limit reached, please try again later",
-                headers={"Retry-After": str(retry_after)},
-            )
 
     name = _clean_name(file.filename)
     content = await file.read(MAX_ATTACHMENT_BYTES + 1)
@@ -351,7 +331,7 @@ async def _save_attachment(
         logger.exception("Failed to store attachment %s", object_name)
         await db.rollback()
         if stored:
-            await _remove_orphan(storage_client, object_name)
+            await remove_orphan(storage_client, object_name)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to upload file",
@@ -368,7 +348,7 @@ async def get_attachment_download_url(
     db: AsyncSession = Depends(get_session),
 ):
     """Get a presigned URL that makes the browser save the file under its own name."""
-    archive = await _get_archive_or_404(db, course_id, archive_id)
+    archive = await get_archive_or_404(db, course_id, archive_id)
     attachment = await _get_attachment_or_404(db, archive_id, attachment_id)
     course = await db.get(Course, course_id)
     target = archive_target(
@@ -404,17 +384,3 @@ async def get_attachment_download_url(
             presigned_get_url, object_name, download_name=name
         )
     }
-
-
-async def _remove_orphan(storage_client, object_name: str) -> None:
-    """Delete a stored file whose database row could not be written."""
-    try:
-        await asyncio.to_thread(
-            storage_client.remove_object,
-            bucket_name=settings.RUSTFS_BUCKET_NAME,
-            object_name=object_name,
-        )
-    except Exception:
-        logger.warning(
-            "Could not remove orphaned attachment %s", object_name, exc_info=True
-        )

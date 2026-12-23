@@ -17,7 +17,6 @@ from fastapi import (
     status,
 )
 from sqlalchemy import or_
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.api.services.attachments import (
@@ -35,12 +34,13 @@ from app.models.models import (
     AttachmentRead,
     Course,
     CourseCategory,
-    CourseSummary,
+    CourseRead,
     LogAction,
     LogTarget,
     UserRoles,
 )
 from app.utils.archive_processing import DONE, WAITING, get_step, start_processing
+from app.utils.archives import remove_orphan, select_archive_items
 from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
 from app.utils.operation_log import (
@@ -52,7 +52,7 @@ from app.utils.operation_log import (
 )
 from app.utils.pdf_safety import UNREADABLE, UNSAFE, PdfCheckBusyError, check_pdf
 from app.utils.push import queue_push
-from app.utils.rate_limit import hit
+from app.utils.rate_limit import hit, limit_requests
 from app.utils.scan_results import (
     FAILED,
     scan_result,
@@ -80,21 +80,8 @@ async def find_same_file(
     The archive made from this very file, or whose download is this file, if any
     """
     query = (
-        select(
-            Archive.id,
-            Archive.name,
-            Archive.academic_year,
-            Archive.archive_type,
-            Archive.professor,
-            Archive.course_id,
-            Course.name.label("course_name"),
-        )
-        .join(Course, Course.id == Archive.course_id)
-        .where(
-            or_(Archive.original_sha256 == sha256, Archive.file_sha256 == sha256),
-            Archive.deleted_at.is_(None),
-            Course.deleted_at.is_(None),
-        )
+        select_archive_items()
+        .where(or_(Archive.original_sha256 == sha256, Archive.file_sha256 == sha256))
         .order_by(Archive.id)
         .limit(1)
     )
@@ -209,15 +196,12 @@ async def _save_archive(
     # Admins upload in bulk, so only regular users are limited. Every attempt
     # counts, so failing uploads cannot be repeated without limit either.
     if not current_user.is_admin:
-        retry_after = await hit(
-            f"upload:{current_user.user_id}", settings.UPLOAD_LIMIT_PER_HOUR, 60 * 60
+        await limit_requests(
+            f"upload:{current_user.user_id}",
+            settings.UPLOAD_LIMIT_PER_HOUR,
+            60 * 60,
+            "Upload limit reached, please try again later",
         )
-        if retry_after is not None:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Upload limit reached, please try again later",
-                headers={"Retry-After": str(retry_after)},
-            )
 
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(
@@ -289,7 +273,7 @@ async def _save_archive(
         course = Course(name=subject, category=category)
         db.add(course)
         await db.flush()
-    course_summary = CourseSummary.model_validate(course)
+    course_summary = CourseRead.model_validate(course)
 
     _, file_extension = os.path.splitext(file.filename)
     unique_filename = f"{uuid.uuid4()}{file_extension}"
@@ -325,9 +309,7 @@ async def _save_archive(
 
         db.add(archive)
         await db.flush()
-        rows = await set_attachments(
-            db, archive.id, attachment_ids or [], current_user
-        )
+        rows = await set_attachments(db, archive.id, attachment_ids or [], current_user)
         attachments = [AttachmentRead.model_validate(row) for row in rows]
         if course_created:
             await log_change(
@@ -350,15 +332,13 @@ async def _save_archive(
         if request and await request.is_disconnected():
             raise HTTPException(status_code=499, detail="Upload cancelled")
         await db.commit()
-        await db.refresh(archive)
+        stored = False  # from here on the file belongs to a saved archive
         await start_processing()
         await queue_push("push_exam_task", archive.id)
 
         # Everything the page needs to show the new archive (and course) without
         # reloading the lists
         return {
-            "success": True,
-            "message": "File uploaded successfully",
             "archive": {
                 **ArchiveRead.model_validate(archive).model_dump(),
                 "is_mine": True,
@@ -373,7 +353,7 @@ async def _save_archive(
     except Exception as error:
         await db.rollback()
         if stored:
-            await _remove_orphan(storage_client, object_name)
+            await remove_orphan(storage_client, object_name)
         if isinstance(error, HTTPException):
             raise
         logger.exception("Failed to upload archive %s", object_name)
@@ -403,17 +383,3 @@ async def get_processing_status(
     await db.rollback()
     file_size = await asyncio.to_thread(get_object_size, object_name)
     return {"step": DONE, "file_size": file_size}
-
-
-async def _remove_orphan(storage_client, object_name: str) -> None:
-    """Delete a stored file whose database row could not be written."""
-    try:
-        await asyncio.to_thread(
-            storage_client.remove_object,
-            bucket_name=settings.RUSTFS_BUCKET_NAME,
-            object_name=object_name,
-        )
-    except Exception:
-        logger.warning(
-            "Could not remove orphaned upload %s", object_name, exc_info=True
-        )

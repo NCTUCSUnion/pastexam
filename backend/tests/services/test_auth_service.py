@@ -149,7 +149,6 @@ async def test_google_callback_returns_normalized_profile(monkeypatch):
             "email": " Student@NYCU.edu.tw ",
             "email_verified": True,
             "hd": "nycu.edu.tw",
-            "name": "Student",
         }
     )
     monkeypatch.setattr(httpx, "AsyncClient", lambda *_, **__: fake_client)
@@ -161,7 +160,6 @@ async def test_google_callback_returns_normalized_profile(monkeypatch):
         "email": "student@nycu.edu.tw",
         "email_verified": True,
         "hd": "nycu.edu.tw",
-        "name": "Student",
     }
     token_call = fake_client.calls[0]
     assert token_call[2]["data"]["grant_type"] == "authorization_code"

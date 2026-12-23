@@ -64,12 +64,9 @@ async def test_public_notification_endpoints_return_active_only(
         ends_at=datetime.now(UTC) - timedelta(days=1),
     )
 
-    for path in ("/notifications", "/notifications/active"):
-        response = await client.get(path)
-        assert response.status_code == 200
-        body = response.json()
-        assert len(body) == 1
-        assert body[0]["id"] == active.id
+    response = await client.get("/notifications/active")
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()] == [active.id]
 
     async with session_maker() as session:
         await session.execute(delete(Notification))

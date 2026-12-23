@@ -32,11 +32,8 @@ jobs:
       - name: Start core services
         run: docker compose -f docker/docker-compose.dev.yml up -d db redis rustfs
 
-      - name: Run migrations
-        run: docker compose -f docker/docker-compose.dev.yml run --rm backend uv run alembic upgrade head
-
-      - name: Seed database
-        run: docker compose -f docker/docker-compose.dev.yml run --rm backend uv run python app/scripts/seed_db.py
+      - name: Migrate and seed database
+        run: docker compose -f docker/docker-compose.dev.yml run --rm backend uv run python -m app.db.init_db
 
       - name: Run backend tests with coverage
         run: |

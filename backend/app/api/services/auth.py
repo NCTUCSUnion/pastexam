@@ -4,6 +4,7 @@ import secrets
 from datetime import UTC, datetime
 from urllib.parse import urlencode, urlsplit
 
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
@@ -30,6 +31,7 @@ from app.utils.auth import (
     get_active_user,
     get_current_token,
     get_current_user,
+    is_token_blacklisted,
     read_expired_access_token,
 )
 from app.utils.auth_ws import is_ws_ticket_purpose, issue_ws_ticket
@@ -39,9 +41,8 @@ from app.utils.cookies import (
     read_refresh_cookie,
     set_refresh_cookie,
 )
-from app.utils.jwt import jwt
 from app.utils.operation_log import write_log
-from app.utils.rate_limit import hit, reset
+from app.utils.rate_limit import hit, limit_requests, reset
 from app.utils.redis import get_redis
 from app.utils.sessions import (
     RefreshToken,
@@ -157,7 +158,9 @@ async def _log_failed_local_login(
     A name without an account is not recorded: it may be a password typed into the
     wrong field.
     """
-    user = (await db.execute(select(User).where(User.name == name))).scalar_one_or_none()
+    user = (
+        await db.execute(select(User).where(User.name == name))
+    ).scalar_one_or_none()
     user_id = user.id if user else None
     if user is None:
         reason = "unknown_account"
@@ -270,9 +273,7 @@ async def login(
     )
     user = await authenticate_user(form_data.username, form_data.password, db)
     if not user:
-        await _log_failed_local_login(
-            request, db, form_data.username, "wrong_password"
-        )
+        await _log_failed_local_login(request, db, form_data.username, "wrong_password")
         raise invalid_credentials
     password_hash = user.password_hash
 
@@ -284,9 +285,7 @@ async def login(
 
     refresh = await _start_session(db, user, password_hash)
     if refresh is None:
-        await _log_failed_local_login(
-            request, db, form_data.username, "wrong_password"
-        )
+        await _log_failed_local_login(request, db, form_data.username, "wrong_password")
         raise invalid_credentials
     await write_log(request, LogAction.LOGIN, user_id=user.id, provider="local")
     return _access_token_response(request, response, user, refresh)
@@ -550,15 +549,12 @@ async def refresh_access_token(
         return _session_over()
     session_id, user_id = session
 
-    retry_after = await hit(
-        f"refresh:{session_id}", settings.REFRESH_LIMIT_PER_MINUTE, 60
+    await limit_requests(
+        f"refresh:{session_id}",
+        settings.REFRESH_LIMIT_PER_MINUTE,
+        60,
+        "Too many refreshes, please try again later",
     )
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many refreshes, please try again later",
-            headers={"Retry-After": str(retry_after)},
-        )
 
     user = await get_active_user(db, user_id)
     if user is None:
@@ -595,6 +591,7 @@ async def logout(
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     claims = read_expired_access_token(token) if scheme.lower() == "bearer" else None
     user_id = claims.get("uid") if claims else None
+    already_ended = claims is not None and await is_token_blacklisted(token)
 
     if _is_from_frontend(request):
         cookie = read_refresh_cookie(request)
@@ -626,7 +623,7 @@ async def logout(
         await db.commit()
 
     user = await get_active_user(db, user_id) if user_id is not None else None
-    if user:
+    if user and not already_ended:
         user.last_logout = datetime.now(UTC)
         await db.commit()
         await write_log(request, LogAction.LOGOUT, user_id=user.id)

@@ -44,9 +44,7 @@ def shown_now():
     )
 
 
-# Both paths serve the same list of notifications shown right now
 @router.get("/active", response_model=list[NotificationRead])
-@router.get("", response_model=list[NotificationRead])
 async def list_public_notifications(
     db: AsyncSession = Depends(get_session),
 ):
@@ -152,7 +150,6 @@ async def update_notification(
             changes=changes,
         )
 
-    db.add(notification)
     await db.commit()
     await db.refresh(notification)
     await queue_push("push_announcements_task")

@@ -20,7 +20,7 @@ from app.models.models import (
 )
 from app.utils.auth import get_current_user
 from app.utils.push import check_endpoint, check_keys, public_key
-from app.utils.rate_limit import hit
+from app.utils.rate_limit import limit_requests
 
 router = APIRouter()
 
@@ -78,17 +78,12 @@ async def save_push_device(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Push notifications are disabled",
         )
-    retry_after = await hit(
+    await limit_requests(
         f"push-device:{current_user.user_id}",
         settings.PUSH_DEVICE_LIMIT_PER_HOUR,
         60 * 60,
+        "Too many changes, please try again later",
     )
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many changes, please try again later",
-            headers={"Retry-After": str(retry_after)},
-        )
     try:
         check_endpoint(body.endpoint)
         check_keys(body.keys.p256dh, body.keys.auth)

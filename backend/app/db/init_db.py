@@ -148,14 +148,6 @@ async def _seed_initial_data():
             await session.commit()
 
 
-async def get_session():
-    """
-    Database dependency for FastAPI endpoints.
-    """
-    async with AsyncSessionLocal() as session:
-        yield session
-
-
 async def _main():
     try:
         await migrate_and_seed()

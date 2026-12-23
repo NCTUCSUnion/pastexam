@@ -38,7 +38,7 @@ SAMPLE_PDF = _make_pdf()
 def queued_jobs(monkeypatch):
     """Uploads only queue their processing here; a running worker must not see it."""
     pool = AsyncMock()
-    monkeypatch.setattr("app.worker.get_redis_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr("app.utils.jobs.get_redis_pool", AsyncMock(return_value=pool))
     return pool.enqueue_job
 
 
@@ -127,7 +127,6 @@ async def test_upload_archive_creates_course_and_archive(
         )
         assert response.status_code == 200
         body = response.json()
-        assert body["success"] is True
         archive_data = body["archive"]
         assert archive_data["name"] == f"Final Exam {unique}"
         assert archive_data["professor"] == "Prof. Test"
@@ -437,8 +436,6 @@ async def test_upload_archive_function_covers_creation_and_reuse(
         first = await _call("Direct Subject", "Direct Archive.pdf")
         second = await _call("Direct Subject", "Second Archive.pdf")
 
-        assert first["success"] is True
-        assert second["success"] is True
         assert first["archive"]["name"] == "Direct Archive.pdf"
         assert second["archive"]["name"] == "Second Archive.pdf"
 

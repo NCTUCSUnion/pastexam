@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime
 from enum import Enum as PyEnum
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from pydantic import Field as PydanticField
@@ -16,7 +16,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlmodel import Field, Relationship, SQLModel
+from sqlmodel import Field, SQLModel
 
 
 class CourseCategory(str, PyEnum):
@@ -92,8 +92,6 @@ class User(SQLModel, table=True):
         sa_column=Column(DateTime(timezone=True), nullable=True)
     )
 
-    archives: list["Archive"] = Relationship(back_populates="uploader")
-
 
 class Course(SQLModel, table=True):
     __tablename__ = "courses"
@@ -103,8 +101,6 @@ class Course(SQLModel, table=True):
     deleted_at: datetime | None = Field(
         sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-
-    archives: list["Archive"] = Relationship(back_populates="course")
 
 
 class Archive(SQLModel, table=True):
@@ -132,10 +128,8 @@ class Archive(SQLModel, table=True):
     file_sha256: str | None = Field(default=None, max_length=64, index=True)
 
     uploader_id: int | None = Field(default=None, foreign_key="users.id")
-    uploader: Optional["User"] = Relationship(back_populates="archives")
 
     course_id: int = Field(foreign_key="courses.id")
-    course: "Course" = Relationship(back_populates="archives")
 
     created_at: datetime = Field(
         sa_column=Column(
@@ -599,8 +593,6 @@ class UserRead(BaseModel):
 class UserPage(BaseModel):
     items: list[UserRead]
     total: int
-    page: int
-    page_size: int
 
 
 class UserCreate(BaseModel):
@@ -681,7 +673,7 @@ class CourseInfo(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class CourseSummary(BaseModel):
+class CourseRead(BaseModel):
     id: int
     name: str
     category: CourseCategory
@@ -786,7 +778,7 @@ class ArchiveDownloadLink(BaseModel):
 
 class ArchiveEditResult(ArchiveRead):
     # The course the archive is in after the edit
-    course: CourseSummary
+    course: CourseRead
     course_created: bool = False
     attachments: list[AttachmentRead] = []
 
@@ -810,14 +802,6 @@ class CourseCreate(BaseModel):
 class CourseUpdate(BaseModel):
     name: str | None = None
     category: CourseCategory | None = None
-
-
-class CourseRead(BaseModel):
-    id: int
-    name: str
-    category: CourseCategory
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 # Browsers' endpoints have a few hundred characters
@@ -892,8 +876,6 @@ class OperationLogRead(BaseModel):
 class OperationLogPage(BaseModel):
     items: list[OperationLogRead]
     total: int
-    page: int
-    page_size: int
 
 
 class SystemItemRead(BaseModel):
