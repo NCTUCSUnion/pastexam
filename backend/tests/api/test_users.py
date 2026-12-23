@@ -14,6 +14,7 @@ from app.api.services.users import (
 from app.main import app
 from app.models.models import User, UserCreate, UserRoles, UserUpdate
 from app.utils.auth import get_current_user
+from app.utils.sessions import create_session, rotate_refresh_token
 
 ADMIN_PATH = "/users/admin/users"
 
@@ -619,8 +620,11 @@ async def test_suspend_and_restore_user(client, paged_users, session_maker):
         ).json()
         assert everyone["total"] == 5
 
+        # Left over because Redis failed right after the suspension
+        old_login = await create_session(target_id)
         restore = await client.post(f"{ADMIN_PATH}/{target_id}/restore")
         assert restore.status_code == 200
+        assert (await rotate_refresh_token(old_login.token)).status == "invalid"
         assert restore.json()["suspended_at"] is None
         assert restore.json()["is_admin"] is False
 
