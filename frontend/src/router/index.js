@@ -86,7 +86,7 @@ router.beforeEach(async (to) => {
     return { name: 'Home' }
   }
   if (isSharedLink) {
-    return { name: 'Archive', replace: true }
+    return { name: 'Archive' }
   }
   if (to.meta.requiresGuest && isLoggedIn) {
     return { name: 'Archive' }
@@ -94,7 +94,7 @@ router.beforeEach(async (to) => {
   const keptTarget = to.name === 'Archive' && getSessionItem(STORAGE_KEYS.session.PUSH_TARGET)
   if (keptTarget) {
     removeSessionItem(STORAGE_KEYS.session.PUSH_TARGET)
-    return { name: 'Archive', query: { [keptTarget]: 'open' }, replace: true }
+    return { name: 'Archive', query: { [keptTarget]: 'open' } }
   }
   if (to.meta.requiresAdmin && (!currentUser || !currentUser.is_admin)) {
     return { name: 'Archive' }

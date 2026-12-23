@@ -404,6 +404,13 @@
                   </AccordionContent>
                 </AccordionPanel>
               </Accordion>
+              <div
+                v-if="archives.length && !groupedArchives.length"
+                class="flex flex-column align-items-center gap-2 py-5 text-500"
+              >
+                <i class="pi pi-inbox text-4xl"></i>
+                <span class="text-sm mt-2">沒有符合條件的考古題</span>
+              </div>
               <Menu v-if="isMobile" ref="cardMenu" :model="cardMenuItems" popup />
             </div>
             <div
@@ -547,12 +554,8 @@ const userData = ref(null)
 
 const archives = ref([])
 const loading = ref(true)
-const filters = ref({
-  year: '',
-  professor: '',
-  type: '',
-  hasAnswers: false,
-})
+const noFilters = () => ({ year: '', professor: '', type: '', hasAnswers: false })
+const filters = ref(noFilters())
 
 // On a phone the filters are folded away behind a button that counts the active ones
 const filtersOpen = ref(false)
@@ -998,17 +1001,20 @@ function showCourseMenu(response) {
   coursesList.value = response.data
 }
 
+// Resolves with whether the menu could be loaded
 async function fetchCourses() {
   try {
     loading.value = true
     // An old menu in memory shows at once; a newer one replaces it when it arrives
     showCourseMenu(await courseService.listCourses({ onRefresh: showCourseMenu }))
+    return true
   } catch (error) {
     notifyError(toast, error, {
       log: 'Error fetching courses:',
       summary: '載入失敗',
       detail: '無法載入課程資料',
     })
+    return false
   } finally {
     loading.value = false
   }
@@ -1030,9 +1036,7 @@ function filterBySubject(course) {
   showingFavorites.value = false
   selectedSubject.value = course.label
   selectedCourse.value = course.id
-  filters.value.professor = ''
-  filters.value.year = ''
-  filters.value.type = ''
+  filters.value = noFilters()
   expandedPanels.value = []
   shouldResetPanels.value = true
 
@@ -1484,8 +1488,12 @@ const openCardMenu = (event, archive) => {
 const confirmDelete = (archive) => {
   confirm.require({
     message: '確定要刪除此考古題嗎？',
-    header: '確認刪除',
+    header: '刪除確認',
     icon: 'pi pi-exclamation-triangle',
+    rejectClass: 'p-button-secondary p-button-outlined',
+    acceptClass: 'p-button-danger',
+    rejectLabel: '取消',
+    acceptLabel: '刪除',
     accept: () => {
       deleteArchive(archive)
     },
@@ -1589,9 +1597,14 @@ onMounted(async () => {
   }
   drawerReady.value = true
 
-  await fetchCourses()
+  const coursesLoaded = await fetchCourses()
   // Opened something from the favorites while the courses were still loading
   if (selectedCourse.value || showingFavorites.value) return
+  if (!coursesLoaded) {
+    // Nothing is known about the course, so it stays saved for the next visit
+    if (closedDrawerForSavedCourse) sidebarVisible.value = true
+    return
+  }
 
   if (shared) {
     await openSharedArchive(shared, savedArchivesRequest)
@@ -1630,9 +1643,8 @@ watch(keptSharedArchives, async () => {
   const shared = takeSharedArchive()
   if (!shared) return
   stopPicking()
-  filters.value = { year: '', professor: '', type: '', hasAnswers: false }
-  await fetchCourses()
-  await openSharedArchive(shared)
+  filters.value = noFilters()
+  if (await fetchCourses()) await openSharedArchive(shared)
 })
 
 async function openSharedArchive({ courseId, archiveId }, archivesRequest) {
@@ -1640,6 +1652,8 @@ async function openSharedArchive({ courseId, archiveId }, archivesRequest) {
     .flat()
     .find((item) => item.id === courseId)
   if (course) {
+    showingFavorites.value = false
+    if (isMobile.value) sidebarVisible.value = false
     selectedSubject.value = course.name
     selectedCourse.value = course.id
     setLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT, { label: course.name, id: course.id })
