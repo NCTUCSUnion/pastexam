@@ -6,7 +6,7 @@
     :modal="true"
     :draggable="false"
     :closeOnEscape="false"
-    :style="{ width: '350px', maxWidth: '85vw' }"
+    :style="{ width: '26rem', maxWidth: 'calc(100vw - 2rem)' }"
     :autoFocus="false"
   >
     <div class="w-full">
@@ -51,22 +51,30 @@
         </Divider>
       </div>
 
-      <div class="flex justify-content-between mt-3">
+      <div class="flex gap-2 mt-3">
         <Button
           icon="pi pi-graduation-cap"
           label="NYCU OAuth"
-          class="p-button-secondary p-button-outlined w-full"
+          class="p-button-secondary p-button-outlined flex-1"
           @click="$emit('oauth-login')"
         />
-      </div>
-      <div v-if="googleLoginEnabled" class="flex justify-content-between mt-2">
         <Button
+          v-if="googleLoginEnabled"
           icon="pi pi-google"
           label="Google OAuth"
-          class="p-button-secondary p-button-outlined w-full"
+          class="p-button-secondary p-button-outlined flex-1"
           @click="$emit('google-login')"
         />
       </div>
+
+      <!-- New tabs, so reading them does not close the login -->
+      <p class="login-consent">
+        登入即代表您同意<a href="/terms" target="_blank">服務條款</a>與<a
+          href="/privacy"
+          target="_blank"
+          >隱私權政策</a
+        >
+      </p>
     </div>
   </Dialog>
 </template>
@@ -87,6 +95,17 @@ defineEmits(['local-login', 'oauth-login', 'google-login'])
 </script>
 
 <style scoped>
+.login-consent {
+  margin: 1rem 0 0;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.login-consent a {
+  color: var(--p-primary-color);
+}
+
 :deep(.p-password) {
   width: 100%;
 }

@@ -48,7 +48,7 @@ export default defineConfig(({ mode }) => {
         siteHostname &&
         Sitemap({
           hostname: siteHostname,
-          dynamicRoutes: ['/archive', '/admin', '/login/callback'],
+          dynamicRoutes: ['/archive', '/terms', '/privacy', '/admin', '/login/callback'],
           changefreq: 'weekly',
           priority: 0.8,
           lastmod: new Date(),
