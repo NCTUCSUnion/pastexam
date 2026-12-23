@@ -724,4 +724,35 @@ describe('AdminView', () => {
 
     wrapper.unmount()
   })
+
+  it('shows what the operation log links to in its own tab', async () => {
+    const wrapper = createWrapper()
+    const { vm } = wrapper
+    vm.filterCategory = 'junior'
+    vm.filterUserType = true
+    vm.notificationSeverityFilter = 'info'
+    vm.handleTabChange('4')
+    await flushPromises()
+
+    vm.showInItsTab('course', 'Calculus')
+    await flushPromises()
+    expect(vm.currentTab).toBe('0')
+    expect(vm.filteredCourses.map(({ id }) => id)).toEqual([2])
+
+    vm.showInItsTab('user', 'Bob')
+    await flushPromises()
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    expect(vm.currentTab).toBe('1')
+    // Also when the user is suspended
+    const params = getUsersMock.mock.lastCall[0]
+    expect(params).toMatchObject({ search: 'Bob', status: 'all', page: 1 })
+    expect(params).not.toHaveProperty('is_admin')
+
+    vm.showInItsTab('notification', '過期公告')
+    await flushPromises()
+    expect(vm.currentTab).toBe('2')
+    expect(vm.filteredNotifications.map(({ id }) => id)).toEqual([2])
+    wrapper.unmount()
+  })
 })

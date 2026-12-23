@@ -11,6 +11,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     WebSocket,
     WebSocketDisconnect,
     status,
@@ -51,6 +52,7 @@ from app.models.models import (
     CoursesByCategory,
     CourseSummary,
     CourseUpdate,
+    LogAction,
     User,
     UserRoles,
 )
@@ -68,6 +70,13 @@ from app.utils.auth_ws import (
 )
 from app.utils.discussion_hub import discussion_hub
 from app.utils.names import find_course, require_name
+from app.utils.operation_log import (
+    archive_target,
+    course_target,
+    list_changes,
+    log_change,
+    write_log,
+)
 from app.utils.rate_limit import hit
 from app.utils.storage import object_exists, presigned_get_url
 
@@ -261,6 +270,7 @@ async def get_archive_preview_url(
 async def get_archive_download_url(
     course_id: int,
     archive_id: int,
+    request: Request = None,
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
@@ -290,6 +300,9 @@ async def get_archive_download_url(
     download_name = (
         f"{archive.academic_year}_{course_name}_{archive.professor}_{archive.name}.pdf"
     )
+    target = archive_target(
+        archive_id, course_name, archive.academic_year, archive.name
+    )
 
     # The browser opens the link as a page, so a link that fails would replace the site
     # with storage's error. Ask first, without holding a database connection.
@@ -315,6 +328,13 @@ async def get_archive_download_url(
         .values(download_count=Archive.download_count + 1)
     )
     await db.commit()
+    await write_log(
+        request,
+        LogAction.DOWNLOAD,
+        user_id=current_user.user_id,
+        target=target,
+        file_count=1,
+    )
 
     url = await asyncio.to_thread(
         presigned_get_url, object_name, download_name=download_name
@@ -328,6 +348,7 @@ async def get_archive_download_url(
 async def get_archive_download_links(
     course_id: int,
     body: ArchiveBatchDownload,
+    request: Request = None,
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
@@ -346,27 +367,45 @@ async def get_archive_download_links(
                 Archive.deleted_at.is_(None),
             )
             .values(download_count=Archive.download_count + 1)
-            .returning(Archive.id, Archive.object_name)
+            .returning(
+                Archive.id, Archive.object_name, Archive.academic_year, Archive.name
+            )
             .execution_options(synchronize_session=False)
         )
     ).all()
-    attachments = await list_attachments(db, [archive_id for archive_id, _ in rows])
+    attachments = await list_attachments(db, [row.id for row in rows])
+    course = await db.get(Course, course_id)
     await db.commit()
+    if rows:
+        # An exam downloaded together with its attachments comes here alone
+        target = (
+            archive_target(rows[0].id, course.name, rows[0].academic_year, rows[0].name)
+            if len(rows) == 1
+            else course_target(course)
+        )
+        await write_log(
+            request,
+            LogAction.DOWNLOAD,
+            user_id=current_user.user_id,
+            target=target,
+            file_count=len(rows),
+            archives=[f"{row.academic_year} {row.name}" for row in rows],
+        )
 
     # The same link as the preview, so the browser reuses a file it already loaded
     return await asyncio.to_thread(
         lambda: [
             ArchiveDownloadLink(
-                id=archive_id,
-                url=presigned_get_url(object_name),
+                id=row.id,
+                url=presigned_get_url(row.object_name),
                 attachments=[
                     AttachmentLink(
                         name=item.name, url=presigned_get_url(item.object_name)
                     )
-                    for item in attachments.get(archive_id, [])
+                    for item in attachments.get(row.id, [])
                 ],
             )
-            for archive_id, object_name in rows
+            for row in rows
         ]
     )
 
@@ -668,10 +707,27 @@ async def _resolve_target_course(
     return course, True
 
 
+def _archive_fields(
+    archive: Archive, course: Course, attachment_names: list[str]
+) -> dict:
+    """What the operation log compares before and after an edit."""
+    return {
+        "course": course.name,
+        "category": course.category,
+        "name": archive.name,
+        "professor": archive.professor,
+        "academic_year": archive.academic_year,
+        "archive_type": archive.archive_type,
+        "has_answers": archive.has_answers,
+        "attachments": "、".join(attachment_names),
+    }
+
+
 @router.patch("/{course_id}/archives/{archive_id}", response_model=ArchiveEditResult)
 async def update_archive(
     course_id: int,
     archive_id: int,
+    request: Request = None,
     name: Annotated[str | None, Form()] = None,
     professor: Annotated[str | None, Form()] = None,
     archive_type: Annotated[ArchiveType | None, Form()] = None,
@@ -691,6 +747,12 @@ async def update_archive(
     Only admins can update archives.
     """
     archive = await _get_archive_or_404(db, course_id, archive_id)
+    old_course = await db.get(Course, course_id)
+    old_names = []
+    if attachment_ids is not None:
+        attached = await list_attachments(db, [archive_id])
+        old_names = [item.name for item in attached.get(archive_id, [])]
+    before = _archive_fields(archive, old_course, old_names)
 
     if name is not None:
         archive.name = require_name(name, "Archive name")
@@ -713,10 +775,30 @@ async def update_archive(
         course = await _get_course_or_404(db, course_id)
     course_summary = CourseSummary.model_validate(course)
 
+    new_names = []
     if attachment_ids is not None:
-        await set_attachments(db, archive.id, attachment_ids, current_user)
+        rows = await set_attachments(db, archive.id, attachment_ids, current_user)
+        new_names = [item.name for item in rows]
 
     archive.updated_at = datetime.now(UTC)
+    if course_created:
+        await log_change(
+            db,
+            request,
+            current_user.user_id,
+            LogAction.CREATE_COURSE,
+            course_target(course),
+            category=course.category,
+        )
+    if changes := list_changes(before, _archive_fields(archive, course, new_names)):
+        await log_change(
+            db,
+            request,
+            current_user.user_id,
+            LogAction.UPDATE_ARCHIVE,
+            archive_target(archive.id, course.name, archive.academic_year, archive.name),
+            changes=changes,
+        )
 
     await db.commit()
     await db.refresh(archive)
@@ -736,6 +818,7 @@ async def update_archive(
 async def delete_archive(
     course_id: int,
     archive_id: int,
+    request: Request = None,
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
@@ -752,6 +835,14 @@ async def delete_archive(
         )
 
     archive.deleted_at = datetime.now(UTC)
+    course = await db.get(Course, course_id)
+    await log_change(
+        db,
+        request,
+        current_user.user_id,
+        LogAction.DELETE_ARCHIVE,
+        archive_target(archive.id, course.name, archive.academic_year, archive.name),
+    )
     await db.commit()
 
     return {"message": "Archive deleted successfully"}
@@ -760,6 +851,7 @@ async def delete_archive(
 @router.post("/admin/courses", response_model=CourseRead)
 async def create_course(
     course_data: CourseCreate,
+    request: Request = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
@@ -776,6 +868,15 @@ async def create_course(
     course = Course(name=name, category=course_data.category)
 
     db.add(course)
+    await db.flush()
+    await log_change(
+        db,
+        request,
+        current_user.user_id,
+        LogAction.CREATE_COURSE,
+        course_target(course),
+        category=course.category,
+    )
     await db.commit()
     await db.refresh(course)
 
@@ -786,6 +887,7 @@ async def create_course(
 async def update_course(
     course_id: int,
     course_data: CourseUpdate,
+    request: Request = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
@@ -813,11 +915,22 @@ async def update_course(
                 detail="Course with this name and category already exists",
             )
 
+    before = {"name": course.name, "category": course.category}
     if course_data.name is not None:
         course.name = course_data.name
     if course_data.category is not None:
         course.category = course_data.category
 
+    after = {"name": course.name, "category": course.category}
+    if changes := list_changes(before, after):
+        await log_change(
+            db,
+            request,
+            current_user.user_id,
+            LogAction.UPDATE_COURSE,
+            course_target(course),
+            changes=changes,
+        )
     await db.commit()
     await db.refresh(course)
 
@@ -827,6 +940,7 @@ async def update_course(
 @router.delete("/admin/courses/{course_id}")
 async def delete_course(
     course_id: int,
+    request: Request = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
@@ -842,9 +956,20 @@ async def delete_course(
         update(Archive)
         .where(Archive.course_id == course_id, Archive.deleted_at.is_(None))
         .values(deleted_at=current_time)
+        .returning(Archive.academic_year, Archive.name)
+        .execution_options(synchronize_session=False)
     )
-    deleted_archives = result.rowcount
+    archives = [f"{year} {name}" for year, name in result]
+    deleted_archives = len(archives)
     course.deleted_at = current_time
+    await log_change(
+        db,
+        request,
+        current_user.user_id,
+        LogAction.DELETE_COURSE,
+        course_target(course),
+        archives=archives,
+    )
 
     await db.commit()
 

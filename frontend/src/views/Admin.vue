@@ -10,6 +10,8 @@
             待處理事項
             <Badge v-if="pendingCount" :value="pendingCount" severity="danger" class="ml-2" />
           </Tab>
+          <Tab value="4">操作紀錄</Tab>
+          <Tab value="5">系統狀態</Tab>
         </TabList>
         <TabPanels>
           <TabPanel value="0">
@@ -342,6 +344,22 @@
           <TabPanel value="3">
             <ReviewItems v-if="currentTab === '3'" @pending-count="pendingCount = $event" />
           </TabPanel>
+
+          <TabPanel value="4">
+            <div class="p-2 md:p-4">
+              <OperationLogTab
+                v-if="logMounted"
+                :active="currentTab === '4'"
+                @find="showInItsTab"
+              />
+            </div>
+          </TabPanel>
+
+          <TabPanel value="5">
+            <div class="p-2 md:p-4">
+              <SystemStatusTab v-if="statusMounted" :active="currentTab === '5'" />
+            </div>
+          </TabPanel>
         </TabPanels>
       </Tabs>
 
@@ -602,7 +620,7 @@ defineOptions({
   name: 'AdminView',
 })
 
-import { ref, computed, watch, onBeforeUnmount, onMounted } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import { getCurrentUser } from '../utils/auth'
@@ -624,6 +642,10 @@ import {
 import ReviewItems from '../components/ReviewItems.vue'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { STORAGE_KEYS, getLocalItem, setLocalItem } from '../utils/storage'
+import { useMountOnce } from '../utils/useMountOnce'
+
+const OperationLogTab = defineAsyncComponent(() => import('../components/OperationLogTab.vue'))
+const SystemStatusTab = defineAsyncComponent(() => import('../components/SystemStatusTab.vue'))
 
 const confirm = useConfirm()
 const toast = useToast()
@@ -716,7 +738,7 @@ const TAB_STORAGE_KEY = STORAGE_KEYS.local.ADMIN_CURRENT_TAB
 const getInitialTab = () => {
   try {
     const savedTab = getLocalItem(TAB_STORAGE_KEY)
-    if (savedTab && ['0', '1', '2', '3'].includes(savedTab)) {
+    if (savedTab && ['0', '1', '2', '3', '4', '5'].includes(savedTab)) {
       return savedTab
     }
   } catch (e) {
@@ -726,6 +748,8 @@ const getInitialTab = () => {
 }
 
 const currentTab = ref(getInitialTab())
+const logMounted = useMountOnce(() => currentTab.value === '4')
+const statusMounted = useMountOnce(() => currentTab.value === '5')
 
 // Review items that wait, shown on their tab
 const pendingCount = ref(0)
@@ -1481,11 +1505,32 @@ const handleTabChange = (value) => {
     1: 'users',
     2: 'notifications',
     3: 'review-items',
+    4: 'operation-log',
+    5: 'system-status',
   }
 
   trackEvent(EVENTS.SWITCH_TAB, {
     tab: tabNames[tabValue] || tabValue,
   })
+}
+
+// From the operation log: show the tab of a course, user or notification with only it
+const showInItsTab = (type, name) => {
+  if (type === 'course') {
+    searchQuery.value = name
+    filterCategory.value = null
+    handleTabChange('0')
+  } else if (type === 'user') {
+    userSearchQuery.value = name
+    filterUserType.value = null
+    filterAccountType.value = null
+    filterUserStatus.value = 'all'
+    handleTabChange('1')
+  } else {
+    notificationSearchQuery.value = name
+    notificationSeverityFilter.value = null
+    handleTabChange('2')
+  }
 }
 
 watch(

@@ -133,6 +133,7 @@ describe('EditArchiveDialog', () => {
     updateArchiveMock.mockResolvedValueOnce({ data: savedArchive })
     await wrapper.vm.handleEdit()
     expect(uploadAttachmentMock).toHaveBeenCalledTimes(2)
+    expect(uploadAttachmentMock.mock.lastCall[3]).toMatchObject({ archive_id: 'a1' })
     expect(updateArchiveMock.mock.calls[0][2].attachment_ids).toBe('[2,3]')
   })
 

@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile, status
 from pydantic import AfterValidator, TypeAdapter
 from sqlalchemy import and_, or_
 from sqlmodel import select
@@ -23,9 +23,19 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_session
-from app.models.models import Archive, ArchiveAttachment, AttachmentRead, UserRoles
+from app.models.models import (
+    Archive,
+    ArchiveAttachment,
+    AttachmentRead,
+    Course,
+    LogAction,
+    LogTarget,
+    UserRoles,
+)
 from app.utils.auth import get_current_user
+from app.utils.operation_log import Target, archive_target, write_log
 from app.utils.rate_limit import hit
+from app.utils.scan_results import FAILED, log_attachment, scan_result, scan_verdict
 from app.utils.storage import get_storage_client, object_exists, presigned_get_url
 from app.utils.virus_scan import VirusScanUnavailableError, is_infected
 
@@ -191,13 +201,92 @@ async def set_attachments(
     return kept
 
 
+async def list_waiting_attachments(
+    db: AsyncSession, attachment_ids: list[int], user: UserRoles
+) -> list[ArchiveAttachment]:
+    """Those of these files that the user uploaded and that wait for an archive."""
+    if not attachment_ids:
+        return []
+    rows = await db.execute(
+        select(ArchiveAttachment)
+        .where(
+            ArchiveAttachment.id.in_(attachment_ids),
+            ArchiveAttachment.archive_id.is_(None),
+            ArchiveAttachment.uploader_id == user.user_id,
+        )
+        .order_by(ArchiveAttachment.id)
+    )
+    return rows.scalars().all()
+
+
+async def _describe_target(
+    db: AsyncSession, user: UserRoles, archive_id: int | None, archive_name: str | None
+) -> tuple[LogAction, Target | None]:
+    """What a refused attachment was for: an exam that an admin edits, or a new one."""
+    if archive_id is not None and user.is_admin:
+        row = (
+            await db.execute(
+                select(Archive, Course.name)
+                .join(Course, Course.id == Archive.course_id)
+                .where(Archive.id == archive_id)
+            )
+        ).one_or_none()
+        if row:
+            archive, course_name = row
+            return LogAction.UPDATE_ARCHIVE, archive_target(
+                archive.id, course_name, archive.academic_year, archive.name
+            )
+    target = Target(LogTarget.ARCHIVE, None, archive_name) if archive_name else None
+    return LogAction.UPLOAD_ARCHIVE, target
+
+
 @waiting_router.post("", response_model=AttachmentRead)
 async def upload_attachment(
     file: UploadFile,
+    # Only for the operation log: the files sent for one upload have the same
+    # `upload_key`, and are for the exam with this name or this id
+    upload_key: Annotated[str | None, Form(max_length=64)] = None,
+    archive_name: Annotated[str | None, Form()] = None,
+    archive_id: Annotated[int | None, Form()] = None,
+    request: Request = None,
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Scan and store a file that an archive can then be saved with."""
+    scan = scan_result(file.filename or "", file.size or 0, attachment=True)
+    try:
+        attachment = await _save_attachment(file, current_user, db, scan)
+    except Exception as error:
+        refused = isinstance(error, HTTPException)
+        # Once an hour is enough for someone who is over the limit
+        if (
+            refused
+            and error.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+            and await hit(f"attachment-log:{current_user.user_id}", 1, 60 * 60)
+        ):
+            raise
+        scan["reason"] = error.detail if refused else "Failed to upload file"
+        action, target = LogAction.UPLOAD_ARCHIVE, None
+        try:
+            await db.rollback()
+            action, target = await _describe_target(
+                db, current_user, archive_id, archive_name
+            )
+            await db.rollback()
+        except Exception:
+            # The page must still get the error that made the upload fail
+            logger.exception("Could not tell what a refused attachment was for")
+        await log_attachment(
+            request, current_user.user_id, upload_key, scan, action, target
+        )
+        raise
+    await log_attachment(request, current_user.user_id, upload_key, scan)
+    return attachment
+
+
+async def _save_attachment(
+    file: UploadFile, current_user: UserRoles, db: AsyncSession, scan: dict
+) -> AttachmentRead:
     # Like uploads: every attempt counts, and admins work in bulk
     if not current_user.is_admin:
         retry_after = await hit(
@@ -227,6 +316,7 @@ async def upload_attachment(
             detail="Virus scan is unavailable, please try again later",
             headers={"Retry-After": "60"},
         )
+    scan["result"] = FAILED if infected else scan_verdict()
     if infected:
         raise _bad_request("File contains malware")
 
@@ -271,12 +361,17 @@ async def get_attachment_download_url(
     course_id: int,
     archive_id: int,
     attachment_id: int,
+    request: Request = None,
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Get a presigned URL that makes the browser save the file under its own name."""
-    await _get_archive_or_404(db, course_id, archive_id)
+    archive = await _get_archive_or_404(db, course_id, archive_id)
     attachment = await _get_attachment_or_404(db, archive_id, attachment_id)
+    course = await db.get(Course, course_id)
+    target = archive_target(
+        archive_id, course.name, archive.academic_year, archive.name
+    )
     object_name, name = attachment.object_name, attachment.name
 
     # Like archives: a link that fails would replace the site with storage's error
@@ -294,6 +389,14 @@ async def get_attachment_download_url(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Attachment file not found"
         )
+    await write_log(
+        request,
+        LogAction.DOWNLOAD,
+        user_id=current_user.user_id,
+        target=target,
+        file_count=1,
+        attachment=name,
+    )
     return {
         "url": await asyncio.to_thread(
             presigned_get_url, object_name, download_name=name
