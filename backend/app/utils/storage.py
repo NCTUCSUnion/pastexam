@@ -30,7 +30,8 @@ def _get_client() -> Minio:
             # By default requests wait for minutes, and with a few of them the threads
             # that logins and course pages need as well are all taken
             http_client=urllib3.PoolManager(
-                timeout=urllib3.Timeout(connect=3, read=15),
+                # Sending a file counts as connecting, so a short stall must fit in there
+                timeout=urllib3.Timeout(connect=12, read=15),
                 retries=urllib3.Retry(
                     total=1, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504]
                 ),

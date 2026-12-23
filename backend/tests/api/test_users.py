@@ -82,7 +82,6 @@ async def test_admin_can_list_users(client):
         assert response.status_code == 200
         data = response.json()
         assert data["total"] >= 1, "Expected at least one user in seed data"
-        assert data["total"] >= 1
         assert 1 <= len(data["items"]) <= 10
     finally:
         app.dependency_overrides.pop(get_current_user, None)
