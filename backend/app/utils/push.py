@@ -16,6 +16,7 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.core.config import settings
+from app.utils.jobs import start_job
 from app.utils.vapid import (
     authorization,
     b64url_decode,
@@ -94,16 +95,9 @@ def public_key() -> str | None:
 
 
 async def queue_push(job: str, *args) -> None:
-    """Let the worker send a push. The request that causes it must not fail over it."""
-    if not settings.push_enabled:
-        return
-    from app.worker import get_redis_pool
-
-    try:
-        pool = await get_redis_pool()
-        await pool.enqueue_job(job, *args)
-    except Exception:
-        logger.warning("Could not queue %s", job, exc_info=True)
+    """Let the worker send a push, unless push notifications are disabled."""
+    if settings.push_enabled:
+        await start_job(job, *args)
 
 
 def _encrypt(payload: bytes, device: PushDeviceAddress) -> bytes:

@@ -18,6 +18,7 @@ from app.models.models import (
     OperationLog,
     ReviewItem,
 )
+from app.utils import jobs
 from app.utils.activity import TAIPEI
 
 
@@ -26,15 +27,15 @@ async def test_get_redis_pool(monkeypatch):
     async def fake_create_pool(settings):
         return f"pool-for-{settings}"
 
-    monkeypatch.setattr(worker, "create_pool", fake_create_pool)
-    pool = await worker.get_redis_pool()
+    monkeypatch.setattr(jobs, "create_pool", fake_create_pool)
+    pool = await jobs.get_redis_pool()
     assert pool == f"pool-for-{worker.WorkerSettings.redis_settings}"
 
 
 @pytest.mark.asyncio
 async def test_get_redis_pool_is_reused_within_an_event_loop():
-    first = await worker.get_redis_pool()
-    second = await worker.get_redis_pool()
+    first = await jobs.get_redis_pool()
+    second = await jobs.get_redis_pool()
     assert first is second
     assert await first.ping()
 
@@ -202,6 +203,41 @@ async def test_problems_are_left_to_an_admin_once(uploaded, session_maker, monke
     ]
 
 
+@pytest.mark.asyncio
+async def test_problems_are_noted_even_when_redis_stops(
+    uploaded, session_maker, monkeypatch
+):
+    monkeypatch.setattr(
+        worker, "_improve", AsyncMock(return_value=(b"smaller", ["ocr"], [2]))
+    )
+    redis = AsyncMock()
+    redis.enqueue_job.side_effect = ConnectionError
+
+    with pytest.raises(ConnectionError):  # from looking for the next file
+        await worker.process_archive_task({"redis": redis})
+
+    assert (await _stored(session_maker, uploaded.id)).processed_at is not None
+    assert await _items(session_maker, uploaded.id) == [
+        ("processing_failed", {"failed": ["ocr"], "kept_original": False}),
+        ("orientation", {"pages": [2]}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_pages_with_a_waiting_correction_are_not_asked_about_again(
+    uploaded, session_maker
+):
+    await _corrected(session_maker, uploaded.id)
+    async with session_maker() as session:
+        await worker.add_archive_item(
+            session, worker.ReviewItemType.ORIENTATION, uploaded.id, {"pages": [3]}
+        )
+        await session.commit()
+    assert await _items(session_maker, uploaded.id) == [
+        ("orientation", {"pages": [2, 3], "turns": {"3": 1}})
+    ]
+
+
 async def _corrected(session_maker, archive_id):
     async with session_maker() as session:
         session.add(
@@ -320,6 +356,41 @@ async def test_a_missing_file_does_not_stop_the_hashing(
 
 
 @pytest.mark.asyncio
+async def test_an_unreadable_file_does_not_stop_the_hashing(
+    uploaded, session_maker, monkeypatch
+):
+    async with session_maker() as session:
+        archive = await session.get(Archive, uploaded.id)
+        await session.execute(
+            update(Archive)
+            .where(Archive.file_sha256.is_(None), Archive.id != uploaded.id)
+            .values(file_sha256="")
+        )
+        broken = Archive(
+            **archive.model_dump(exclude={"id", "object_name"}), object_name="broken"
+        )
+        session.add(broken)
+        await session.commit()
+        broken_id = broken.id
+    read = worker._read_object
+
+    def read_object(storage_client, object_name):
+        if object_name == "broken":
+            raise S3Error(None, "InternalError", "", "", "", "")
+        return read(storage_client, object_name)
+
+    monkeypatch.setattr(worker, "_read_object", read_object)
+    await worker.hash_files_task({})
+
+    assert (await _stored(session_maker, uploaded.id)).file_sha256
+    async with session_maker() as session:
+        broken = await session.get(Archive, broken_id)
+        assert broken.file_sha256 is None  # tried again an hour later
+        await session.delete(broken)
+        await session.commit()
+
+
+@pytest.mark.asyncio
 async def test_removing_a_file_checks_that_it_is_unused(uploaded):
     uploaded.storage.objects["archives/1/old.pdf"] = b"old"
 
@@ -330,7 +401,9 @@ async def test_removing_a_file_checks_that_it_is_unused(uploaded):
 
 
 @pytest.mark.asyncio
-async def test_attachments_that_no_archive_took_are_removed(uploaded, session_maker):
+async def test_attachments_that_no_archive_took_are_removed(
+    uploaded, session_maker, monkeypatch
+):
     old = datetime.now(UTC) - timedelta(days=2)
     rows = {
         "forgotten": {"created_at": old},
@@ -346,6 +419,13 @@ async def test_attachments_that_no_archive_took_are_removed(uploaded, session_ma
         )
         await session.commit()
 
+    # A file that cannot be deleted now is left for the next run
+    monkeypatch.setattr(uploaded.storage, "remove_object", Mock(side_effect=OSError))
+    await worker.remove_unused_attachments_task({})
+    monkeypatch.undo()
+    monkeypatch.setattr(worker, "engine", session_maker.kw["bind"])
+    monkeypatch.setattr(worker, "get_storage_client", lambda: uploaded.storage)
+    assert names["forgotten"] in uploaded.storage.objects
     await worker.remove_unused_attachments_task({})
 
     kept = {names["just added"], names["used"]}

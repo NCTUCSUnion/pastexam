@@ -9,9 +9,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
-from weakref import WeakKeyDictionary
 
-from arq import ArqRedis, create_pool, cron, func
+from arq import cron, func
 from arq.connections import RedisSettings
 from minio.error import S3Error
 from sqlalchemy import delete, update
@@ -20,7 +19,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.api.services.notifications import shown_now
 from app.core.config import settings
-from app.db.init_db import engine
+from app.db.session import engine
 from app.models.models import (
     Archive,
     ArchiveAttachment,
@@ -40,6 +39,7 @@ from app.utils.archive_processing import (
     count_attempt,
     set_step,
 )
+from app.utils.jobs import start_job
 from app.utils.operation_log import delete_old_logs
 from app.utils.pdf_processing import PdfStepError, run_step, unsure_pages_file
 from app.utils.pdf_safety import SAFE, check_pdf
@@ -101,10 +101,10 @@ async def _improve(
 
 
 async def _replace_file(
-    ctx, archive_id: int, old_name: str, content: bytes, *, finish=None, **values
+    ctx, archive_id: int, old_name: str, content: bytes, finish
 ) -> None:
-    """Store a new file for an archive and delete the old one later. `finish` is run
-    together with that, if the archive still had the old file."""
+    """Store a new file for an archive and delete the old one later. `finish(db)` is
+    saved together with that, if the archive still had the old file."""
     # A new name, since browsers keep what they loaded under the old one
     folder, _ = os.path.split(old_name)
     new_name = f"{folder}/{uuid.uuid4()}.pdf"
@@ -124,29 +124,20 @@ async def _replace_file(
             .values(
                 object_name=new_name,
                 file_sha256=hashlib.sha256(content).hexdigest(),
-                **values,
             )
         )
-        if finish is not None and replaced.rowcount:
-            await db.execute(finish)
+        if replaced.rowcount:
+            await finish(db)
         await db.commit()
-    # Pages that are open now still hold links to the old file
-    await ctx["redis"].enqueue_job(
-        "remove_object_task",
-        old_name,
-        _defer_by=SIGNED_URL_LIFETIME + timedelta(minutes=5),
-    )
-
-
-async def _report_failure(archive_id: int, failed: list[str], kept: bool) -> None:
-    async with AsyncSession(engine) as db:
-        await add_archive_item(
-            db,
-            ReviewItemType.PROCESSING_FAILED,
-            archive_id,
-            {"failed": failed, "kept_original": kept},
+    try:
+        # Pages that are open now still hold links to the old file
+        await ctx["redis"].enqueue_job(
+            "remove_object_task",
+            old_name,
+            _defer_by=SIGNED_URL_LIFETIME + timedelta(minutes=5),
         )
-        await db.commit()
+    except Exception:
+        logger.exception("The replaced file %s stays in the storage", old_name)
 
 
 async def _process_next_file(ctx) -> bool:
@@ -178,24 +169,29 @@ async def _process_next_file(ctx) -> bool:
             improved = content
             failed.append("check")
 
-    done = {"processed_at": datetime.now(UTC)}
-    if improved != content:
-        await _replace_file(ctx, archive_id, object_name, improved, **done)
-    else:
-        async with AsyncSession(engine) as db:
-            await db.execute(
-                update(Archive)
-                .where(Archive.id == archive_id, Archive.object_name == object_name)
-                .values(**done)
+    async def finish(db: AsyncSession) -> None:
+        await db.execute(
+            update(Archive)
+            .where(Archive.id == archive_id)
+            .values(processed_at=datetime.now(UTC))
+        )
+        if failed:
+            await add_archive_item(
+                db,
+                ReviewItemType.PROCESSING_FAILED,
+                archive_id,
+                {"failed": failed, "kept_original": improved == content},
             )
-            await db.commit()
-    if failed:
-        await _report_failure(archive_id, failed, kept=improved == content)
-    if unsure:
-        async with AsyncSession(engine) as db:
+        if unsure:
             await add_archive_item(
                 db, ReviewItemType.ORIENTATION, archive_id, {"pages": unsure}
             )
+
+    if improved != content:
+        await _replace_file(ctx, archive_id, object_name, improved, finish)
+    else:
+        async with AsyncSession(engine) as db:
+            await finish(db)
             await db.commit()
     return True
 
@@ -236,11 +232,14 @@ async def _turn_next_file(ctx) -> bool:
     if waiting is None:
         return False
     item_id, details, archive_id, object_name = waiting
-    finish = (
-        update(ReviewItem)
-        .where(ReviewItem.id == item_id)
-        .values(details={"pages": details["pages"]})
-    )
+
+    async def finish(db: AsyncSession) -> None:
+        await db.execute(
+            update(ReviewItem)
+            .where(ReviewItem.id == item_id)
+            .values(details={"pages": details["pages"]})
+        )
+
     try:
         if await count_attempt(f"turn-{item_id}") > _MAX_PROCESSING_ATTEMPTS:
             raise PdfStepError("rotate")
@@ -252,7 +251,7 @@ async def _turn_next_file(ctx) -> bool:
     except PdfStepError:
         logger.exception("Could not turn pages of archive %s", archive_id)
         async with AsyncSession(engine) as db:
-            await db.execute(finish)
+            await finish(db)
             await add_archive_item(
                 db,
                 ReviewItemType.PROCESSING_FAILED,
@@ -262,7 +261,7 @@ async def _turn_next_file(ctx) -> bool:
             await db.commit()
         return True
     # Finished together with the new file, so no page is ever turned twice
-    await _replace_file(ctx, archive_id, object_name, turned, finish=finish)
+    await _replace_file(ctx, archive_id, object_name, turned, finish)
     return True
 
 
@@ -279,24 +278,22 @@ async def process_archive_task(ctx) -> None:
 async def hash_files_task(_ctx) -> None:
     """Note the hash of files stored before hashes were kept, or changed by hand."""
     storage_client = await asyncio.to_thread(get_storage_client)
-    while True:
-        async with AsyncSession(engine) as db:
-            waiting = (
-                await db.execute(
-                    select(Archive.id, Archive.object_name)
-                    .where(Archive.file_sha256.is_(None), Archive.deleted_at.is_(None))
-                    .limit(1)
+    async with AsyncSession(engine) as db:
+        waiting = (
+            await db.execute(
+                select(Archive.id, Archive.object_name).where(
+                    Archive.file_sha256.is_(None), Archive.deleted_at.is_(None)
                 )
-            ).first()
-        if waiting is None:
-            return
-        archive_id, object_name = waiting
+            )
+        ).all()
+    for archive_id, object_name in waiting:
         try:
             content = await asyncio.to_thread(_read_object, storage_client, object_name)
             file_hash = hashlib.sha256(content).hexdigest()
-        except S3Error as error:
-            if error.code != "NoSuchKey":
-                raise
+        except Exception as error:
+            if not (isinstance(error, S3Error) and error.code == "NoSuchKey"):
+                logger.warning("Could not read %s", object_name, exc_info=True)
+                continue
             file_hash = ""
         async with AsyncSession(engine) as db:
             await db.execute(
@@ -331,25 +328,29 @@ _ATTACHMENT_WAITS = timedelta(days=1)
 
 async def remove_unused_attachments_task(_ctx) -> None:
     """Delete attachments whose archive was never saved."""
+    unused = (
+        ArchiveAttachment.archive_id.is_(None),
+        ArchiveAttachment.created_at < datetime.now(UTC) - _ATTACHMENT_WAITS,
+    )
     async with AsyncSession(engine) as db:
-        object_names = (
-            (
-                await db.execute(
-                    delete(ArchiveAttachment)
-                    .where(
-                        ArchiveAttachment.archive_id.is_(None),
-                        ArchiveAttachment.created_at
-                        < datetime.now(UTC) - _ATTACHMENT_WAITS,
-                    )
-                    .returning(ArchiveAttachment.object_name)
-                )
-            )
-            .scalars()
-            .all()
+        rows = await db.execute(
+            select(ArchiveAttachment.id, ArchiveAttachment.object_name).where(*unused)
         )
-        await db.commit()
-    for object_name in object_names:
-        await remove_object_task(_ctx, object_name)
+        waiting = rows.all()
+    for attachment_id, object_name in waiting:
+        try:
+            async with AsyncSession(engine) as db:
+                deleted = await db.execute(
+                    delete(ArchiveAttachment).where(
+                        ArchiveAttachment.id == attachment_id, *unused
+                    )
+                )
+                if deleted.rowcount:
+                    await remove_object_task(_ctx, object_name)
+                await db.commit()
+        except Exception:
+            # The row is still there, so the next run tries again
+            logger.warning("Could not delete %s", object_name, exc_info=True)
 
 
 async def _push(push_type: PushType, message: PushMessage, *conditions) -> None:
@@ -456,8 +457,7 @@ async def push_report_result_task(_ctx, item_id: int) -> None:
 
 async def delete_old_logs_task(_ctx) -> None:
     async with AsyncSession(engine) as db:
-        deleted = await delete_old_logs(db)
-    logger.info("Deleted %d old operation log records", deleted)
+        await delete_old_logs(db)
 
 
 async def flag_downloads_task(_ctx) -> None:
@@ -489,6 +489,8 @@ async def start_reporting(ctx) -> None:
     except Exception:
         # Not worth keeping uploads waiting for
         logger.warning("Could not report that the worker started", exc_info=True)
+    # Not at once: ClamAV starts together with the worker and takes a while
+    await start_job("check_system_task", _defer_by=timedelta(minutes=5))
     ctx["reporting"] = asyncio.create_task(_report_alive())
 
 
@@ -503,6 +505,7 @@ class WorkerSettings:
     functions: ClassVar[list] = [
         func(process_archive_task, keep_result=0, timeout=20 * 60),
         remove_object_task,
+        func(check_system_task, keep_result=0),
         func(push_announcements_task, keep_result=0, timeout=10 * 60),
         func(push_exam_task, keep_result=0, timeout=10 * 60),
         func(push_report_result_task, keep_result=0, timeout=10 * 60),
@@ -529,7 +532,7 @@ class WorkerSettings:
         # 03:40 in Taiwan
         cron(delete_old_logs_task, hour=19, minute=40, keep_result=0),
         cron(flag_downloads_task, minute=7, keep_result=0),
-        cron(check_system_task, minute=0, run_at_startup=True, keep_result=0),
+        cron(check_system_task, minute=0, keep_result=0),
     ]
     on_startup = start_reporting
     on_shutdown = stop_reporting
@@ -540,18 +543,3 @@ class WorkerSettings:
     # On shutdown (e.g. a deploy) give the running job a chance to finish first; keep it
     # below the worker's stop_grace_period in docker-compose.yml
     job_completion_wait = 60
-
-
-_redis_pools: WeakKeyDictionary[asyncio.AbstractEventLoop, ArqRedis] = (
-    WeakKeyDictionary()
-)
-
-
-async def get_redis_pool() -> ArqRedis:
-    """Get the ARQ Redis pool for the running event loop, creating it once"""
-    loop = asyncio.get_running_loop()
-    pool = _redis_pools.get(loop)
-    if pool is None:
-        pool = await create_pool(WorkerSettings.redis_settings)
-        _redis_pools[loop] = pool
-    return pool
