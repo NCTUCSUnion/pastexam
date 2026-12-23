@@ -25,6 +25,7 @@ vi.mock('@/views/LoginCallback.vue', () => ({ default: { template: '<div />' } }
 vi.mock('@/views/NotFound.vue', () => ({ default: { template: '<div />' } }))
 
 const { default: router } = await import('@/router/index.js')
+const { getSessionJson } = await import('@/utils/storage')
 
 function login({ admin = false, id = 1 } = {}) {
   authMocks.isAuthenticated.mockReturnValue(true)
@@ -48,6 +49,22 @@ describe('router guard', () => {
   it('sends guests from protected pages to home', async () => {
     expect(await visit('/archive')).toBe('Home')
     expect(await visit('/admin')).toBe('Home')
+  })
+
+  it('keeps the exam of a shared link until the archive page opens it', async () => {
+    const link = '/archive?course=3&archive=42'
+    expect(await visit(link)).toBe('Home')
+    expect(getSessionJson('shared-archive')).toEqual({ courseId: 3, archiveId: 42 })
+
+    sessionStorage.clear()
+    login()
+    await router.push(link)
+    expect(router.currentRoute.value.fullPath).toBe('/archive')
+    expect(getSessionJson('shared-archive')).toEqual({ courseId: 3, archiveId: 42 })
+
+    sessionStorage.clear()
+    await router.push('/archive?course=3&archive=x')
+    expect(getSessionJson('shared-archive')).toBeNull()
   })
 
   it('sends logged-in users from home to the archive', async () => {

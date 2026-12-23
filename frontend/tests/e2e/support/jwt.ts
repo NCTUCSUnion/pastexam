@@ -43,52 +43,6 @@ const toBase64 = (text: string): string => {
   return output
 }
 
-const normalizeBase64 = (value: string) => {
-  let normalized = value.replace(/-/g, '+').replace(/_/g, '/')
-  while (normalized.length % 4 !== 0) {
-    normalized += '='
-  }
-  return normalized
-}
-
-const fromBase64ToBytes = (value: string): Uint8Array => {
-  const normalized = normalizeBase64(value)
-  const bytes: number[] = []
-
-  for (let i = 0; i < normalized.length; i += 4) {
-    const c1 = normalized[i]
-    const c2 = normalized[i + 1]
-    const c3 = normalized[i + 2]
-    const c4 = normalized[i + 3]
-
-    const n1 = BASE64_ALPHABET.indexOf(c1)
-    const n2 = BASE64_ALPHABET.indexOf(c2)
-    const n3 = c3 === '=' ? -1 : BASE64_ALPHABET.indexOf(c3)
-    const n4 = c4 === '=' ? -1 : BASE64_ALPHABET.indexOf(c4)
-
-    const combined = (n1 << 18) | (n2 << 12) | ((n3 < 0 ? 0 : n3) << 6) | (n4 < 0 ? 0 : n4)
-
-    bytes.push((combined >> 16) & 255)
-    if (n3 >= 0) {
-      bytes.push((combined >> 8) & 255)
-    }
-    if (n4 >= 0) {
-      bytes.push(combined & 255)
-    }
-  }
-
-  return new Uint8Array(bytes)
-}
-
-export const fromBase64ToBinaryString = (value: string): string => {
-  const bytes = fromBase64ToBytes(value)
-  let result = ''
-  for (const byte of bytes) {
-    result += String.fromCharCode(byte)
-  }
-  return result
-}
-
 const encodeTokenSegment = (input: Record<string, unknown>) =>
   toBase64(JSON.stringify(input)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 

@@ -19,7 +19,7 @@
     </div>
 
     <div ref="messagesRef" class="flex-1 overflow-auto p-3 flex flex-column gap-2">
-      <div v-if="loading" class="flex-1 flex align-items-center justify-content-center">
+      <div v-if="loading || !enabled" class="flex-1 flex align-items-center justify-content-center">
         <ProgressSpinner class="app-progress-spinner" :strokeWidth="8" aria-label="載入中" />
       </div>
       <div

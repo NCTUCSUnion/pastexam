@@ -139,3 +139,20 @@ html.dark {
 .p-component * {
   transition: none !important;
 }
+
+/* iPhones zoom the page in when a text field smaller than 16px gets the focus */
+@media (pointer: coarse) {
+  .p-inputtext,
+  .p-textarea,
+  .p-select-label {
+    font-size: 16px !important;
+  }
+}
+
+/* Deleting stands out in the menu of an archive card */
+.card-menu-delete {
+  --p-menu-item-color: var(--p-red-500);
+  --p-menu-item-focus-color: var(--p-red-500);
+  --p-menu-item-icon-color: var(--p-red-500);
+  --p-menu-item-icon-focus-color: var(--p-red-500);
+}

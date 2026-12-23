@@ -1,6 +1,5 @@
 import { userTest as test, expect } from '../support/userTest'
 import { JSON_HEADERS } from '../support/constants'
-import { fromBase64ToBinaryString } from '../support/jwt'
 import { clickWhenVisible } from '../support/ui'
 
 test.describe('User › Archive browsing', () => {
@@ -101,22 +100,18 @@ test.describe('User › Archive browsing', () => {
       })
     })
 
-    await page.route('**/pdf.worker*.js', async (route) => {
-      await route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'application/javascript' },
-        body: '',
-      })
-    })
-
-    const pdfBody = fromBase64ToBinaryString(
-      'JVBERi0xLjUKJcTl8uXrPgoxIDAgb2JqPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDIgMCBSPj4KZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHMgWzMgMCBSXS9Db3VudCAxPj4KZW5kb2JqCjMgMCBvYmo8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCA1OTUgODQyXS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXMgPDwvUHJvY1Nl0dDU2V0Wy9QREZdPj4+Pj4KZW5kb2JqCjQgMCBvYmo8PC9MZW5ndGggNTI+PnN0cmVhbQpIL0YgMTIgVGYgMTIgVG0gMCBUZgoKZW5kc3RyZWFtCmVuZG9iagogNSAwIG9iag8+PnN0YXJ0eHJlZgoxNjYKJSVFT0YK'
-    )
+    // One blank page; pdf.js does without the cross-reference table
+    const pdfBody = `%PDF-1.4
+1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj
+3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>> endobj
+trailer <</Root 1 0 R>>
+%%EOF`
 
     await page.route('https://example.com/preview.pdf', async (route) => {
       await route.fulfill({
         status: 200,
-        headers: { 'content-type': 'application/pdf' },
+        headers: { 'content-type': 'application/pdf', 'access-control-allow-origin': '*' },
         body: pdfBody,
       })
     })
@@ -224,7 +219,8 @@ test.describe('User › Archive browsing', () => {
     const previewDialog = page.getByRole('dialog').first()
     await expect(previewDialog).toBeVisible()
     await expect(previewDialog).toContainText('期末考')
-    // The discussion socket opens with a ticket, never with the access token
+    await expect(previewDialog.locator('.pdf-page canvas')).toBeVisible()
+    // The discussion connects after the first page, with a ticket instead of the access token
     await expect
       .poll(() =>
         page.evaluate(

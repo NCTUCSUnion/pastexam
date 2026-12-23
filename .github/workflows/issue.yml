@@ -26,7 +26,8 @@ jobs:
               "enhancement": "enhancement", 
               "performance": "performance",
               "ui-ux": "enhancement",
-              "question": "question"
+              "question": "question",
+              "missing-exam": "missing-exam"
             };
 
             const label = map[type] || "question";

@@ -16,6 +16,17 @@
   >
     <template #maximizebutton="{ maximized, maximizeCallback }">
       <Button
+        v-if="courseId && archiveId"
+        icon="pi pi-share-alt"
+        severity="secondary"
+        text
+        rounded
+        aria-label="分享"
+        title="複製連結"
+        style="width: 2.5rem; height: 2.5rem; padding: 0"
+        @click="copyLink"
+      />
+      <Button
         v-if="discussionEnabled"
         :icon="discussionOpen ? 'pi pi-comments' : 'pi pi-comment'"
         severity="secondary"
@@ -103,6 +114,7 @@
             v-if="discussionPanelMounted"
             :courseId="courseId"
             :archiveId="archiveId"
+            :enabled="discussionReady"
             width="100%"
             @desktop-default-open-change="handleDesktopDefaultOpenChange"
           />
@@ -165,6 +177,7 @@
         ref="discussionPanelRef"
         :courseId="courseId"
         :archiveId="archiveId"
+        :enabled="discussionReady"
         width="100%"
         class="discussion-modal-panel"
         :showHeader="false"
@@ -176,6 +189,7 @@
 </template>
 
 <script setup>
+import { useToast } from 'primevue/usetoast'
 import { useBreakpoint } from '../utils/useBreakpoint'
 import { ARCHIVE_TYPES } from '../constants/archive'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
@@ -188,6 +202,8 @@ import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
 import { getBooleanPreference } from '../utils/usePreferences'
 import { STORAGE_KEYS } from '../utils/storage'
+import { sharedArchiveLink } from '../utils/sharedArchive'
+import { trackEvent, EVENTS } from '../utils/analytics'
 
 // The minimal build leaves the worker to us; serve the version-matched file ourselves
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl
@@ -307,6 +323,10 @@ const downloading = ref(false)
 const pdfLoading = ref(false)
 const pdfError = ref(false)
 const renderPdf = ref(false)
+// Whether the first page is on screen. The discussion connects after that, so the two
+// do not compete for a slow connection.
+const pdfShown = ref(false)
+const discussionReady = computed(() => pdfShown.value || pdfError.value || props.error)
 let resizeObserver = null
 let resizeDebounceTimer = null
 const ResizeObserverCtor = typeof ResizeObserver !== 'undefined' ? ResizeObserver : null
@@ -325,6 +345,7 @@ watch(
   (url, _previous, onCleanup) => {
     pdf.value = null
     pages.value = 0
+    pdfShown.value = false
     pdfError.value = false
     pdfLoading.value = !!url
     if (!url) return
@@ -482,9 +503,33 @@ function handlePdfError(err) {
 }
 
 function handlePdfLoaded() {
+  pdfShown.value = true
   pdfLoading.value = false
   pdfError.value = false
   emit('load')
+}
+
+const toast = useToast()
+
+async function copyLink() {
+  trackEvent(EVENTS.SHARE_ARCHIVE, { archiveId: props.archiveId })
+  try {
+    await navigator.clipboard.writeText(sharedArchiveLink(props.courseId, props.archiveId))
+    toast.add({
+      severity: 'success',
+      summary: '複製成功',
+      detail: '連結已複製到剪貼簿',
+      life: 3000,
+    })
+  } catch (error) {
+    console.error('Copy link error:', error)
+    toast.add({
+      severity: 'error',
+      summary: '複製失敗',
+      detail: '瀏覽器不允許複製到剪貼簿',
+      life: 3000,
+    })
+  }
 }
 
 // The bytes of the PDF shown, or null when none has loaded, so the parent can save

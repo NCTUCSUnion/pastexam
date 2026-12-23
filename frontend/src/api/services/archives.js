@@ -36,6 +36,11 @@ export const archiveService = {
     return api.get(`/courses/${courseId}/archives/${archiveId}/download`)
   },
 
+  // Counts a download of each; answers with [{ id, url }] of those that still exist
+  getArchiveDownloadLinks(courseId, archiveIds) {
+    return api.post(`/courses/${courseId}/archives/download-links`, { archive_ids: archiveIds })
+  },
+
   async deleteArchive(courseId, archiveId) {
     const response = await api.delete(`/courses/${courseId}/archives/${archiveId}`)
     courseService.forgetCourseArchives(courseId)

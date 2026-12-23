@@ -20,6 +20,7 @@ const listCoursesMock = vi.hoisted(() => vi.fn())
 const getCourseArchivesMock = vi.hoisted(() => vi.fn())
 const getArchiveDownloadUrlMock = vi.hoisted(() => vi.fn())
 const getArchivePreviewUrlMock = vi.hoisted(() => vi.fn())
+const getArchiveDownloadLinksMock = vi.hoisted(() => vi.fn())
 const deleteArchiveMock = vi.hoisted(() => vi.fn())
 const updateArchiveMock = vi.hoisted(() => vi.fn())
 
@@ -86,10 +87,14 @@ vi.mock('@/api', () => ({
   archiveService: {
     getArchiveDownloadUrl: getArchiveDownloadUrlMock,
     getArchivePreviewUrl: getArchivePreviewUrlMock,
+    getArchiveDownloadLinks: getArchiveDownloadLinksMock,
     deleteArchive: deleteArchiveMock,
     updateArchive: updateArchiveMock,
   },
 }))
+
+const downloadAsZipMock = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/zipDownload', () => ({ downloadAsZip: downloadAsZipMock }))
 
 vi.mock('@/components/PdfPreviewModal.vue', () => ({
   __esModule: true,
@@ -597,6 +602,14 @@ describe('ArchiveView', () => {
   })
 
   describe('mobile course drawer', () => {
+    const drawerStates = []
+    const DrawerStub = {
+      props: ['visible'],
+      created() {
+        drawerStates.push(this.visible)
+      },
+      template: slotDivTemplate,
+    }
     // The layout follows the desktop media query; answer it from the test's window width
     const originalMatchMedia = window.matchMedia
     beforeEach(() => {
@@ -610,7 +623,7 @@ describe('ArchiveView', () => {
       window.matchMedia = originalMatchMedia
     })
 
-    const mountWithSidebar = (sidebarVisible) =>
+    const mountWithSidebar = (sidebarVisible, stubs = {}) =>
       mount(ArchiveView, {
         global: {
           provide: {
@@ -618,9 +631,51 @@ describe('ArchiveView', () => {
             confirm: { require: confirmRequireMock },
             sidebarVisible,
           },
-          stubs: componentStubs,
+          stubs: { ...componentStubs, ...stubs },
         },
       })
+
+    it('is added closed, with the group of the saved course open', async () => {
+      window.innerWidth = 390
+      drawerStates.length = 0
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const PanelMenu = { props: ['model', 'expandedKeys'], template: '<div />' }
+      const wrapper = mountWithSidebar(ref(true), { Drawer: DrawerStub, PanelMenu })
+      await flushPromises()
+
+      // Added open and closed right away, it would leave its dim layer on the page
+      expect(drawerStates).toEqual([false])
+      const menu = wrapper.findComponent(DrawerStub).findComponent(PanelMenu)
+      const group = menu.props('model').find((item) => menu.props('expandedKeys')[item.key])
+      expect(group.items.map((item) => item.label)).toContain('Calculus I')
+      wrapper.unmount()
+    })
+
+    it('offers editing and deleting in the menu of a card, by what the user may do', async () => {
+      window.innerWidth = 390
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const toggle = vi.fn()
+      const Menu = { props: ['model'], methods: { toggle }, template: '<div />' }
+      const wrapper = mountWithSidebar(ref(true), { Menu })
+      await flushPromises()
+
+      const offered = async (isAdmin, archive) => {
+        wrapper.vm.isAdmin = isAdmin
+        wrapper.vm.openCardMenu({}, archive)
+        await wrapper.vm.$nextTick()
+        const { model } = wrapper.findComponent(Menu).props()
+        return model.filter((item) => item.visible)
+      }
+      const own = { id: 'a1', name: 'Final', isMine: true }
+      expect((await offered(true, own)).map((item) => item.label)).toEqual(['編輯', '刪除'])
+      const items = await offered(false, own)
+      expect(items.map((item) => item.label)).toEqual(['刪除'])
+      expect(toggle).toHaveBeenCalledTimes(2)
+
+      items[0].command()
+      expect(confirmRequireMock).toHaveBeenCalled()
+      wrapper.unmount()
+    })
 
     it('stays closed on a phone when a saved course is shown', async () => {
       window.innerWidth = 390
@@ -657,6 +712,140 @@ describe('ArchiveView', () => {
       await flushPromises()
       expect(sidebarVisible.value).toBe(true)
       wrapper.unmount()
+    })
+  })
+
+  describe('batch download and shared links', () => {
+    const mountView = (sidebarVisible = ref(true)) =>
+      mount(ArchiveView, {
+        global: {
+          provide: { confirm: { require: confirmRequireMock }, sidebarVisible },
+          stubs: componentStubs,
+        },
+      })
+
+    beforeEach(() => {
+      downloadAsZipMock.mockReset().mockResolvedValue([])
+      getArchiveDownloadLinksMock.mockReset().mockImplementation(async (_course, ids) => ({
+        data: ids.map((id) => ({ id, url: `https://files/${id}` })),
+      }))
+    })
+
+    it('packs the ticked archives and counts them', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+
+      wrapper.vm.startPicking()
+      // 全選 follows the filters and keeps what was ticked before
+      wrapper.vm.filters.year = '2022'
+      await nextTick()
+      wrapper.vm.toggleAllPicked()
+      expect([...wrapper.vm.pickedIds]).toEqual(['a2'])
+      wrapper.vm.filters.year = ''
+      await nextTick()
+      expect(wrapper.vm.allPicked).toBe(false)
+      wrapper.vm.toggleAllPicked()
+      expect(wrapper.vm.pickedIds.size).toBe(2)
+      expect(wrapper.vm.allPicked).toBe(true)
+
+      await wrapper.vm.downloadPicked()
+      expect(getArchiveDownloadLinksMock).toHaveBeenCalledWith('c1', ['a1', 'a2'])
+      expect(downloadAsZipMock).toHaveBeenCalledWith(
+        [
+          { url: 'https://files/a1', name: '2023_Calculus I_Prof. Chen_Midterm.pdf' },
+          { url: 'https://files/a2', name: '2022_Calculus I_Prof. Wang_Final.pdf' },
+        ],
+        'Calculus I_考古題.zip',
+        expect.anything()
+      )
+      expect(wrapper.vm.archives.map((archive) => archive.downloadCount)).toEqual([4, 2])
+      expect(wrapper.vm.picking).toBe(false)
+      expect(wrapper.vm.zipping).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('says so when some or all archives cannot be downloaded', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+
+      wrapper.vm.startPicking()
+      wrapper.vm.toggleAllPicked()
+      downloadAsZipMock.mockResolvedValueOnce(['one', 'two'])
+      await wrapper.vm.downloadPicked()
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ severity: 'error', summary: '下載失敗' })
+      )
+      // Still ticked, to try again
+      expect(wrapper.vm.pickedIds.size).toBe(2)
+
+      downloadAsZipMock.mockResolvedValueOnce(['one'])
+      await wrapper.vm.downloadPicked()
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          severity: 'warn',
+          detail: '已下載 1 份考古題，另外 1 份無法下載',
+        })
+      )
+      wrapper.unmount()
+    })
+
+    it('cancels a running download when another course is opened', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+
+      wrapper.vm.startPicking()
+      wrapper.vm.togglePicked('a1')
+      downloadAsZipMock.mockImplementationOnce(
+        (_files, _name, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason))
+          })
+      )
+      const download = wrapper.vm.downloadPicked()
+      await flushPromises()
+      expect(wrapper.vm.zipping).toBe(true)
+      toastAddMock.mockClear()
+      wrapper.vm.filterBySubject({ label: 'Linear Algebra', id: 'c2' })
+      await download
+      expect(wrapper.vm.zipping).toBe(false)
+      expect(wrapper.vm.picking).toBe(false)
+      expect(toastAddMock).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('opens the exam of a shared link once', async () => {
+      const shared = JSON.stringify({ courseId: 'c2', archiveId: 'a2' })
+      sessionStorage.setItem('shared-archive', shared)
+      const wrapper = mountView()
+      await flushPromises()
+      expect(wrapper.vm.selectedSubject).toBe('Linear Algebra')
+      expect(wrapper.vm.showPreview).toBe(true)
+      expect(wrapper.vm.selectedArchive.id).toBe('a2')
+      expect(sessionStorage.getItem('shared-archive')).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('says so when the shared exam is gone', async () => {
+      for (const shared of [
+        { courseId: 'c2', archiveId: 'gone' },
+        { courseId: 'gone', archiveId: 'a2' },
+      ]) {
+        sessionStorage.setItem('shared-archive', JSON.stringify(shared))
+        toastAddMock.mockClear()
+        const wrapper = mountView()
+        await flushPromises()
+        expect(wrapper.vm.showPreview).toBe(false)
+        expect(toastAddMock).toHaveBeenCalledWith(
+          expect.objectContaining({ summary: '找不到考古題' })
+        )
+        wrapper.unmount()
+      }
     })
   })
 

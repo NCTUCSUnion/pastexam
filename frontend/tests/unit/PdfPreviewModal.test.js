@@ -60,6 +60,9 @@ vi.mock('@tato30/vue-pdf/minimal', () => ({
   VuePDF: { template: '<div class="vue-pdf"></div>' },
 }))
 
+const toastAddMock = vi.hoisted(() => vi.fn())
+vi.mock('primevue/usetoast', () => ({ useToast: () => ({ add: toastAddMock }) }))
+
 const stubComponent = { template: '<div><slot /></div>' }
 
 describe('PdfPreviewModal', () => {
@@ -283,6 +286,60 @@ describe('PdfPreviewModal', () => {
     })
 
     expect(wrapper.find('.discussion-panel-stub').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('connects the discussion once the first page shows, or the PDF failed', async () => {
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: 'https://files/a.pdf', courseId: 1, archiveId: 2 },
+      global: {
+        stubs: {
+          Dialog: stubComponent,
+          ProgressSpinner: stubComponent,
+          Button: stubComponent,
+          ArchiveDiscussionPanel: { name: 'Panel', props: ['enabled'], template: '<div />' },
+        },
+      },
+    })
+    const enabled = () => wrapper.findComponent({ name: 'Panel' }).props('enabled')
+    expect(enabled()).toBe(false)
+    pdfTasks[0].load()
+    await flushPromises()
+    expect(enabled()).toBe(false)
+    wrapper.vm.handlePdfLoaded()
+    await nextTick()
+    expect(enabled()).toBe(true)
+
+    await wrapper.setProps({ previewUrl: 'https://files/b.pdf' })
+    expect(enabled()).toBe(false)
+    pdfTasks[1].fail(new Error('gone'))
+    await flushPromises()
+    expect(enabled()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('copies a link that opens this exam', async () => {
+    const writeText = vi.fn().mockResolvedValueOnce()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: '', courseId: 3, archiveId: 42 },
+      global: {
+        stubs: {
+          Dialog: stubComponent,
+          ProgressSpinner: stubComponent,
+          Button: stubComponent,
+          ArchiveDiscussionPanel: true,
+        },
+      },
+    })
+    await wrapper.vm.copyLink()
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}/archive?course=3&archive=42`)
+    expect(toastAddMock).toHaveBeenLastCalledWith(expect.objectContaining({ severity: 'success' }))
+
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    await wrapper.vm.copyLink()
+    expect(toastAddMock).toHaveBeenLastCalledWith(expect.objectContaining({ severity: 'error' }))
+    vi.unstubAllGlobals()
     wrapper.unmount()
   })
 })

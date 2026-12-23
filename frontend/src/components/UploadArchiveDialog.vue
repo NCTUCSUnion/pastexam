@@ -9,7 +9,11 @@
       :closable="!uploading"
       :style="{ width: '700px', maxWidth: '90vw' }"
       :autoFocus="false"
-      :pt="{ root: { 'aria-label': '上傳考古題', 'aria-labelledby': null } }"
+      :pt="{
+        root: { 'aria-label': '上傳考古題', 'aria-labelledby': null },
+        content: { style: 'padding-bottom: 0' },
+        footer: { style: 'padding-top: 1rem' },
+      }"
     >
       <template #header>
         <div class="flex align-items-center gap-2.5">
@@ -17,20 +21,7 @@
           <div class="text-xl leading-tight font-semibold">上傳考古題</div>
         </div>
       </template>
-      <template v-if="progress">
-        <UploadProgress v-bind="progress" />
-        <div
-          v-if="progress.step !== 'uploading' && progress.step !== 'checking'"
-          class="flex pt-6 justify-end"
-        >
-          <Button
-            :label="progress.step === 'done' ? '關閉' : '於背景處理'"
-            :icon="progress.step === 'done' ? 'pi pi-times' : 'pi pi-window-minimize'"
-            severity="secondary"
-            @click="$emit('update:modelValue', false)"
-          />
-        </div>
-      </template>
+      <UploadProgress v-if="progress" v-bind="progress" />
       <Stepper v-else :value="uploadStep" @update:value="uploadStep = $event" linear>
         <StepList class="upload-steps">
           <Step value="1">選擇課程</Step>
@@ -39,8 +30,8 @@
           <Step value="4">確認資訊</Step>
         </StepList>
 
-        <StepPanels>
-          <StepPanel v-slot="{ activateCallback }" value="1">
+        <StepPanels class="upload-panels">
+          <StepPanel value="1">
             <div class="flex flex-column gap-4">
               <div class="flex flex-column gap-2">
                 <label>課程類別</label>
@@ -105,17 +96,9 @@
                 <small class="text-gray-500">如果授課教授不在列表上，可自行輸入新增</small>
               </div>
             </div>
-            <div class="flex pt-6 justify-end">
-              <Button
-                label="下一步"
-                icon="pi pi-arrow-right"
-                @click="activateCallback('2')"
-                :disabled="!canGoToStep2"
-              />
-            </div>
           </StepPanel>
 
-          <StepPanel v-slot="{ activateCallback }" value="2">
+          <StepPanel value="2">
             <div class="flex flex-column gap-4">
               <div class="flex flex-column gap-2">
                 <label>考試年份</label>
@@ -182,23 +165,9 @@
                 <label for="upload-has-answers">附解答</label>
               </div>
             </div>
-            <div class="flex pt-6 justify-between">
-              <Button
-                label="上一步"
-                icon="pi pi-arrow-left"
-                severity="secondary"
-                @click="activateCallback('1')"
-              />
-              <Button
-                label="下一步"
-                icon="pi pi-arrow-right"
-                @click="activateCallback('3')"
-                :disabled="!canGoToStep3"
-              />
-            </div>
           </StepPanel>
 
-          <StepPanel v-slot="{ activateCallback }" value="3">
+          <StepPanel value="3">
             <div class="flex flex-column gap-4">
               <FileUpload
                 ref="fileUpload"
@@ -267,20 +236,6 @@
                 </template>
               </FileUpload>
             </div>
-            <div class="flex pt-6 justify-between">
-              <Button
-                label="上一步"
-                icon="pi pi-arrow-left"
-                severity="secondary"
-                @click="activateCallback('2')"
-              />
-              <Button
-                label="下一步"
-                icon="pi pi-arrow-right"
-                @click="activateCallback('4')"
-                :disabled="!form.file"
-              />
-            </div>
           </StepPanel>
 
           <StepPanel v-slot="{ activateCallback }" value="4">
@@ -313,33 +268,48 @@
                 </section>
               </div>
             </div>
-            <div class="flex pt-6 justify-between">
-              <Button
-                label="上一步"
-                icon="pi pi-arrow-left"
-                severity="secondary"
-                @click="activateCallback('3')"
-              />
-              <div class="flex gap-2.5">
-                <Button
-                  icon="pi pi-eye"
-                  label="預覽"
-                  severity="secondary"
-                  @click="previewUploadFile"
-                />
-                <Button
-                  label="上傳"
-                  icon="pi pi-upload"
-                  severity="success"
-                  @click="handleUpload"
-                  :loading="uploading"
-                  :disabled="!canUpload"
-                />
-              </div>
-            </div>
           </StepPanel>
         </StepPanels>
       </Stepper>
+
+      <!-- Outside the content, so the buttons stay in view while a long step scrolls -->
+      <template v-if="canClose || !progress" #footer>
+        <Button
+          v-if="progress"
+          :label="progress.step === 'done' ? '關閉' : '於背景處理'"
+          :icon="progress.step === 'done' ? 'pi pi-times' : 'pi pi-window-minimize'"
+          severity="secondary"
+          @click="$emit('update:modelValue', false)"
+        />
+        <template v-else>
+          <Button
+            v-if="uploadStep !== '1'"
+            label="上一步"
+            icon="pi pi-arrow-left"
+            severity="secondary"
+            class="mr-auto"
+            @click="goToStep(-1)"
+          />
+          <Button
+            v-if="uploadStep !== '4'"
+            label="下一步"
+            icon="pi pi-arrow-right"
+            :disabled="!canGoOn"
+            @click="goToStep(1)"
+          />
+          <template v-else>
+            <Button icon="pi pi-eye" label="預覽" severity="secondary" @click="previewUploadFile" />
+            <Button
+              label="上傳"
+              icon="pi pi-upload"
+              severity="success"
+              @click="handleUpload"
+              :loading="uploading"
+              :disabled="!canUpload"
+            />
+          </template>
+        </template>
+      </template>
     </Dialog>
 
     <PdfPreviewModal
@@ -505,6 +475,19 @@ const canGoToStep2 = computed(() => {
 const canGoToStep3 = computed(() => {
   return form.value.academicYear && form.value.type && form.value.filename && isFilenameValid.value
 })
+
+const canGoOn = computed(
+  () => ({ 1: canGoToStep2.value, 2: canGoToStep3.value, 3: form.value.file })[uploadStep.value]
+)
+
+function goToStep(change) {
+  uploadStep.value = String(Number(uploadStep.value) + change)
+}
+
+// Once the file is on the server, the rest goes on without this dialog
+const canClose = computed(
+  () => progress.value && !['uploading', 'checking'].includes(progress.value.step)
+)
 
 // What the last step shows for each step before it
 const summary = computed(() => [
@@ -821,7 +804,7 @@ function resetForm() {
 }
 
 .upload-summary section {
-  padding: 0.75rem 1rem 1rem;
+  padding: 0.625rem 1rem 0.75rem;
 }
 
 .upload-summary section + section {
@@ -868,6 +851,12 @@ function resetForm() {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* In line with the buttons of the footer, which brings its own space above them */
+.upload-panels {
+  padding-inline: 0;
+  padding-bottom: 0;
 }
 
 /* Four titles do not fit on a phone; the current one says where you are */

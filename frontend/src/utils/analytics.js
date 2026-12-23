@@ -43,6 +43,8 @@ export const EVENTS = {
   UPLOAD_ARCHIVE: 'upload-archive',
   EDIT_ARCHIVE: 'edit-archive',
   DELETE_ARCHIVE: 'delete-archive',
+  DOWNLOAD_ARCHIVES_ZIP: 'download-archives-zip',
+  SHARE_ARCHIVE: 'share-archive',
   SEARCH_COURSE: 'search-course',
   SELECT_COURSE: 'select-course',
   FILTER_ARCHIVES: 'filter-archives',

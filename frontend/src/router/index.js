@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { getCurrentUser, isAuthenticated } from '../utils/auth.js'
 import { restoreSession } from '../utils/session.js'
 import { loadPage } from '../utils/loadPage.js'
+import { keepSharedArchive } from '../utils/sharedArchive.js'
 
 const routes = [
   {
@@ -57,8 +58,14 @@ router.beforeEach(async (to) => {
     return false
   }
 
+  // Opened by the archive page, which the user may have to log in for first
+  const isSharedLink = to.name === 'Archive' && keepSharedArchive(to.query)
+
   if (to.meta.requiresAuth && !isLoggedIn) {
     return { name: 'Home' }
+  }
+  if (isSharedLink) {
+    return { name: 'Archive', replace: true }
   }
   if (to.meta.requiresGuest && isLoggedIn) {
     return { name: 'Archive' }
