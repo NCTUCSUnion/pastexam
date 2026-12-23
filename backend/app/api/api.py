@@ -6,6 +6,7 @@ from app.api.services import (
     auth,
     courses,
     meme,
+    my_archives,
     notifications,
     push,
     reports,
@@ -23,6 +24,7 @@ api_router.include_router(
 )
 api_router.include_router(archives.router, prefix="/archives", tags=["archives"])
 api_router.include_router(users.router, prefix="/users", tags=["users"])
+api_router.include_router(my_archives.router, prefix="/users/me", tags=["archives"])
 api_router.include_router(meme.router, tags=["meme"])
 api_router.include_router(statistics.router, tags=["statistics"])
 api_router.include_router(

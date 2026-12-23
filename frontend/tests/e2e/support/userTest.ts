@@ -26,6 +26,13 @@ const userTest = base.extend({
         body: JSON.stringify({ public_key: null, preferences: null, courses: [] }),
       })
     })
+    await context.route('**/api/users/me/archives', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ favorites: { items: [], ids: [] }, recent: [] }),
+      })
+    })
 
     await use(context)
   },

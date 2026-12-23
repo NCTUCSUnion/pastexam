@@ -8,6 +8,7 @@ import { statisticsService } from '@/api/services/statistics.js'
 import { discussionService } from '@/api/services/discussion.js'
 import { userService } from '@/api/services/users.js'
 import { pushService } from '@/api/services/push.js'
+import { myArchiveService } from '@/api/services/myArchives.js'
 import * as adminService from '@/api/services/admin.js'
 
 const getMock = vi.hoisted(() => vi.fn())
@@ -269,6 +270,19 @@ describe('API service wrappers', () => {
     await userService.getMe()
     expect(getMock).toHaveBeenCalledTimes(6)
     sessionStorage.clear()
+  })
+
+  it('myArchiveService proxies to API client', () => {
+    myArchiveService.getMyArchives()
+    expect(getMock).toHaveBeenLastCalledWith('/users/me/archives')
+    myArchiveService.getFavorites()
+    expect(getMock).toHaveBeenLastCalledWith('/users/me/favorites')
+    myArchiveService.addFavorite(7)
+    expect(putMock).toHaveBeenLastCalledWith('/users/me/favorites/7')
+    myArchiveService.removeFavorite(7)
+    expect(deleteMock).toHaveBeenLastCalledWith('/users/me/favorites/7')
+    myArchiveService.recordView(7)
+    expect(putMock).toHaveBeenLastCalledWith('/users/me/recent/7')
   })
 
   it('admin service exports call API client', () => {

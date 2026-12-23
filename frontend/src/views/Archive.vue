@@ -23,13 +23,19 @@
               @select="filterBySubject"
               @select-archive="openFoundArchive"
             />
-            <PanelMenu
-              v-else
-              :model="menuItems"
-              :expandedKeys="expandedMenuItems"
-              @update:expandedKeys="expandedMenuItems = $event"
-              class="w-full"
-            />
+            <template v-else>
+              <MyArchivesMenu
+                v-model:expandedKeys="expandedMyArchives"
+                @select="openFoundArchive"
+                @show-favorites="showFavorites"
+              />
+              <PanelMenu
+                :model="menuItems"
+                :expandedKeys="expandedMenuItems"
+                @update:expandedKeys="expandedMenuItems = $event"
+                class="w-full"
+              />
+            </template>
           </div>
 
           <!-- Fixed upload section for desktop -->
@@ -91,14 +97,30 @@
                 }
               "
             />
-            <PanelMenu
-              v-else
-              :model="mobileMenuItems"
-              :expandedKeys="expandedMenuItems"
-              @update:expandedKeys="expandedMenuItems = $event"
-              multiple
-              class="w-full"
-            />
+            <template v-else>
+              <MyArchivesMenu
+                v-model:expandedKeys="expandedMyArchives"
+                @select="
+                  (archive) => {
+                    openFoundArchive(archive)
+                    sidebarVisible = false
+                  }
+                "
+                @show-favorites="
+                  () => {
+                    showFavorites()
+                    sidebarVisible = false
+                  }
+                "
+              />
+              <PanelMenu
+                :model="mobileMenuItems"
+                :expandedKeys="expandedMenuItems"
+                @update:expandedKeys="expandedMenuItems = $event"
+                multiple
+                class="w-full"
+              />
+            </template>
           </div>
 
           <div v-if="isAuthenticatedRef" class="pt-3">
@@ -203,7 +225,15 @@
             </template>
           </Toolbar>
 
-          <div v-if="loading" class="flex justify-content-center mt-4">
+          <FavoriteArchives
+            v-if="showingFavorites"
+            :downloadingId="downloadingId"
+            @preview="openFoundArchive"
+            @download="downloadFavorite"
+            @remove="changeFavorite($event, false)"
+          />
+
+          <div v-else-if="loading" class="flex justify-content-center mt-4">
             <ProgressSpinner class="app-progress-spinner" :strokeWidth="8" aria-label="載入中" />
           </div>
 
@@ -427,12 +457,14 @@
             :courseName="selectedSubject || ''"
             :professorName="selectedArchive?.professor || ''"
             :attachments="selectedArchive?.attachments"
+            :favorite="isFavorite(selectedArchive?.id)"
             :loading="previewLoading"
             :error="previewError"
             @hide="closePreview"
             @error="handlePreviewError"
             @download="handlePreviewDownload"
             @download-attachment="downloadAttachment"
+            @toggle-favorite="togglePreviewFavorite"
           />
 
           <UploadArchiveDialog
@@ -461,6 +493,7 @@
 <script setup>
 import { useToast } from 'primevue/usetoast'
 import CourseSearchResults from '../components/CourseSearchResults.vue'
+import MyArchivesMenu from '../components/MyArchivesMenu.vue'
 import { useBreakpoint } from '../utils/useBreakpoint'
 import {
   COURSE_CATEGORIES,
@@ -476,6 +509,7 @@ import { ref, computed, onMounted, watch, inject, onBeforeUnmount, defineAsyncCo
 import { courseService, archiveService } from '../api'
 import { professorsOf } from '../utils/professors'
 import { useMountOnce } from '../utils/useMountOnce'
+import { useMyArchives } from '../utils/useMyArchives'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
@@ -492,6 +526,7 @@ const UploadArchiveDialog = defineAsyncComponent(
   () => import('../components/UploadArchiveDialog.vue')
 )
 const EditArchiveDialog = defineAsyncComponent(() => import('../components/EditArchiveDialog.vue'))
+const FavoriteArchives = defineAsyncComponent(() => import('../components/FavoriteArchives.vue'))
 
 const toast = useToast()
 const confirm = inject('confirm')
@@ -567,6 +602,9 @@ const showUploadDialog = ref(false)
 const uploadDialogMounted = useMountOnce(showUploadDialog)
 const expandedPanels = ref([])
 const expandedMenuItems = ref({})
+const expandedMyArchives = ref({ favorites: true })
+// All favorites are shown in place of a course
+const showingFavorites = ref(false)
 // Closing the drawer while it is still being added leaves its dim layer on the page, so it
 // is only added once it is known whether it starts open
 const drawerReady = ref(false)
@@ -983,6 +1021,7 @@ function filterBySubject(course) {
   })
 
   stopPicking()
+  showingFavorites.value = false
   selectedSubject.value = course.label
   selectedCourse.value = course.id
   filters.value.professor = ''
@@ -1005,6 +1044,46 @@ function filterBySubject(course) {
 async function openFoundArchive(archive) {
   await filterBySubject({ label: archive.course_name, id: archive.course_id })
   previewListedArchive(archive.course_id, archive.id)
+}
+
+const { isFavorite, loadMyArchives, setFavorite, recordView } = useMyArchives()
+
+function showFavorites() {
+  stopPicking()
+  selectedSubject.value = null
+  selectedCourse.value = null
+  showingFavorites.value = true
+}
+
+async function changeFavorite(archive, favorite) {
+  try {
+    await setFavorite(archive, favorite)
+  } catch (error) {
+    notifyError(toast, error, {
+      log: 'Favorite error:',
+      summary: favorite ? '收藏失敗' : '取消收藏失敗',
+      // 409: the user has as many favorites as allowed, and the answer says how many
+      detail: error?.response?.status === 409 ? error.response.data.detail : '發生錯誤，請稍後再試',
+    })
+  }
+}
+
+// An exam of the selected course, as the archive search and the favorites have it
+function withCourse(archive) {
+  return {
+    id: archive.id,
+    name: archive.name,
+    academic_year: archive.year,
+    archive_type: archive.type,
+    professor: archive.professor,
+    course_id: selectedCourse.value,
+    course_name: selectedSubject.value,
+  }
+}
+
+function togglePreviewFavorite() {
+  const archive = selectedArchive.value
+  if (archive) changeFavorite(withCourse(archive), !isFavorite(archive.id))
 }
 
 // Switching courses quickly must not let a slower, older response replace the list
@@ -1127,6 +1206,8 @@ async function fetchArchives(pendingRequest = null) {
 // overwrite it, so then the list is asked for again instead. The same goes for a course
 // whose list failed to load: there is nothing to apply the change to.
 function changeArchivesLocally(update) {
+  // The user went on to the favorites meanwhile
+  if (!selectedCourse.value) return
   shouldResetPanels.value = true
   if (archivesInFlight || archivesCourseId !== selectedCourse.value) {
     fetchArchives()
@@ -1165,9 +1246,11 @@ function trackArchiveDownload(archive, courseName, source) {
 
 // The user may close the preview or switch courses meanwhile, so everything is
 // read once up front instead of from live state.
-async function downloadArchiveFile(archive, source) {
-  const courseId = selectedCourse.value
-  const courseName = selectedSubject.value
+async function downloadArchiveFile(
+  archive,
+  source,
+  { id: courseId, name: courseName } = { id: selectedCourse.value, name: selectedSubject.value }
+) {
   const fileName = archiveFileName({ ...archive, courseName })
   // The link counts the download and makes the browser save the file itself, with
   // its own progress, instead of the page holding the whole PDF first
@@ -1223,10 +1306,10 @@ function showDownloadError(error) {
   })
 }
 
-async function downloadArchive(archive) {
+async function downloadArchive(archive, source = 'archive-list', course = undefined) {
   try {
     downloadingId.value = archive.id
-    await downloadArchiveFile(archive, 'archive-list')
+    await downloadArchiveFile(archive, source, course)
   } catch (error) {
     showDownloadError(error)
   } finally {
@@ -1236,10 +1319,19 @@ async function downloadArchive(archive) {
   }
 }
 
+function downloadFavorite(favorite) {
+  downloadArchive(
+    { ...favorite, year: favorite.academic_year, type: favorite.archive_type },
+    'favorites',
+    { id: favorite.course_id, name: favorite.course_name }
+  )
+}
+
 const previewLoading = ref(false)
 const previewError = ref(false)
 
 function trackPreview(archive) {
+  recordView(withCourse(archive))
   trackEvent(EVENTS.PREVIEW_ARCHIVE, {
     archiveName: archive.name,
     year: archive.year,
@@ -1411,6 +1503,7 @@ const deleteArchive = async (archive) => {
     if (selectedCourse.value === courseId) {
       changeArchivesLocally((list) => list.filter((item) => item.id !== archive.id))
     }
+    loadMyArchives()
     toast.add({
       severity: 'success',
       summary: '刪除成功',
@@ -1453,6 +1546,7 @@ function addCourseToList(course) {
 
 // `result` is the saved archive with the course it is now in
 function refreshAfterEdit(result) {
+  loadMyArchives()
   addCourseToList(result.course)
   if (result.course.id === selectedCourse.value) {
     changeArchivesLocally((list) =>
@@ -1479,6 +1573,7 @@ onMounted(async () => {
     ? courseService.getCourseArchives(subjectData.id)
     : null
   savedArchivesRequest?.catch(() => {})
+  loadMyArchives()
 
   // On a phone the course drawer covers the page, so keep it closed when a saved course
   // is about to be shown; it opens again if that course turns out to be gone
@@ -1489,6 +1584,8 @@ onMounted(async () => {
   drawerReady.value = true
 
   await fetchCourses()
+  // Opened something from the favorites while the courses were still loading
+  if (selectedCourse.value || showingFavorites.value) return
 
   if (shared) {
     await openSharedArchive(shared, savedArchivesRequest)
@@ -1555,7 +1652,10 @@ function previewListedArchive(courseId, archiveId) {
   if (archivesCourseId !== courseId || selectedCourse.value !== courseId) return
   const archive = archives.value.find((item) => item.id === archiveId)
   if (archive) previewArchive(archive)
-  else notifyArchiveMissing()
+  else {
+    notifyArchiveMissing()
+    loadMyArchives()
+  }
 }
 
 function notifyArchiveMissing() {

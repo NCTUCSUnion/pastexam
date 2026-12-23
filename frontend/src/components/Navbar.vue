@@ -153,6 +153,7 @@ import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { useNotifications } from '../utils/useNotifications'
+import { useMyArchives } from '../utils/useMyArchives'
 import { usePush } from '../utils/usePush'
 import { getPushSubscription } from '../utils/webPush'
 import { STORAGE_KEYS, removeLocalItem } from '../utils/storage'
@@ -253,6 +254,7 @@ export default {
       } else {
         this.notificationStore.resetNotifications()
         usePush().reset()
+        useMyArchives().resetMyArchives()
       }
     },
   },
