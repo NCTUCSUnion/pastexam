@@ -1,7 +1,7 @@
 <template>
   <section>
     <header class="flex align-items-center justify-between gap-3">
-      <span>附件（選填）</span>
+      <span>附件</span>
       <Button
         label="新增附件"
         icon="pi pi-plus"
