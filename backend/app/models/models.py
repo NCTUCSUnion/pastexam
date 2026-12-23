@@ -54,7 +54,6 @@ class User(SQLModel, table=True):
     is_admin: bool = Field(default=False)
     password_hash: str | None = Field(default=None)
     is_local: bool = Field(default=False)
-    gemini_api_key: str | None = Field(default=None)
     deleted_at: datetime | None = Field(
         sa_column=Column(DateTime(timezone=True), nullable=True)
     )
