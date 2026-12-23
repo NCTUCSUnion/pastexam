@@ -45,7 +45,7 @@ describe('usePush', () => {
   it('does not end the one that another tab is saving', async () => {
     // Web Locks: one callback at a time
     let last = Promise.resolve()
-    const request = vi.fn((_name, callback) => (last = last.then(callback)))
+    const request = vi.fn((_name, _options, callback) => (last = last.then(callback)))
     vi.stubGlobal('navigator', { locks: { request } })
     let saved
     api.saveDevice.mockReturnValue(new Promise((resolve) => (saved = resolve)))
@@ -62,5 +62,34 @@ describe('usePush', () => {
     expect(new Set(request.mock.calls.map(([name]) => name)).size).toBe(1)
     expect(subscription.unsubscribe).not.toHaveBeenCalled()
     expect(push.state.preferences).toEqual({ announcement: true })
+  })
+
+  it('does not wait for ever for a tab that keeps its turn', async () => {
+    vi.useFakeTimers()
+    const request = (_name, { signal }) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason))
+      )
+    vi.stubGlobal('navigator', { locks: { request } })
+    api.getState.mockResolvedValue(answer({ announcement: true }))
+    const loading = push.load()
+    await vi.advanceTimersByTimeAsync(15_000)
+    await loading
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+    expect(api.getState).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for nothing when the user logged out while waiting for the turn', async () => {
+    let start
+    const request = (_name, _options, callback) =>
+      new Promise((resolve) => (start = () => resolve(callback())))
+    vi.stubGlobal('navigator', { locks: { request } })
+    const loading = push.load()
+    push.reset()
+    start()
+    await loading
+    vi.unstubAllGlobals()
+    expect(api.getState).not.toHaveBeenCalled()
   })
 })
