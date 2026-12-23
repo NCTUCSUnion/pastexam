@@ -12,6 +12,7 @@ from app.api.services.archives import upload_archive
 from app.main import app
 from app.models.models import Archive, Course, CourseCategory, User, UserRoles
 from app.utils.auth import get_current_user
+from app.utils.pdf_safety import PdfCheckBusyError
 
 
 def _make_pdf(open_action=None) -> bytes:
@@ -31,6 +32,39 @@ async def _course_exists(session_maker, name: str) -> bool:
     async with session_maker() as session:
         result = await session.execute(select(Course).where(Course.name == name))
         return result.scalar_one_or_none() is not None
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_the_pdf_check_holds_no_database_connection(
+    session_maker, make_user, monkeypatch
+):
+    user = await make_user()
+    held = []
+
+    async with session_maker() as session:
+
+        async def busy(_content):
+            held.append(session.in_transaction())
+            raise PdfCheckBusyError
+
+        monkeypatch.setattr("app.api.services.archives.check_pdf", busy)
+        with pytest.raises(HTTPException) as error:
+            await upload_archive(
+                file=UploadFile(io.BytesIO(SAMPLE_PDF), filename="a.pdf"),
+                subject="Never Created",
+                category=CourseCategory.GENERAL,
+                professor="Prof",
+                archive_type="final",
+                has_answers=False,
+                filename="final",
+                academic_year=2024,
+                current_user=UserRoles(user_id=user.id, is_admin=False),
+                db=session,
+            )
+
+    assert held == [False]
+    assert error.value.status_code == 503
+    assert not await _course_exists(session_maker, "Never Created")
 
 
 @pytest.mark.asyncio

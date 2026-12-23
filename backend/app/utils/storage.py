@@ -2,16 +2,19 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 from minio import Minio
+from minio.error import S3Error
 
 from app.core.config import settings
 
 _storage_client = None
+_bucket_ready = False
 
 SIGNED_URL_LIFETIME = timedelta(hours=2)
 SIGNED_URL_CACHE_CONTROL = "private, max-age=3600"
 
 
-def get_storage_client() -> Minio:
+def _get_client() -> Minio:
+    """The client without any request to storage, which is all that signing needs."""
     global _storage_client
     if _storage_client is None:
         _storage_client = Minio(
@@ -23,9 +26,29 @@ def get_storage_client() -> Minio:
             # client first asks the server for the bucket's location
             region=settings.RUSTFS_REGION,
         )
-        if not _storage_client.bucket_exists(settings.RUSTFS_BUCKET_NAME):
-            _storage_client.make_bucket(settings.RUSTFS_BUCKET_NAME)
     return _storage_client
+
+
+def get_storage_client() -> Minio:
+    """The client for reading and writing files, once the bucket exists."""
+    global _bucket_ready
+    client = _get_client()
+    if not _bucket_ready:
+        if not client.bucket_exists(settings.RUSTFS_BUCKET_NAME):
+            client.make_bucket(settings.RUSTFS_BUCKET_NAME)
+        _bucket_ready = True
+    return client
+
+
+def object_exists(object_name: str) -> bool:
+    """Whether storage has this file; raises when storage cannot be asked."""
+    try:
+        _get_client().stat_object(settings.RUSTFS_BUCKET_NAME, object_name)
+    except S3Error as error:
+        if error.code in ("NoSuchKey", "NoSuchObject", "NoSuchBucket"):
+            return False
+        raise
+    return True
 
 
 def _attachment(file_name: str) -> str:
@@ -56,7 +79,7 @@ def presigned_get_url(
     if download_name:
         response_headers["response-content-disposition"] = _attachment(download_name)
 
-    client = get_storage_client()
+    client = _get_client()
     presigned_url = client.presigned_get_object(
         bucket_name=settings.RUSTFS_BUCKET_NAME,
         object_name=object_name,

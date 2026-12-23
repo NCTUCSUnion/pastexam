@@ -311,6 +311,8 @@ async def restore_user(
             status_code=status.HTTP_404_NOT_FOUND, detail="Suspended user not found"
         )
 
+    # Again, in case it failed when the account was suspended
+    await revoke_user_sessions(user_id)
     user.deleted_at = None
     # Users deleted before suspensions existed may still carry is_admin
     user.is_admin = False

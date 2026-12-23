@@ -250,11 +250,21 @@ async def test_get_archive_download_url_increments_count(
     monkeypatch.setattr(
         "app.api.services.courses.presigned_get_url", fake_presigned
     )
+    path = f"/courses/{course.id}/archives/{archive.id}/download"
     app.dependency_overrides[get_current_user] = _override_user(user)
     try:
-        response = await client.get(
-            f"/courses/{course.id}/archives/{archive.id}/download"
-        )
+        # The browser would show storage's own error page for these
+        def storage_down(_object_name):
+            raise ConnectionError
+
+        exists = "app.api.services.courses.object_exists"
+        monkeypatch.setattr(exists, storage_down)
+        assert (await client.get(path)).status_code == 503
+        monkeypatch.setattr(exists, lambda object_name: False)
+        assert (await client.get(path)).status_code == 404
+
+        monkeypatch.setattr(exists, lambda name: name == archive.object_name)
+        response = await client.get(path)
         assert response.status_code == 200
         assert response.json() == {"url": download_url}
 
@@ -752,6 +762,9 @@ async def test_archive_preview_and_download_direct(
     monkeypatch.setattr(
         "app.api.services.courses.presigned_get_url",
         fake_presigned,
+    )
+    monkeypatch.setattr(
+        "app.api.services.courses.object_exists", lambda object_name: True
     )
 
     try:
