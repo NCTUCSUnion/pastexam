@@ -41,9 +41,17 @@ _HARMLESS_WARNINGS = (
 # The parser is C++ code reading untrusted, compressed data, so it runs in its own
 # process with limits: a crafted file can only end that process
 _MEMORY_LIMIT_BYTES = 256 * 1024 * 1024
-_CPU_LIMIT_SECONDS = 20
-_TIMEOUT_SECONDS = 30
+# Real exams take well under a second
+_CPU_LIMIT_SECONDS = 5
+_TIMEOUT_SECONDS = 15
+# Waiting and checking together stay below nginx's 60 s, after which the page would
+# show an error for an upload that is still saved
+_QUEUE_TIMEOUT_SECONDS = 20
 _one_at_a_time = asyncio.Semaphore(1)
+
+
+class PdfCheckBusyError(Exception):
+    """Too many files are waiting to be checked."""
 
 
 def _attaches_only_data(value) -> bool:
@@ -105,8 +113,16 @@ def inspect_pdf(content: bytes) -> str:
 
 
 async def check_pdf(content: bytes) -> str:
-    """Inspect a PDF in a separate process: SAFE, UNSAFE or UNREADABLE."""
-    async with _one_at_a_time:
+    """Inspect a PDF in a separate process: SAFE, UNSAFE or UNREADABLE.
+
+    Can take many seconds, so callers must not hold a database connection meanwhile.
+    Raises PdfCheckBusyError when the file did not get its turn in time.
+    """
+    try:
+        await asyncio.wait_for(_one_at_a_time.acquire(), _QUEUE_TIMEOUT_SECONDS)
+    except TimeoutError:
+        raise PdfCheckBusyError from None
+    try:
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-I",
@@ -114,6 +130,8 @@ async def check_pdf(content: bytes) -> str:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            # Not the server's environment, which holds its secrets
+            env={},
         )
         try:
             output, errors = await asyncio.wait_for(
@@ -126,6 +144,8 @@ async def check_pdf(content: bytes) -> str:
             if process.returncode is None:
                 process.kill()
                 await process.wait()
+    finally:
+        _one_at_a_time.release()
 
     verdict = output.decode().strip()
     if process.returncode == 0 and verdict in (SAFE, UNSAFE, UNREADABLE):

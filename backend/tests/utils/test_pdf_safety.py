@@ -1,3 +1,4 @@
+import asyncio
 import io
 import zlib
 
@@ -173,6 +174,33 @@ async def test_file_that_unpacks_past_the_memory_limit_only_ends_the_check():
     assert len(content) < 10 * 1024 * 1024
 
     assert await check_pdf(content) == UNREADABLE
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_a_turn_is_limited(monkeypatch):
+    monkeypatch.setattr(pdf_safety, "_QUEUE_TIMEOUT_SECONDS", 0.05)
+
+    async with pdf_safety._one_at_a_time:
+        with pytest.raises(pdf_safety.PdfCheckBusyError):
+            await check_pdf(_pdf())
+
+    # The turn is free again afterwards
+    assert await check_pdf(_pdf()) == SAFE
+
+
+@pytest.mark.asyncio
+async def test_checking_process_does_not_get_the_secrets(monkeypatch):
+    seen = {}
+    start = asyncio.create_subprocess_exec
+
+    async def record(*args, **kwargs):
+        seen.update(kwargs)
+        return await start(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", record)
+
+    assert await check_pdf(_pdf()) == SAFE
+    assert seen["env"] == {}
 
 
 @pytest.mark.asyncio
