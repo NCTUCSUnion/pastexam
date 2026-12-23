@@ -6,8 +6,7 @@
     @update:expandedKeys="emit('update:expandedKeys', $event)"
     :pt="{
       itemLabel: { class: 'hidden' },
-      itemContent: { class: 'min-w-0' },
-      itemLink: { class: 'min-w-0' },
+      contentWrapper: { class: 'min-w-0' },
     }"
     class="w-full mb-2"
   >
