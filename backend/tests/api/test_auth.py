@@ -44,10 +44,14 @@ async def test_local_login_failure(client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "callback_path", ["/auth/nycu/callback", "/auth/oauth/callback"]
+)
 async def test_oauth_login_and_callback_creates_user(
     client,
     monkeypatch,
     session_maker,
+    callback_path,
 ):
     login_response = await client.get(
         "/auth/oauth/login",
@@ -77,7 +81,7 @@ async def test_oauth_login_and_callback_creates_user(
     )
 
     callback_response = await client.get(
-        "/auth/oauth/callback",
+        callback_path,
         params={"code": "dummy-code", "state": state},
         follow_redirects=False,
     )

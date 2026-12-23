@@ -5,6 +5,9 @@ const STAT_LABELS = ['總用戶數', '總下載次數', '在線用戶', '考古�
 
 test.describe('Home page', () => {
   test('login button opens the login dialog with NYCU OAuth', async ({ page }) => {
+    await page.route('**/api/auth/providers', async (route) => {
+      await route.fulfill({ json: { google: false } })
+    })
     await page.route('**/api/auth/oauth/login', async (route) => {
       await route.fulfill({
         status: 200,

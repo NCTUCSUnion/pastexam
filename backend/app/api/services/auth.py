@@ -227,7 +227,9 @@ async def oauth_login(request: Request):
     return RedirectResponse(url=auth_url)
 
 
-@router.get("/oauth/callback")
+@router.get("/nycu/callback")
+# The address before /nycu/callback, until NYCU no longer sends anyone here
+@router.get("/oauth/callback", include_in_schema=False)
 async def auth_callback_endpoint(
     request: Request,
     code: str | None = None,
@@ -236,7 +238,7 @@ async def auth_callback_endpoint(
     db: AsyncSession = Depends(get_session),
 ):
     """
-    Universal OAuth callback endpoint.
+    NYCU redirects the browser here after its login page.
     The browser lands here directly, so every outcome redirects back to the
     frontend, which shows an error message for `?error=`.
     """
