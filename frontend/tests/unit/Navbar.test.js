@@ -219,7 +219,7 @@ describe('Navbar methods', () => {
     }
 
     toastAddMock.mockClear()
-    localLoginMock.mockRejectedValueOnce(new Error('fail'))
+    localLoginMock.mockRejectedValueOnce({ response: { status: 401 } })
 
     await Navbar.methods.handleLocalLogin.call(ctx)
 
@@ -229,12 +229,21 @@ describe('Navbar methods', () => {
     )
     expect(ctx.loading).toBe(false)
 
-    toastAddMock.mockClear()
-    localLoginMock.mockRejectedValueOnce({ response: { status: 429 } })
-    await Navbar.methods.handleLocalLogin.call(ctx)
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ summary: '登入失敗', detail: '登入失敗次數過多，請稍後再試' })
-    )
+    for (const [error, detail] of [
+      [{ response: { status: 429 } }, '登入失敗次數過多，請稍後再試'],
+      [new Error('Network Error'), '發生錯誤，請稍後再試'],
+    ]) {
+      localLoginMock.mockRejectedValueOnce(error)
+      await Navbar.methods.handleLocalLogin.call(ctx)
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ summary: '登入失敗', detail })
+      )
+    }
+
+    // Enter pressed again while the first login is on its way
+    localLoginMock.mockClear()
+    await Navbar.methods.handleLocalLogin.call({ ...ctx, loading: true })
+    expect(localLoginMock).not.toHaveBeenCalled()
   })
 
   it('opens login dialog and tracks dialog event', () => {
