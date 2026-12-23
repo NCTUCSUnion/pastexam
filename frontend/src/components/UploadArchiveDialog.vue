@@ -396,10 +396,20 @@ const describeInvalidFile = (file) => {
   return null
 }
 
+// pdf-lib is large and only needed at upload time, but asked for when the dialog opens:
+// if a deploy replaced it meanwhile the page reloads, which must not cost a filled-in form
+const loadPdfLib = () => import('pdf-lib')
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) loadPdfLib().catch(() => {})
+  },
+  { immediate: true }
+)
+
 // Strip author and other metadata so uploads stay anonymous
 const prepareAnonymousPdf = async (file) => {
-  // pdf-lib is large and only needed at upload time
-  const { PDFDocument } = await import('pdf-lib')
+  const { PDFDocument } = await loadPdfLib()
   let pdfDoc
   try {
     pdfDoc = await PDFDocument.load(await file.arrayBuffer())
