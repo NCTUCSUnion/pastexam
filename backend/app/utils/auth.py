@@ -3,7 +3,7 @@ import base64
 import hashlib
 import hmac
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
@@ -18,6 +18,7 @@ from app.db.session import get_session
 from app.models.models import User, UserRoles
 from app.utils.activity import record_activity
 from app.utils.redis import get_redis
+from app.utils.sessions import session_revoked_key
 
 # Hashes use passlib's bcrypt_sha256 v2 format so existing rows keep verifying:
 # bcrypt(base64(hmac_sha256(key=salt, msg=password)), salt, rounds). The HMAC only
@@ -69,12 +70,16 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
+def _unverified_claims(token: str) -> dict:
+    try:
+        return jwt.decode(token, options={"verify_signature": False})
+    except PyJWTError:
+        return {}
+
+
 def _seconds_until_expiry(token: str) -> int:
     """Seconds left on a token, so a blacklist entry lives exactly as long as it."""
-    try:
-        exp = jwt.decode(token, options={"verify_signature": False}).get("exp")
-    except PyJWTError:
-        exp = None
+    exp = _unverified_claims(token).get("exp")
     if exp is None:
         return settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
     return max(int(exp - datetime.now(UTC).timestamp()), 1)
@@ -87,8 +92,32 @@ async def blacklist_token(token: str, expire_seconds: int | None = None):
 
 
 async def is_token_blacklisted(token: str) -> bool:
-    result = await get_redis().get(f"blacklist:{token}")
-    return result is not None
+    """Whether the token, or the login session it belongs to, was logged out."""
+    keys = [f"blacklist:{token}"]
+    if session_id := _unverified_claims(token).get("sid"):
+        keys.append(session_revoked_key(session_id))
+    return await get_redis().exists(*keys) > 0
+
+
+EXPIRED_LOGOUT_WINDOW = timedelta(hours=24)
+
+
+def read_expired_access_token(token: str) -> dict | None:
+    """Claims of a token this server signed, even if it expired within the last day.
+
+    Only for logging out; decode_access_token is what grants access. Older tokens do
+    not count, so one that leaked long ago cannot log its owner out.
+    """
+    try:
+        return jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            options={"require": ["exp"]},
+            leeway=EXPIRED_LOGOUT_WINDOW,
+        )
+    except PyJWTError:
+        return None
 
 
 async def authenticate_user(name: str, password: str, db: AsyncSession) -> User | None:
@@ -176,6 +205,13 @@ async def get_current_user(
 
     await record_activity(user_id)
     return UserRoles(user_id=user_id, is_admin=user.is_admin)
+
+
+def get_current_token(
+    credentials: HTTPAuthorizationCredentials = Depends(oauth2_scheme),
+) -> str:
+    """The request's access token; use together with get_current_user."""
+    return credentials.credentials
 
 
 async def require_admin(

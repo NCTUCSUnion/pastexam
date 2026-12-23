@@ -10,6 +10,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
+from app.db import session as db_session
 from app.db.session import get_session
 from app.models.models import (
     ApiKeyResponse,
@@ -20,8 +21,12 @@ from app.models.models import (
     User,
     UserRoles,
 )
-from app.utils.auth import get_active_user, get_current_user
-from app.utils.auth_ws import get_ws_token_payload
+from app.utils.auth import get_active_user, get_current_token, get_current_user
+from app.utils.auth_ws import (
+    get_ws_ticket_payload,
+    is_ws_login_over,
+    issue_ws_ticket,
+)
 from app.utils.crypto import decrypt_secret, encrypt_secret
 
 logger = logging.getLogger(__name__)
@@ -90,22 +95,20 @@ async def _close_quietly(websocket: WebSocket, code: int) -> None:
 async def stream_task_status(websocket: WebSocket, task_id: str):
     await websocket.accept()
 
-    payload = await get_ws_token_payload(websocket)
+    payload = await get_ws_ticket_payload(websocket, f"task:{task_id}")
     if not payload:
         await websocket.close(code=4401)
         return
-    user_id = payload.get("uid")
-    if not user_id:
-        await websocket.close(code=4401)
-        return
-    exp = payload.get("exp")
-    exp_ts = float(exp) if exp is not None else None
+    user_id = payload["uid"]
+    # A suspended user's token is still valid until it expires
+    async with db_session.AsyncSessionLocal() as db:
+        if not await get_active_user(db, user_id):
+            await websocket.close(code=4401)
+            return
 
     # Stop following the task as soon as the client leaves, instead of reading
     # its event stream until the task ends
-    stream = asyncio.create_task(
-        _stream_task_status(websocket, task_id, user_id, exp_ts)
-    )
+    stream = asyncio.create_task(_stream_task_status(websocket, task_id, payload))
     client_gone = asyncio.create_task(_wait_for_disconnect(websocket))
     try:
         await asyncio.wait({stream, client_gone}, return_when=asyncio.FIRST_COMPLETED)
@@ -122,9 +125,7 @@ async def stream_task_status(websocket: WebSocket, task_id: str):
         await _close_quietly(websocket, 1011)
 
 
-async def _stream_task_status(
-    websocket: WebSocket, task_id: str, user_id: int, exp_ts: float | None
-) -> None:
+async def _stream_task_status(websocket: WebSocket, task_id: str, login: dict) -> None:
     from app.worker import get_redis_pool
 
     redis = await get_redis_pool()
@@ -142,7 +143,7 @@ async def _stream_task_status(
         return
 
     metadata = json.loads(metadata_str.decode("utf-8"))
-    if metadata.get("user_id") != user_id:
+    if metadata.get("user_id") != login["uid"]:
         await websocket.close(code=1008)
         return
 
@@ -244,7 +245,7 @@ async def _stream_task_status(
     last_sent_status = job_status
 
     while True:
-        if exp_ts is not None and exp_ts < datetime.now(UTC).timestamp():
+        if await is_ws_login_over(login):
             await websocket.close(code=4401)
             return
 
@@ -342,6 +343,7 @@ async def _claim_active_slot(redis, active_key: str, task_id: str) -> str | None
 async def submit_generate_task(
     request: GenerateExamRequest,
     current_user: UserRoles = Depends(get_current_user),
+    token: str = Depends(get_current_token),
 ):
     """Submit AI exam generation task"""
     from app.worker import get_redis_pool
@@ -402,6 +404,10 @@ async def submit_generate_task(
             task_id=job.job_id,
             status="pending",
             message="Task submitted, please check results later",
+            # The client opens the status socket right away
+            ws_ticket=await issue_ws_ticket(
+                token, current_user.user_id, f"task:{job.job_id}"
+            ),
         )
 
     except HTTPException:

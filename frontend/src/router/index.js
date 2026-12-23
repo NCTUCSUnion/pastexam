@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getCurrentUser, isAuthenticated } from '../utils/auth.js'
+import { restoreSession } from '../utils/session.js'
 
 const routes = [
   {
@@ -38,7 +39,10 @@ const router = createRouter({
   routes,
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
+  // The callback finishes a new login, which replaces whatever session there was
+  if (!isAuthenticated() && to.name !== 'LoginCallback') await restoreSession()
+
   const isLoggedIn = isAuthenticated()
   const currentUser = getCurrentUser()
 

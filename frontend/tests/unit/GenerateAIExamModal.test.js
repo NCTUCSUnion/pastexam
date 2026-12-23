@@ -650,6 +650,8 @@ describe('GenerateAIExamModal', () => {
     expect(vm.currentStep).toBe('generating')
     vi.advanceTimersByTime(1000)
     expect(webSocketInstances.length).toBe(4)
+    // The socket is set up once its ticket arrives
+    await flushPromises()
 
     // After repeated failures it stops, but keeps the task so it can reconnect later
     for (let i = 0; i < 5; i++) {
@@ -671,6 +673,42 @@ describe('GenerateAIExamModal', () => {
     clickSpy.mockRestore()
     objectUrlSpy.mockRestore()
     revokeSpy.mockRestore()
+  })
+
+  it('retries a task socket whose ticket could not be fetched', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    vm.currentStep = 'selectArchives'
+    vm.selectedArchiveIds = ['arch-1']
+    aiExamServiceMock.generateMockExam.mockResolvedValueOnce({ data: { task_id: 'task-77' } })
+    aiExamServiceMock.openTaskStatusWebSocket.mockRejectedValueOnce(new Error('network'))
+    await vm.generateExam()
+    await flushPromises()
+
+    // Treated like a dropped connection: the task is kept and retried
+    expect(webSocketInstances.length).toBe(0)
+    expect(vm.currentStep).toBe('generating')
+    expect(vm.currentTaskId).toBe('task-77')
+    vi.advanceTimersByTime(1000)
+    await flushPromises()
+    expect(aiExamServiceMock.openTaskStatusWebSocket).toHaveBeenLastCalledWith('task-77')
+    expect(webSocketInstances.length).toBe(1)
+
+    // A socket that arrives after the modal stopped following the task is closed
+    let resolveSocket
+    aiExamServiceMock.openTaskStatusWebSocket.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveSocket = resolve))
+    )
+    const pending = vm.resumeTask('task-77')
+    vm.closeTaskWebSocket()
+    const late = { close: vi.fn() }
+    resolveSocket(late)
+    await pending
+    expect(late.close).toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('resumes saved tasks and resets state on close', async () => {

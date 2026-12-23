@@ -4,6 +4,7 @@ import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import ClassVar
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,8 +16,17 @@ from starlette.websockets import WebSocketDisconnect
 from app.api.services.ai_exam import JobStatus
 from app.main import app
 from app.models.models import User, UserRoles
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_token, get_current_user
 from app.utils.crypto import ENCRYPTED_PREFIX, decrypt_secret
+from app.utils.redis import get_redis
+
+
+@pytest.fixture(autouse=True)
+def _request_token():
+    # Endpoints that hand out WebSocket tickets also read the access token
+    app.dependency_overrides[get_current_token] = lambda: "test-access-token"
+    yield
+    app.dependency_overrides.pop(get_current_token, None)
 
 
 class FakeRedis:
@@ -273,6 +283,10 @@ async def test_submit_generate_task_enqueues_job(
         assert body["status"] == "pending"
         task_id = body["task_id"]
         assert fake_redis.job_statuses == {task_id: JobStatus.queued}
+        # The status socket opens without asking for a ticket first
+        ticket = json.loads(await get_redis().get(f"ws_ticket:{body['ws_ticket']}"))
+        assert ticket["purpose"] == f"task:{task_id}"
+        assert ticket["uid"] == user.id
 
         assert fake_redis.enqueue_calls == [
             ("generate_ai_exam_task", {**payload, "user_id": user.id})
@@ -444,8 +458,8 @@ async def test_get_task_status_returns_result(
 ):
     user = await make_user()
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     task_id = "task-123"
     created_at = datetime.now(UTC).isoformat()
@@ -466,7 +480,7 @@ async def test_get_task_status_returns_result(
 
     try:
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -506,12 +520,12 @@ async def test_get_task_status_reports_not_found_when_job_missing(
     )
     fake_redis.job_statuses[task_id] = None
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     try:
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -532,11 +546,11 @@ async def test_task_status_stream_emits_in_progress_transition(
 ):
     user = await make_user()
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     monkeypatch.setattr(
-        "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
     )
 
     task_id = "job-transition"
@@ -596,12 +610,12 @@ async def test_get_task_status_handles_result_error(
     fake_redis.job_statuses[task_id] = JobStatus.complete
     fake_redis.results[task_id] = None
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     try:
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -786,11 +800,11 @@ async def test_get_task_status_not_found(
 
     try:
 
-        async def fake_ws_payload(websocket):
-            return {"uid": user.id, "exp": 4102444800}
+        async def fake_ws_payload(websocket, purpose):
+            return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -819,11 +833,11 @@ async def test_get_task_status_forbidden(
 
     try:
 
-        async def fake_ws_payload(websocket):
-            return {"uid": user.id, "exp": 4102444800}
+        async def fake_ws_payload(websocket, purpose):
+            return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -849,11 +863,11 @@ async def test_get_task_status_handles_exception(
 
     try:
 
-        async def fake_ws_payload(websocket):
-            return {"uid": user.id, "exp": 4102444800}
+        async def fake_ws_payload(websocket, purpose):
+            return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         monkeypatch.setattr("app.worker.get_redis_pool", raise_error)
         with (
@@ -1035,10 +1049,12 @@ async def test_task_status_reports_why_a_finished_job_failed(
         429, {"error": {"message": "Resource exhausted"}}
     )
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
-    monkeypatch.setattr("app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload)
+    monkeypatch.setattr(
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
+    )
     with (
         TestClient(app) as ws_client,
         ws_client.websocket_connect(f"/ai-exam/ws/task/{task_id}") as ws,
@@ -1064,10 +1080,12 @@ async def test_task_status_passes_on_the_failed_event_error(
         {"status": "failed", "error": "api_key_invalid"},
     )
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
-    monkeypatch.setattr("app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload)
+    monkeypatch.setattr(
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
+    )
     with (
         TestClient(app) as ws_client,
         ws_client.websocket_connect(f"/ai-exam/ws/task/{task_id}") as ws,
@@ -1124,10 +1142,15 @@ async def test_task_status_stream_stops_when_the_client_leaves(
     # Stays queued: without noticing the disconnect the stream would wait forever
     fake_redis.job_statuses[task_id] = JobStatus.queued
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
-    monkeypatch.setattr("app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload)
+    monkeypatch.setattr(
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
+    )
+    monkeypatch.setattr(
+        "app.utils.auth_ws.is_token_blacklisted", AsyncMock(return_value=False)
+    )
     sent = await _run_task_socket(task_id, [{"type": "websocket.connect"}])
     # Release the fake's blocked stream read
     fake_redis.stream_events[f"ai_exam:task_events:{task_id}"].set()
@@ -1136,3 +1159,37 @@ async def test_task_status_stream_stops_when_the_client_leaves(
     assert types[:2] == ["websocket.accept", "websocket.send"]
     # Nothing is sent to (or closed on) a socket the client already closed
     assert "websocket.close" not in types
+
+
+@pytest.mark.asyncio
+async def test_task_ws_refuses_suspended_users(
+    make_user, session_maker, fake_redis: FakeRedis, monkeypatch
+):
+    user = await make_user()
+    await fake_redis.set(
+        "task_metadata:job-own", json.dumps({"user_id": user.id})
+    )
+    async with session_maker() as session:
+        stored = await session.get(User, user.id)
+        stored.deleted_at = datetime.now(UTC)
+        await session.commit()
+
+    purposes = []
+
+    async def fake_ws_payload(websocket, purpose):
+        # A ticket issued just before the suspension, token still unexpired
+        purposes.append(purpose)
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
+
+    monkeypatch.setattr(
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
+    )
+    with (
+        TestClient(app) as ws_client,
+        pytest.raises(WebSocketDisconnect) as exc,
+        ws_client.websocket_connect("/ai-exam/ws/task/job-own") as ws,
+    ):
+        ws.receive_json()
+    assert exc.value.code == 4401
+    # The socket only accepts tickets issued for this task
+    assert purposes == ["task:job-own"]

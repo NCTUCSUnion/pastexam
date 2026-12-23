@@ -5,11 +5,12 @@ from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 
 from app.api.services import auth as auth_service
+from app.core.config import settings
 from app.main import app
 from app.models.models import User, UserRoles
 from app.utils.auth import get_current_user
@@ -93,9 +94,16 @@ async def test_oauth_login_and_callback_creates_user(
         stolen = await other_browser.post("/auth/oauth/exchange", json={"code": code})
     assert stolen.status_code == 400
 
-    exchange = await client.post("/auth/oauth/exchange", json={"code": code})
+    # The refresh cookie comes with this response, not with the redirect
+    assert "refresh_token" not in callback_response.headers.get("set-cookie", "")
+    exchange = await client.post(
+        "/auth/oauth/exchange",
+        json={"code": code},
+        headers={"Origin": settings.FRONTEND_URL},
+    )
     assert exchange.status_code == 200
     assert exchange.json()["access_token"]
+    assert "refresh_token" in exchange.cookies
 
     # One-time use
     replay = await client.post("/auth/oauth/exchange", json={"code": code})
@@ -257,34 +265,23 @@ async def test_logout_updates_last_logout_and_blacklists(
     monkeypatch,
 ):
     user = await make_user()
-    captured_tokens: list[str] = []
-
-    async def fake_blacklist(token: str):
-        captured_tokens.append(token)
-
-    async def fake_get_current_user():
-        return UserRoles(user_id=user.id, is_admin=False)
-
-    monkeypatch.setattr(
-        "app.api.services.auth.blacklist_token",
-        fake_blacklist,
+    login = await client.post(
+        "/auth/login", data={"username": user.name, "password": user.password}
     )
-    app.dependency_overrides[get_current_user] = fake_get_current_user
+    token = login.json()["access_token"]
+    blacklist = AsyncMock()
+    monkeypatch.setattr("app.api.services.auth.blacklist_token", blacklist)
 
-    try:
-        response = await client.post(
-            "/auth/logout",
-            headers={"Authorization": "Bearer token-123"},
-        )
-        assert response.status_code == 200
-        assert response.json()["message"] == "Successfully logged out"
-        assert captured_tokens == ["token-123"]
+    response = await client.post(
+        "/auth/logout", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == 200
+    assert response.json()["message"] == "Successfully logged out"
+    blacklist.assert_awaited_once_with(token)
 
-        async with session_maker() as session:
-            refreshed = await session.get(User, user.id)
-            assert refreshed.last_logout is not None
-    finally:
-        app.dependency_overrides.pop(get_current_user, None)
+    async with session_maker() as session:
+        refreshed = await session.get(User, user.id)
+        assert refreshed.last_logout is not None
 
 
 @pytest.mark.asyncio
@@ -304,6 +301,8 @@ async def test_login_direct_returns_token(
 
     async with session_maker() as session:
         response = await auth_service.login(
+            request=SimpleNamespace(scope={}, headers={}),
+            response=Response(),
             form_data=SimpleNamespace(
                 username=user.name,
                 password=user.password,
@@ -326,6 +325,8 @@ async def test_login_direct_rejects_unknown_user(session_maker):
     async with session_maker() as session:
         with pytest.raises(HTTPException) as exc:
             await auth_service.login(
+                request=SimpleNamespace(scope={}, headers={}),
+                response=Response(),
                 form_data=SimpleNamespace(
                     username="missing",
                     password="nope",
@@ -376,43 +377,6 @@ async def test_auth_callback_direct_creates_user(monkeypatch, session_maker):
         assert user is not None
         await session.delete(user)
         await session.commit()
-
-
-@pytest.mark.asyncio
-async def test_logout_direct_without_header(monkeypatch, session_maker):
-    user = User(
-        name="logout-direct",
-        email="logout-direct@example.com",
-        is_admin=False,
-        is_local=True,
-    )
-    async with session_maker() as session:
-        session.add(user)
-        await session.commit()
-        await session.refresh(user)
-
-    fake_request = SimpleNamespace(headers={})
-    calls = []
-    monkeypatch.setattr(
-        "app.api.services.auth.blacklist_token",
-        AsyncMock(side_effect=calls.append),
-    )
-
-    async with session_maker() as session:
-        result = await auth_service.logout(
-            request=fake_request,
-            current_user=UserRoles(user_id=user.id, is_admin=False),
-            db=session,
-        )
-        assert result == {"message": "Successfully logged out"}
-
-    async with session_maker() as session:
-        refreshed = await session.get(User, user.id)
-        assert refreshed.last_logout is not None
-        await session.delete(refreshed)
-        await session.commit()
-
-    assert calls == []
 
 
 async def _oauth_callback_with(client, monkeypatch, info, **extra_params):
@@ -563,3 +527,44 @@ async def test_an_oauth_login_belongs_to_one_account(session_maker):
         await session.commit()
         await session.execute(delete(User).where(User.id.in_([u.id for u in users])))
         await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_ws_ticket_for_reconnects(client, make_user):
+    import json
+
+    from app.utils.redis import get_redis
+
+    user = await make_user()
+
+    async def fake_get_current_user():
+        return UserRoles(user_id=user.id, is_admin=False)
+
+    app.dependency_overrides[get_current_user] = fake_get_current_user
+    try:
+        response = await client.post(
+            "/auth/ws-ticket",
+            json={"purpose": "task:0f3a9c"},
+            headers={"Authorization": "Bearer token-123"},
+        )
+        assert response.status_code == 200
+        stored = await get_redis().get(f"ws_ticket:{response.json()['ticket']}")
+        assert json.loads(stored) == {
+            "uid": user.id,
+            "purpose": "task:0f3a9c",
+            "token": "token-123",
+        }
+
+        # Only the sockets that exist
+        rejected = await client.post(
+            "/auth/ws-ticket",
+            json={"purpose": "admin"},
+            headers={"Authorization": "Bearer token-123"},
+        )
+        assert rejected.status_code == 400
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    # Signed-in users only
+    anonymous = await client.post("/auth/ws-ticket", json={"purpose": "task:1"})
+    assert anonymous.status_code in (401, 403)

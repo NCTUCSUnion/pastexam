@@ -443,6 +443,14 @@ export default {
       } catch (error) {
         console.error('Logout API failed:', error)
         trackEvent(EVENTS.LOGOUT, { success: false })
+        // Still logged in: the button stays, to try again
+        this.toast.add({
+          severity: 'error',
+          summary: '登出失敗',
+          detail: '登出未完成，請檢查網路後再試一次',
+          life: 5000,
+        })
+        return
       }
 
       removeToken()

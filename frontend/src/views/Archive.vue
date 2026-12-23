@@ -636,6 +636,8 @@ function filterBySubject(course) {
 // Switching courses quickly must not let a slower, older response replace the list
 let archivesRequestSeq = 0
 let archivesCourseId = null
+// True while the newest list request is unanswered
+let archivesInFlight = false
 
 function clearArchives() {
   archives.value = []
@@ -655,7 +657,20 @@ function toListArchive(archive) {
     subject: selectedSubject.value,
     isMine: archive.is_mine,
     downloadCount: archive.download_count,
+    // Signed for at least an hour; used for the preview while still fresh
+    listPreviewUrl: archive.preview_url || '',
+    listPreviewAt: Date.now(),
   }
+}
+
+// List links stay valid for at least an hour after the list loaded
+const LIST_PREVIEW_URL_MAX_AGE_MS = 50 * 60 * 1000
+
+function freshListPreviewUrl(archive) {
+  if (!archive.listPreviewUrl) return ''
+  return Date.now() - archive.listPreviewAt < LIST_PREVIEW_URL_MAX_AGE_MS
+    ? archive.listPreviewUrl
+    : ''
 }
 
 // Shows `list` and rebuilds the filter options from it
@@ -697,6 +712,7 @@ function setArchives(list) {
 // `pendingRequest` lets a request already started for this course be used instead of a new one
 async function fetchArchives(pendingRequest = null) {
   const requestId = ++archivesRequestSeq
+  archivesInFlight = true
   const courseId = selectedCourse.value
   try {
     loading.value = true
@@ -719,8 +735,21 @@ async function fetchArchives(pendingRequest = null) {
   } finally {
     if (requestId === archivesRequestSeq) {
       loading.value = false
+      archivesInFlight = false
     }
   }
+}
+
+// Applies an upload, edit or delete to the list shown, without reloading it. A list
+// request still unanswered may have been served before the change and would
+// overwrite it, so then the list is asked for again instead.
+function changeArchivesLocally(update) {
+  shouldResetPanels.value = true
+  if (archivesInFlight) {
+    fetchArchives()
+    return
+  }
+  setArchives(update(archives.value))
 }
 
 const downloadingId = ref(null)
@@ -827,13 +856,34 @@ async function downloadArchive(archive) {
 const previewLoading = ref(false)
 const previewError = ref(false)
 
-async function previewArchive(archive) {
+function trackPreview(archive) {
+  trackEvent(EVENTS.PREVIEW_ARCHIVE, {
+    archiveName: archive.name,
+    year: archive.year,
+    professor: archive.professor,
+    type: archive.type,
+    courseName: selectedSubject.value,
+  })
+}
+
+// `useListUrl: false` asks for a new link, e.g. when the list's link failed to load
+async function previewArchive(archive, { useListUrl = true } = {}) {
+  previewError.value = false
+  showPreview.value = true
+
+  // The list already holds a signed link: open the PDF without another request
+  const listUrl = useListUrl ? freshListPreviewUrl(archive) : ''
+  if (listUrl) {
+    previewLoading.value = false
+    selectedArchive.value = { ...archive, previewUrl: listUrl, previewFromList: true }
+    trackPreview(archive)
+    return
+  }
+
   try {
     previewLoading.value = true
-    previewError.value = false
-    showPreview.value = true
     // Set before the request so "下載" still works when the preview link fails
-    selectedArchive.value = { ...archive, previewUrl: '' }
+    selectedArchive.value = { ...archive, previewUrl: '', previewFromList: false }
 
     const { data } = await archiveService.getArchivePreviewUrl(selectedCourse.value, archive.id)
 
@@ -844,13 +894,7 @@ async function previewArchive(archive) {
       previewUrl: data.url,
     }
 
-    trackEvent(EVENTS.PREVIEW_ARCHIVE, {
-      archiveName: archive.name,
-      year: archive.year,
-      professor: archive.professor,
-      type: archive.type,
-      courseName: selectedSubject.value,
-    })
+    if (useListUrl) trackPreview(archive)
   } catch (error) {
     console.error('Preview error:', error)
     if (selectedArchive.value?.id !== archive.id) return
@@ -873,6 +917,14 @@ async function previewArchive(archive) {
 }
 
 function handlePreviewError() {
+  // pdf.js may report one failure twice; a new link is already on its way
+  if (previewLoading.value) return
+  const archive = selectedArchive.value
+  // The list's link may have expired (e.g. the computer slept): get a new one once
+  if (archive?.previewFromList) {
+    previewArchive(archive, { useListUrl: false })
+    return
+  }
   previewError.value = true
 }
 
@@ -951,8 +1003,7 @@ const deleteArchive = async (archive) => {
 
     // The archive is gone; no need to reload the whole list
     if (selectedCourse.value === courseId) {
-      shouldResetPanels.value = true
-      setArchives(archives.value.filter((item) => item.id !== archive.id))
+      changeArchivesLocally((list) => list.filter((item) => item.id !== archive.id))
     }
     toast.add({
       severity: 'success',
@@ -981,7 +1032,8 @@ const openEditDialog = (archive) => {
   showEditDialog.value = true
 }
 
-// A course created by an upload or an edit joins the menu without reloading it
+// The course of an upload or an edit joins the menu if it is not there yet (it may
+// be new, also when someone else created it since the menu loaded)
 function addCourseToList(course) {
   const list = coursesList.value[course.category] || []
   if (list.some((item) => item.id === course.id)) return
@@ -993,15 +1045,14 @@ function addCourseToList(course) {
 
 // `result` is the saved archive with the course it is now in
 function refreshAfterEdit(result) {
-  if (result.course_created) addCourseToList(result.course)
-  shouldResetPanels.value = true
+  addCourseToList(result.course)
   if (result.course.id === selectedCourse.value) {
-    setArchives(
-      archives.value.map((item) => (item.id === result.id ? toListArchive(result) : item))
+    changeArchivesLocally((list) =>
+      list.map((item) => (item.id === result.id ? toListArchive(result) : item))
     )
   } else {
     // Moved to another course
-    setArchives(archives.value.filter((item) => item.id !== result.id))
+    changeArchivesLocally((list) => list.filter((item) => item.id !== result.id))
   }
 }
 
@@ -1062,10 +1113,9 @@ function handleUploadSuccess(result) {
     courseName: selectedSubject.value,
   })
 
-  if (result.course_created) addCourseToList(result.course)
+  addCourseToList(result.course)
   if (result.course.id === selectedCourse.value) {
-    shouldResetPanels.value = true
-    setArchives([toListArchive(result.archive), ...archives.value])
+    changeArchivesLocally((list) => [toListArchive(result.archive), ...list])
   }
 }
 

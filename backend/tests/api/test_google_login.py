@@ -50,9 +50,12 @@ async def google_sign_in(client, monkeypatch, **profile):
 
 async def exchange_uid(client, query) -> int:
     response = await client.post(
-        "/auth/oauth/exchange", json={"code": query["code"][0]}
+        "/auth/oauth/exchange",
+        json={"code": query["code"][0]},
+        headers={"Origin": settings.FRONTEND_URL},
     )
     assert response.status_code == 200
+    assert "refresh_token" in response.cookies
     payload = jwt.decode(
         response.json()["access_token"],
         settings.SECRET_KEY,

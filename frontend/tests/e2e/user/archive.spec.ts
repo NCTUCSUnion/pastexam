@@ -29,6 +29,8 @@ test.describe('User › Archive browsing', () => {
         has_answers: true,
         download_count: archiveDownloadCount,
         is_mine: false,
+        // The preview opens with this link, without asking for one
+        preview_url: 'https://example.com/preview.pdf',
       },
     ]
 
@@ -56,11 +58,27 @@ test.describe('User › Archive browsing', () => {
       })
     })
 
+    let previewEndpointCalled = false
     await page.route('**/api/courses/101/archives/201/preview', async (route) => {
+      previewEndpointCalled = true
       await route.fulfill({
         status: 200,
         headers: JSON_HEADERS,
-        body: JSON.stringify({ url: 'https://example.com/preview.pdf' }),
+        body: JSON.stringify({
+          url: 'https://example.com/preview.pdf',
+          ws_ticket: 'preview-ticket',
+        }),
+      })
+    })
+
+    // Without a ticket from /preview the discussion asks for one
+    const ticketPurposes: string[] = []
+    await page.route('**/api/auth/ws-ticket', async (route) => {
+      ticketPurposes.push(route.request().postDataJSON().purpose)
+      await route.fulfill({
+        status: 200,
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ ticket: 'discussion-ticket' }),
       })
     })
 
@@ -120,6 +138,8 @@ test.describe('User › Archive browsing', () => {
 
         constructor(url) {
           this.url = url
+          ;(window as unknown as { __discussionUrls: string[] }).__discussionUrls ??= []
+          ;(window as unknown as { __discussionUrls: string[] }).__discussionUrls.push(url)
           this.readyState = FakeDiscussionWebSocket.OPEN
           this.onopen = null
           this.onmessage = null
@@ -204,6 +224,16 @@ test.describe('User › Archive browsing', () => {
     const previewDialog = page.getByRole('dialog').first()
     await expect(previewDialog).toBeVisible()
     await expect(previewDialog).toContainText('期末考')
+    // The discussion socket opens with a ticket, never with the access token
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as unknown as { __discussionUrls?: string[] }).__discussionUrls ?? []
+        )
+      )
+      .toEqual([expect.stringContaining('ticket=discussion-ticket')])
+    expect(ticketPurposes).toEqual(['discussion:201'])
+    expect(previewEndpointCalled).toBe(false)
     await clickWhenVisible(previewDialog.getByRole('button', { name: '下載' }))
 
     await expect.poll(() => downloadEndpointCalled).toBeTruthy()

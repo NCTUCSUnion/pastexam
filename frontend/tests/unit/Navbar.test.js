@@ -265,7 +265,7 @@ describe('Navbar methods', () => {
     expect(routerPush).toHaveBeenCalledWith('/')
   })
 
-  it('tracks logout failure when API errors', async () => {
+  it('stays logged in, to try again, when logging out fails', async () => {
     const routerPush = vi.fn()
     const ctx = {
       toast: { add: toastAddMock },
@@ -275,11 +275,24 @@ describe('Navbar methods', () => {
       userData: { name: 'Alice' },
     }
 
+    sessionStorage.setItem('auth-token', 'abc')
     logoutMock.mockRejectedValueOnce(new Error('fail'))
 
     await Navbar.methods.handleLogout.call(ctx)
 
     expect(trackEventMock).toHaveBeenCalledWith('logout', { success: false })
+    expect(toastAddMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: 'error',
+        detail: '登出未完成，請檢查網路後再試一次',
+      })
+    )
+    expect(routerPush).not.toHaveBeenCalled()
+    expect(ctx.isAuthenticated).toBe(true)
+    expect(sessionStorage.getItem('auth-token')).toBe('abc')
+
+    // The second click gets through
+    await Navbar.methods.handleLogout.call(ctx)
     expect(routerPush).toHaveBeenCalledWith('/')
     expect(sessionStorage.getItem('auth-token')).toBeNull()
   })

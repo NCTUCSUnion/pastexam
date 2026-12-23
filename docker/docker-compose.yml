@@ -124,6 +124,24 @@ services:
     container_name: pastexam-redis
     logging: *logging
     restart: always
+    # Snapshots alone would bring back logged-out sessions and used refresh tokens
+    # after a crash, so every write also goes to an append-only file. Started with
+    # --appendonly yes, Redis ignores an existing dump.rdb and comes up empty; a volume
+    # that only has a dump therefore first gets it as the base of its append-only file.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        if [ -f dump.rdb ] && [ ! -d appendonlydir ]; then
+          rm -rf appendonlydir.new
+          mkdir appendonlydir.new
+          cp dump.rdb appendonlydir.new/appendonly.aof.1.base.rdb
+          echo "file appendonly.aof.1.base.rdb seq 1 type b" > appendonlydir.new/appendonly.aof.manifest
+          sync
+          mv appendonlydir.new appendonlydir
+        fi
+        exec docker-entrypoint.sh redis-server --appendonly yes
     # ports:
     #   - "6379:6379"
     volumes:
