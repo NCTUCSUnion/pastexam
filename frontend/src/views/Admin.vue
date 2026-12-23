@@ -26,7 +26,7 @@
                   </div>
                   <Select
                     v-model="filterCategory"
-                    :options="categoryOptions"
+                    :options="CATEGORY_OPTIONS"
                     optionLabel="name"
                     optionValue="value"
                     placeholder="篩選分類"
@@ -183,7 +183,7 @@
                 <Column field="last_login" header="最近登入" sortable style="width: 15%">
                   <template #body="{ data }">
                     <span v-if="data.last_login" class="text-sm">
-                      {{ formatDateTime(data.last_login) }}
+                      {{ data.last_login ? formatRelativeTime(data.last_login) : '從未登入' }}
                     </span>
                     <span v-else class="text-sm text-500"> 從未登入 </span>
                   </template>
@@ -239,7 +239,7 @@
                   </div>
                   <Select
                     v-model="notificationSeverityFilter"
-                    :options="notificationSeverityFilterOptions"
+                    :options="notificationSeverityOptions"
                     optionLabel="label"
                     optionValue="value"
                     placeholder="篩選重要程度"
@@ -279,7 +279,7 @@
                 <Column field="title" header="標題" sortable style="width: 26%"></Column>
                 <Column field="severity" header="重要程度" sortable style="width: 12%">
                   <template #body="{ data }">
-                    <Tag :severity="getNotificationSeverity(data.severity)">
+                    <Tag :severity="getNotificationTagSeverity(data.severity)">
                       {{ getNotificationSeverityLabel(data.severity) }}
                     </Tag>
                   </template>
@@ -397,7 +397,7 @@
             <label>分類</label>
             <Select
               v-model="courseForm.category"
-              :options="categoryOptions"
+              :options="CATEGORY_OPTIONS"
               optionLabel="name"
               optionValue="value"
               placeholder="選擇分類"
@@ -622,6 +622,10 @@
 
 <script setup>
 import { CATEGORY_OPTIONS, getCategoryName } from '../constants/archive'
+import {
+  getNotificationSeverityLabel,
+  getNotificationTagSeverity,
+} from '../utils/notificationSeverity'
 defineOptions({
   name: 'AdminView',
 })
@@ -722,8 +726,6 @@ const notificationSeverityOptions = [
   { label: '重要', value: 'danger' },
 ]
 
-const notificationSeverityFilterOptions = notificationSeverityOptions
-
 const showNotificationDialog = ref(false)
 const editingNotification = ref(null)
 const notificationSaveLoading = ref(false)
@@ -770,8 +772,6 @@ onMounted(async () => {
   }
 })
 
-const categoryOptions = CATEGORY_OPTIONS
-
 const userTypeFilterOptions = [
   { name: '管理員', value: true },
   { name: '一般使用者', value: false },
@@ -799,26 +799,6 @@ const getCategorySeverity = (category) => {
     interdisciplinary: 'secondary',
   }
   return severityMap[category] || 'secondary'
-}
-
-const getNotificationSeverity = (severity) => {
-  const map = {
-    info: 'info',
-    success: 'success',
-    warning: 'warning',
-    danger: 'danger',
-  }
-  return map[severity] || 'secondary'
-}
-
-const getNotificationSeverityLabel = (severity) => {
-  const map = {
-    info: '一般',
-    success: '成功',
-    warning: '提醒',
-    danger: '重要',
-  }
-  return map[severity] || '未知'
 }
 
 const isNotificationEffective = (notification) => {
@@ -1229,9 +1209,6 @@ const saveUser = async () => {
         email: userForm.value.email,
         is_admin: userForm.value.is_admin,
       }
-      if (userForm.value.password.trim()) {
-        updateData.password = userForm.value.password
-      }
       await updateUser(editingUser.value.id, updateData)
       trackEvent(EVENTS.UPDATE_USER, {
         action: 'submit',
@@ -1469,11 +1446,6 @@ const accountType = (user) => {
   return { label: 'NYCU OAuth 帳號', severity: 'warning' }
 }
 
-const formatDateTime = (dateString) => {
-  if (!dateString) return '從未登入'
-  return formatRelativeTime(dateString)
-}
-
 // Persist the current tab in localStorage
 const saveTabToStorage = (tabValue) => {
   try {
@@ -1587,19 +1559,6 @@ watch(
   border-color: var(--border-color);
 }
 
-:deep(.p-dialog) {
-  background: var(--bg-primary);
-}
-
-:deep(.p-dialog-header) {
-  background: var(--bg-primary);
-  border-color: var(--border-color);
-}
-
-:deep(.p-dialog-content) {
-  background: var(--bg-primary);
-}
-
 .search-icon {
   position: absolute;
   left: 1rem;
@@ -1613,36 +1572,6 @@ watch(
 
 /* Mobile responsive adjustments */
 @media (max-width: 768px) {
-  :deep(.p-dialog .p-dialog-content) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-dialog-header) {
-    font-size: 1rem;
-  }
-
-  :deep(.p-dialog label) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-inputtext) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-button) {
-    font-size: 0.875rem;
-    padding: 0.5rem 0.75rem;
-  }
-
-  :deep(.p-dialog .p-dropdown-label),
-  :deep(.p-dialog .p-password-input) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-checkbox-label) {
-    font-size: 0.875rem;
-  }
-
   /* Table adjustments for mobile */
   :deep(.p-datatable) {
     font-size: 0.875rem;

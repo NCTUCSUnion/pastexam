@@ -123,10 +123,6 @@ const renderedBody = computed(() => renderMarkdown(props.notification.body || ''
   color: inherit;
 }
 
-:global(.dark) .markdown-content :deep(code) {
-  background-color: rgba(255, 255, 255, 0.1);
-}
-
 .markdown-content :deep(pre) {
   background-color: rgba(0, 0, 0, 0.08);
   padding: 0.75rem;
@@ -134,10 +130,6 @@ const renderedBody = computed(() => renderMarkdown(props.notification.body || ''
   overflow-x: auto;
   margin: 0.75rem 0;
   color: inherit;
-}
-
-:global(.dark) .markdown-content :deep(pre) {
-  background-color: rgba(255, 255, 255, 0.1);
 }
 
 .markdown-content :deep(pre code) {
@@ -153,10 +145,6 @@ const renderedBody = computed(() => renderMarkdown(props.notification.body || ''
   opacity: 0.8;
 }
 
-:global(.dark) .markdown-content :deep(blockquote) {
-  border-left-color: rgba(255, 255, 255, 0.2);
-}
-
 .markdown-content :deep(blockquote p) {
   margin: 0;
 }
@@ -165,10 +153,6 @@ const renderedBody = computed(() => renderMarkdown(props.notification.body || ''
   border: none;
   border-top: 1px solid rgba(0, 0, 0, 0.15);
   margin: 1rem 0;
-}
-
-:global(.dark) .markdown-content :deep(hr) {
-  border-top-color: rgba(255, 255, 255, 0.2);
 }
 
 .markdown-content :deep(table) {
@@ -184,18 +168,9 @@ const renderedBody = computed(() => renderMarkdown(props.notification.body || ''
   text-align: left;
 }
 
-:global(.dark) .markdown-content :deep(th),
-:global(.dark) .markdown-content :deep(td) {
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
 .markdown-content :deep(th) {
   background-color: rgba(0, 0, 0, 0.05);
   font-weight: 600;
-}
-
-:global(.dark) .markdown-content :deep(th) {
-  background-color: rgba(255, 255, 255, 0.05);
 }
 
 .markdown-content :deep(img) {

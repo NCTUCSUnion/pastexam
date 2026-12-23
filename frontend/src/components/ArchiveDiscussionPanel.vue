@@ -6,7 +6,6 @@
     >
       <div class="font-semibold">討論區</div>
       <Button
-        v-if="showSettings"
         icon="pi pi-cog"
         severity="secondary"
         text
@@ -193,10 +192,6 @@ const props = defineProps({
     type: Boolean,
     default: true,
   },
-  showSettings: {
-    type: Boolean,
-    default: true,
-  },
 })
 
 const emit = defineEmits(['desktop-default-open-change'])
@@ -206,11 +201,10 @@ const loading = ref(false)
 // True once the server has sent history, so an empty list means "no messages" rather than "not connected".
 const historyLoaded = ref(false)
 const connected = ref(false)
-const connecting = ref(false)
 const draft = ref('')
 
 const toast = useToast()
-const confirm = inject('confirm', null)
+const confirm = inject('confirm')
 
 let socket = null
 // Text of the last sent message, restored into the input if the server rejects it.
@@ -306,7 +300,6 @@ function closeSocket() {
   }
   socket = null
   connected.value = false
-  connecting.value = false
 }
 
 function scheduleReconnect() {
@@ -344,7 +337,6 @@ async function connect({ renew = false } = {}) {
   if (!currentUser.value) return
 
   if (!renew) {
-    connecting.value = true
     connected.value = false
     loading.value = true
     historyLoaded.value = false
@@ -357,7 +349,6 @@ async function connect({ renew = false } = {}) {
   } catch (error) {
     if (seq !== connectSeq) return
     loading.value = false
-    connecting.value = false
     connected.value = false
     // A logged-out user is sent to log in by the API client
     if (error?.response?.status !== 401) scheduleReconnect()
@@ -373,7 +364,6 @@ async function connect({ renew = false } = {}) {
   }
   if (!ws) {
     loading.value = false
-    connecting.value = false
     return
   }
   socket = ws
@@ -386,7 +376,6 @@ async function connect({ renew = false } = {}) {
 
   ws.onopen = () => {
     if (seq !== connectSeq) return
-    connecting.value = false
     connected.value = true
   }
 
@@ -462,7 +451,6 @@ async function connect({ renew = false } = {}) {
     if (seq !== connectSeq) return
     if (ws.__manualClose) return
     connected.value = false
-    connecting.value = false
     loading.value = false
     scheduleReconnect()
   }
@@ -481,7 +469,6 @@ async function connect({ renew = false } = {}) {
       return
     }
     connected.value = false
-    connecting.value = false
     loading.value = false
     // Refused for good, e.g. the archive was deleted
     if (event?.code === 1008) reconnectAttempts.value = WS_RECONNECT_MAX_ATTEMPTS
@@ -543,10 +530,6 @@ async function deleteMessage(msg) {
 }
 
 function confirmDelete(msg) {
-  if (!confirm?.require) {
-    deleteMessage(msg)
-    return
-  }
   confirm.require({
     message: '確定要刪除這則訊息嗎？',
     header: '刪除確認',

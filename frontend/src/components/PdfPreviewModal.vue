@@ -10,8 +10,6 @@
     :dismissableMask="true"
     :maximizable="true"
     :autoFocus="false"
-    @maximize="handleMaximize"
-    @unmaximize="handleUnmaximize"
     @hide="onHide"
   >
     <template #maximizebutton="{ maximized, maximizeCallback }">
@@ -234,7 +232,6 @@
         width="100%"
         class="discussion-modal-panel"
         :showHeader="false"
-        :showSettings="false"
         @desktop-default-open-change="handleDesktopDefaultOpenChange"
       />
     </div>
@@ -342,7 +339,6 @@ const props = defineProps({
 const emit = defineEmits([
   'update:visible',
   'hide',
-  'load',
   'error',
   'download',
   'download-attachment',
@@ -361,7 +357,6 @@ const localVisible = computed({
 const defaultDiscussionOpen = (mobile) =>
   mobile ? false : getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
 
-const isMaximized = ref(false)
 const { isMobile } = useBreakpoint()
 const discussionOpen = ref(defaultDiscussionOpen(isMobile.value))
 // The side panel opens a WebSocket and loads the history, so it is only created once
@@ -414,7 +409,6 @@ const pdfShown = ref(false)
 const discussionReady = computed(() => pdfShown.value || pdfError.value || props.error)
 let resizeObserver = null
 let resizeDebounceTimer = null
-const ResizeObserverCtor = typeof ResizeObserver !== 'undefined' ? ResizeObserver : null
 const pdfContainerRef = ref(null)
 const resizeKey = ref(0)
 
@@ -483,7 +477,6 @@ watch(
       clearTimeout(resizeDebounceTimer)
       resizeDebounceTimer = null
     }
-    if (!ResizeObserverCtor) return
     if (!el) return
 
     const scheduleResizeKeyUpdate = (nextWidth) => {
@@ -496,7 +489,7 @@ watch(
       }, 80)
     }
 
-    resizeObserver = new ResizeObserverCtor((entries) => {
+    resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0]
       if (!entry) return
       if (!renderPdf.value) return
@@ -534,19 +527,10 @@ onBeforeUnmount(() => {
 function onHide() {
   pdfLoading.value = false
   pdfError.value = false
-  isMaximized.value = false
   discussionOpen.value = defaultDiscussionOpen(isMobile.value)
   discussionPanelMounted.value = discussionOpen.value
   discussionModalVisible.value = false
   emit('hide')
-}
-
-function handleMaximize() {
-  isMaximized.value = true
-}
-
-function handleUnmaximize() {
-  isMaximized.value = false
 }
 
 function toggleDiscussion() {
@@ -591,7 +575,6 @@ function handlePdfLoaded() {
   pdfShown.value = true
   pdfLoading.value = false
   pdfError.value = false
-  emit('load')
 }
 
 const toast = useToast()
@@ -709,17 +692,5 @@ function handleDownload() {
   height: 100%;
   max-width: none;
   border-radius: 0;
-}
-
-/* Mobile responsive adjustments */
-@media (max-width: 768px) {
-  :deep(.p-dialog .p-dialog-header) {
-    font-size: 1rem;
-  }
-
-  :deep(.p-dialog .p-dialog-footer .p-button) {
-    font-size: 0.875rem;
-    padding: 0.5rem 0.75rem;
-  }
 }
 </style>

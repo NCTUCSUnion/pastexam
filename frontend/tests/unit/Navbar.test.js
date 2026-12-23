@@ -15,7 +15,6 @@ const isAuthenticatedMock = vi.hoisted(() => vi.fn())
 const toastAddMock = vi.hoisted(() => vi.fn())
 const courseServiceListMock = vi.hoisted(() => vi.fn())
 const courseServiceClearCacheMock = vi.hoisted(() => vi.fn())
-const userServiceForgetMeMock = vi.hoisted(() => vi.fn())
 const resetMyArchivesMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 const notificationStoreMock = vi.hoisted(() => ({
@@ -50,9 +49,6 @@ vi.mock('@/api', () => ({
   courseService: {
     listCourses: courseServiceListMock,
     clearCache: courseServiceClearCacheMock,
-  },
-  userService: {
-    forgetMe: userServiceForgetMeMock,
   },
 }))
 
@@ -588,7 +584,6 @@ describe('Navbar methods', () => {
     }
 
     courseServiceClearCacheMock.mockClear()
-    userServiceForgetMeMock.mockClear()
     await Navbar.watch.isAuthenticated.call(ctx, true)
     expect(initSpy).toHaveBeenCalled()
     expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(1)
@@ -597,7 +592,6 @@ describe('Navbar methods', () => {
     await Navbar.watch.isAuthenticated.call(ctx, false)
     expect(notificationStoreMock.resetNotifications).toHaveBeenCalledTimes(1)
     expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(2)
-    expect(userServiceForgetMeMock).toHaveBeenCalledTimes(2)
     expect(resetMyArchivesMock).toHaveBeenCalledTimes(1)
   })
 

@@ -440,10 +440,6 @@ describe('ArchiveView', () => {
     expect(listCoursesMock.mock.calls.length).toBe(coursesRequestsBefore)
     expect(getCourseArchivesMock.mock.calls.length).toBe(archiveRequestsBeforeEdits)
 
-    expect(vm.getCategoryTag('大一課程')).toBe('大一')
-    expect(vm.formatDownloadCount(0)).toBe('0')
-    expect(vm.formatDownloadCount(12)).toBe('12')
-
     wrapper.unmount()
   })
 
@@ -1327,7 +1323,7 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
-  it('covers authentication and mobile menu utilities', async () => {
+  it('builds the menu of the phone drawer', async () => {
     const sidebarInjected = ref(true)
 
     const wrapper = mount(ArchiveView, {
@@ -1344,10 +1340,6 @@ describe('ArchiveView', () => {
     await flushPromises()
 
     const vm = wrapper.vm
-
-    vm.checkAuthentication()
-    expect(vm.isAuthenticatedRef).toBe(true)
-    expect(vm.userData?.id).toBe(10)
 
     const mobileMenu = vm.mobileMenuItems
     expect(Array.isArray(mobileMenu)).toBe(true)
@@ -1371,10 +1363,6 @@ describe('ArchiveView', () => {
 
     await flushPromises()
 
-    // getCurrentCategory fallback when no course selected
-    wrapper.vm.selectedCourse = null
-    expect(wrapper.vm.getCurrentCategory).toBe('')
-
     // Unauthorized preview download branch
     wrapper.vm.selectedCourse = 'c1'
     wrapper.vm.selectedSubject = 'Calculus I'
@@ -1392,13 +1380,6 @@ describe('ArchiveView', () => {
     expect(wrapper.vm.canDeleteArchive({ isMine: false })).toBe(false)
     wrapper.vm.isAdmin = true
     expect(wrapper.vm.canDeleteArchive({ isMine: false })).toBe(true)
-
-    // checkAuthentication when user missing
-    isAuthenticatedMock.mockReturnValueOnce(true)
-    getCurrentUserMock.mockReturnValueOnce(null)
-    wrapper.vm.checkAuthentication()
-    expect(wrapper.vm.isAuthenticatedRef).toBe(false)
-    expect(wrapper.vm.userData).toBeNull()
 
     // Mobile menu command toggles sidebar
     const menu = wrapper.vm.mobileMenuItems

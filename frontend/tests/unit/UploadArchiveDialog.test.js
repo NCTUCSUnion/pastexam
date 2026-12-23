@@ -201,7 +201,6 @@ describe('UploadArchiveDialog', () => {
     expect(vm.availableSubjects.length).toBe(1)
 
     vm.onSubjectSelect({ value: { name: 'Calculus I', code: 'c1' } })
-    expect(vm.form.subjectId).toBe('c1')
 
     await vm.fetchProfessorsForSubject('c1')
     expect(courseServiceMock.getCourseArchives).toHaveBeenCalledWith('c1')
@@ -371,7 +370,6 @@ describe('UploadArchiveDialog', () => {
     expect(vm.form.subject).toBeNull()
 
     vm.form.subject = 'Calculus I'
-    vm.form.subjectId = 'c1'
     await flushPromises()
     vm.form.subject = null
     await flushPromises()
@@ -489,7 +487,6 @@ describe('UploadArchiveDialog', () => {
     Object.assign(vm.form, {
       category: 'freshman',
       subject: 'Calculus I',
-      subjectId: 'c1',
       professor: 'Prof. Lin',
       filename: 'midterm1',
       type: 'midterm',
@@ -594,7 +591,6 @@ describe('UploadArchiveDialog', () => {
       vm.form.subject = 'Calculus II (new)'
       await flushPromises()
       expect(courseServiceMock.getCourseArchives).toHaveBeenCalledTimes(1)
-      expect(vm.form.subjectId).toBeNull()
       expect(vm.uploadFormProfessors).toEqual([])
 
       wrapper.unmount()
@@ -617,7 +613,6 @@ describe('UploadArchiveDialog', () => {
       resolveFirst({ data: [{ professor: 'Prof. First' }] })
       await flushPromises()
 
-      expect(vm.form.subjectId).toBe('p1')
       expect(vm.uploadFormProfessors.map((p) => p.name)).toEqual(['Prof. Second'])
 
       wrapper.unmount()
@@ -630,7 +625,7 @@ describe('UploadArchiveDialog', () => {
       // professor, so let those watchers run before filling the rest
       vm.form.category = 'freshman'
       await flushPromises()
-      Object.assign(vm.form, { subject: '  Calculus I ', subjectId: 'c1' })
+      Object.assign(vm.form, { subject: '  Calculus I ' })
       await flushPromises()
       Object.assign(vm.form, {
         professor: ' Prof. Lin  ',

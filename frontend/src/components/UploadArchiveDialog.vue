@@ -62,11 +62,7 @@
                   completeOnFocus
                   :minLength="0"
                   autoHighlight="true"
-                >
-                  <template #item="{ item }">
-                    <div>{{ item.name }}</div>
-                  </template>
-                </AutoComplete>
+                />
                 <small class="text-gray-500">如果課程名稱不在列表上，可自行輸入新增</small>
               </div>
 
@@ -88,11 +84,7 @@
                   completeOnFocus
                   :minLength="0"
                   autoHighlight="true"
-                >
-                  <template #item="{ item }">
-                    <div>{{ item.name }}</div>
-                  </template>
-                </AutoComplete>
+                />
                 <small class="text-gray-500">如果授課教授不在列表上，可自行輸入新增</small>
               </div>
             </div>
@@ -332,7 +324,6 @@
               severity="success"
               @click="handleUpload"
               :loading="uploading"
-              :disabled="!canUpload"
             />
           </template>
         </template>
@@ -466,10 +457,9 @@ const describeUploadError = (error) => {
   return '發生錯誤，請稍後再試'
 }
 
-const form = ref({
+const emptyForm = () => ({
   category: null,
   subject: null,
-  subjectId: null,
   professor: null,
   filename: '',
   type: null,
@@ -478,6 +468,7 @@ const form = ref({
   file: null,
   attachments: [],
 })
+const form = ref(emptyForm())
 
 const uploadStep = ref('1')
 const uploading = ref(false)
@@ -594,18 +585,6 @@ const summary = computed(() => [
   },
   { step: '3', title: '檔案', icon: 'pi pi-file-pdf' },
 ])
-
-const canUpload = computed(() => {
-  return (
-    canGoToStep4.value &&
-    form.value.category &&
-    form.value.subject &&
-    form.value.professor &&
-    form.value.academicYear &&
-    form.value.type &&
-    form.value.filename
-  )
-})
 
 function validateFilename() {
   const regex = /^[a-z]+[0-9]*$/
@@ -788,12 +767,12 @@ function previewUploadFile() {
   if (!form.value.file) return
 
   previewsSameFile.value = false
-  uploadPreviewLoading.value = true
   uploadPreviewError.value = false
 
   try {
-    const fileUrl = URL.createObjectURL(new Blob([form.value.file], { type: 'application/pdf' }))
-    uploadPreviewUrl.value = fileUrl
+    uploadPreviewUrl.value = URL.createObjectURL(
+      new Blob([form.value.file], { type: 'application/pdf' })
+    )
     showUploadPreview.value = true
 
     trackEvent(EVENTS.PREVIEW_ARCHIVE, {
@@ -810,8 +789,6 @@ function previewUploadFile() {
       detail: '無法預覽檔案',
       life: 3000,
     })
-  } finally {
-    uploadPreviewLoading.value = false
   }
 }
 
@@ -875,7 +852,6 @@ const searchProfessor = (event) => {
 const onSubjectSelect = (event) => {
   pickedSubjectName = event.value.name
   form.value.subject = event.value.name
-  form.value.subjectId = event.value.code
   fetchProfessorsForSubject(event.value.code)
 }
 
@@ -889,7 +865,6 @@ watch(
   () => form.value.category,
   () => {
     form.value.subject = null
-    form.value.subjectId = null
     form.value.professor = null
   }
 )
@@ -902,7 +877,6 @@ watch(
     if (!subjectName || subjectName !== pickedSubjectName) {
       // The text no longer names the picked course, so its professors don't apply
       pickedSubjectName = null
-      form.value.subjectId = null
       fetchProfessorsForSubject(null)
     }
   }
@@ -920,18 +894,7 @@ watch(
 function resetForm() {
   stopFollowing()
   progress.value = null
-  form.value = {
-    category: null,
-    subject: null,
-    subjectId: null,
-    professor: null,
-    filename: '',
-    type: null,
-    hasAnswers: false,
-    academicYear: null,
-    file: null,
-    attachments: [],
-  }
+  form.value = emptyForm()
   uploadStep.value = '1'
   isFilenameValid.value = false
   availableSubjects.value = []

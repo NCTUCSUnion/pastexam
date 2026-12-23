@@ -150,8 +150,8 @@ describe('HomeView', () => {
     vi.runAllTimers()
     await flushPromises()
 
-    expect(wrapper.vm.animatedValues.totalUsers).toBe('NaN')
-    expect(wrapper.vm.statisticsData.totalDownloads).toBeNaN()
+    expect(wrapper.vm.statisticValues.totalUsers).toBe('NaN')
+    expect(wrapper.vm.statisticValues.totalDownloads).toBe('NaN')
     expect(wrapper.vm.statsLoaded).toBe(true)
     expect(consoleErrorSpy).toHaveBeenLastCalledWith(
       'Error fetching statistics:',

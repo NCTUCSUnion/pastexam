@@ -1,9 +1,6 @@
 import { api } from './client'
-import { getCurrentUser } from '../../utils/auth'
+import { getCurrentUserId } from '../../utils/auth'
 import { professorsOf } from '../../utils/professors'
-
-// Kept per user, not per token: a refreshed token still belongs to the same user
-const getCurrentUserId = () => getCurrentUser()?.id ?? null
 
 // Answers are kept per user and never shown to another user.
 // clearCache() also drops them on login and logout.

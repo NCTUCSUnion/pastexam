@@ -352,8 +352,6 @@ describe('AdminView', () => {
 
     expect(wrapper.vm.getCategoryName('freshman')).toBe('大一課程')
     expect(wrapper.vm.getCategorySeverity('graduate')).toBe('contrast')
-    expect(wrapper.vm.getNotificationSeverity('danger')).toBe('danger')
-    expect(wrapper.vm.getNotificationSeverityLabel('info')).toBe('一般')
     expect(wrapper.vm.isNotificationEffective(sampleNotifications[0])).toBe(true)
     expect(wrapper.vm.isNotificationEffective(sampleNotifications[1])).toBe(false)
     expect(wrapper.vm.formatNotificationDate('invalid')).toBe('invalid')
@@ -520,23 +518,6 @@ describe('AdminView', () => {
     expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ detail: '載入公告失敗' }))
 
     expect(wrapper.vm.formatNotificationDate(null)).toBe('—')
-    expect(wrapper.vm.formatDateTime(null)).toBe('從未登入')
-    expect(wrapper.vm.formatDateTime(new Date(now.getTime() - 30_000).toISOString())).toBe('剛剛')
-    expect(wrapper.vm.formatDateTime(new Date(now.getTime() - 10 * 60_000).toISOString())).toBe(
-      '10 分鐘前'
-    )
-    expect(wrapper.vm.formatDateTime(new Date(now.getTime() - 2 * 60 * 60_000).toISOString())).toBe(
-      '2 小時前'
-    )
-    expect(
-      wrapper.vm.formatDateTime(new Date(now.getTime() - 24 * 60 * 60_000).toISOString())
-    ).toBe('昨天')
-    expect(
-      wrapper.vm.formatDateTime(new Date(now.getTime() - 3 * 24 * 60 * 60_000).toISOString())
-    ).toBe('3 天前')
-    expect(
-      wrapper.vm.formatDateTime(new Date(now.getTime() - 10 * 24 * 60 * 60_000).toISOString())
-    ).toMatch(/\d{4}\//)
 
     notificationGetAllMock.mockReset()
     notificationGetAllMock.mockResolvedValue({ data: sampleNotifications })
@@ -692,15 +673,6 @@ describe('AdminView', () => {
 
     expect(wrapper.vm.toDate('invalid')).toBeNull()
     expect(wrapper.vm.toDate(now.toISOString())).toBeInstanceOf(Date)
-
-    updateUserMock.mockClear()
-    wrapper.vm.openEditUserDialog(sampleUsers[0])
-    wrapper.vm.userForm.password = 'new-secret'
-    await wrapper.vm.saveUser()
-    expect(updateUserMock).toHaveBeenLastCalledWith(
-      sampleUsers[0].id,
-      expect.objectContaining({ password: 'new-secret' })
-    )
 
     toastAddMock.mockClear()
     deleteUserMock.mockRejectedValueOnce(new Error('forbidden'))

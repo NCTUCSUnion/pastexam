@@ -74,10 +74,18 @@ describe('PdfPreviewModal', () => {
   beforeEach(() => {
     unauthorizedCallbacks.length = 0
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
     pdfTasks.length = 0
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     consoleErrorSpy.mockRestore()
   })
 
@@ -105,7 +113,6 @@ describe('PdfPreviewModal', () => {
 
     vm.handlePdfLoaded()
     expect(vm.pdfError).toBe(false)
-    expect(wrapper.emitted('load')).toBeTruthy()
 
     vm.onHide()
     expect(wrapper.emitted('hide')).toBeTruthy()

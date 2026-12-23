@@ -13,7 +13,7 @@ vi.mock('@/api/services/client', () => ({
 }))
 
 vi.mock('@/utils/auth', () => ({
-  getCurrentUser: () => userRef.value,
+  getCurrentUserId: () => userRef.value?.id ?? null,
 }))
 
 import { courseService, COURSES_MAX_AGE_MS, RECENT_ARCHIVES_MS } from '@/api/services/courses.js'

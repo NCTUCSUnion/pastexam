@@ -33,18 +33,13 @@
           completeOnFocus
           :minLength="0"
           autoHighlight="true"
-        >
-          <template #item="{ item }">
-            <div>{{ item.name }}</div>
-          </template>
-        </AutoComplete>
+        />
       </div>
 
       <div class="flex flex-column gap-2 mt-3">
         <label>考試年份</label>
         <DatePicker
           v-model="editForm.academicYear"
-          @update:modelValue="(val) => (editForm.academicYear = val)"
           view="year"
           dateFormat="yy"
           :showIcon="true"
@@ -111,11 +106,7 @@
             completeOnFocus
             :minLength="0"
             autoHighlight="true"
-          >
-            <template #item="{ item }">
-              <div>{{ item.label }}</div>
-            </template>
-          </AutoComplete>
+          />
         </div>
       </div>
     </div>
@@ -163,7 +154,7 @@ const props = defineProps({
   categoryOptions: { type: Array, required: true },
   // Professors of the current course, as { name, code }
   professors: { type: Array, default: () => [] },
-  // Reloads the page data after a save; awaited before the dialog closes
+  // Told what was saved
   refresh: { type: Function, default: null },
 })
 

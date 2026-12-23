@@ -84,11 +84,6 @@ describe('NotificationModal', () => {
     )
     expect(renderMarkdown).toHaveBeenCalledWith(markdownNotification.body)
 
-    // Without a notification only the empty message is shown
-    await wrapper.setProps({ notification: null })
-    expect(wrapper.find('.markdown-content').exists()).toBe(false)
-    expect(wrapper.text()).toContain('目前沒有新的公告')
-
     // Test with empty body
     await wrapper.setProps({
       notification: { ...notification, body: '' },

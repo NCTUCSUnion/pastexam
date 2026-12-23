@@ -145,25 +145,10 @@ async function initNotifications() {
   state.initialized = !errors.active
 }
 
-function openModal() {
-  if (!latestUnseenNotification.value) {
-    return
-  }
-  state.modalVisible = true
-}
-
-function closeModal() {
-  state.modalVisible = false
-}
-
 // Opens right away with the notices already loaded and refreshes them in the background
 async function openCenter() {
   state.centerVisible = true
   await refreshActive({ showPopup: false })
-}
-
-function closeCenter() {
-  state.centerVisible = false
 }
 
 // After logout: close both dialogs and forget the loaded notices
@@ -183,10 +168,7 @@ export function useNotifications() {
     latestUnseenNotification,
     initNotifications,
     refreshActive,
-    openModal,
-    closeModal,
     openCenter,
-    closeCenter,
     resetNotifications,
     markNotificationAsSeen,
     dismissNotification,
