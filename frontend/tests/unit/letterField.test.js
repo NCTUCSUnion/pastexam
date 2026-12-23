@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createLetterField, createLetters, createWater } from '@/utils/letterField'
 
-const WIDTH = 1280
-const HEIGHT = 800
+// Small, since the tests below run many frames
+const WIDTH = 480
+const HEIGHT = 320
 
 function fakeCanvas() {
   const drawn = []
@@ -57,7 +58,7 @@ describe('letterField', () => {
     const { canvas, drawn } = fakeCanvas()
     const field = createLetterField(canvas, { dark: true })
     for (let i = 0; i <= 40; i++) {
-      if (useMouse) mouseMove(300 + i * 12, 400)
+      if (useMouse) mouseMove(40 + i * 8, 160)
       runFrames(1)
     }
     runFrames(restingFrames)
@@ -74,7 +75,7 @@ describe('letterField', () => {
       }))
     }
 
-    const near = shifts(0).filter((letter) => Math.hypot(letter.x - 600, letter.y - 400) < 50)
+    const near = shifts(0).filter((letter) => Math.hypot(letter.x - 260, letter.y - 160) < 50)
     expect(near.length).toBeGreaterThan(2)
     expect(Math.min(...near.map((letter) => letter.shift))).toBeGreaterThan(10)
 
@@ -84,14 +85,14 @@ describe('letterField', () => {
   it('makes water flow back beside a stroke and calm down', () => {
     const water = createWater(WIDTH, HEIGHT)
     for (let i = 0; i < 20; i++) {
-      water.stir({ x: 500 + i * 10, y: 400 }, { x: 510 + i * 10, y: 400 }, 1 / 60)
+      water.stir({ x: 140 + i * 10, y: 160 }, { x: 150 + i * 10, y: 160 }, 1 / 60)
       water.step(1 / 60)
     }
-    expect(water.speedAt(690, 400)[0]).toBeGreaterThan(100)
-    expect(water.speedAt(600, 550)[0]).toBeLessThan(0)
+    expect(water.speedAt(330, 160)[0]).toBeGreaterThan(100)
+    expect(water.speedAt(240, 290)[0]).toBeLessThan(0)
 
     for (let i = 0; i < 480; i++) water.step(1 / 60)
-    expect(Math.hypot(...water.speedAt(690, 400))).toBeLessThan(5)
+    expect(Math.hypot(...water.speedAt(330, 160))).toBeLessThan(5)
   })
 
   it('stays still for people who prefer reduced motion', () => {
@@ -119,7 +120,7 @@ describe('letterField', () => {
     field.destroy()
     context.fillText.mockClear()
 
-    mouseMove(640, 400)
+    mouseMove(240, 160)
     window.dispatchEvent(new Event('resize'))
     runFrames(5)
     expect(context.fillText).not.toHaveBeenCalled()

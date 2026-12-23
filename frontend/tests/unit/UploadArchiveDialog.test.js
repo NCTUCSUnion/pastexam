@@ -13,7 +13,7 @@ const courseServiceMock = vi.hoisted(() => ({
 const archiveServiceMock = vi.hoisted(() => ({
   uploadArchive: vi.fn(),
   getProcessingStatus: vi.fn(),
-  addAttachment: vi.fn(),
+  uploadAttachment: vi.fn(),
 }))
 
 const trackEventMock = vi.hoisted(() => vi.fn())
@@ -342,15 +342,74 @@ describe('UploadArchiveDialog', () => {
     wrapper.unmount()
   })
 
-  it('adds the attachments after the exam and keeps the exam when one fails', async () => {
+  it('starts every step at the top', async () => {
+    const wrapper = mount(UploadArchiveDialog, {
+      props: { modelValue: true, coursesList: sampleCourses },
+      global: {
+        stubs: {
+          ...componentStubs,
+          Dialog: { template: '<div><div class="p-dialog-content"><slot /></div></div>' },
+        },
+      },
+    })
+    const content = wrapper.get('.p-dialog-content').element
+    wrapper.vm.uploadStep = '3'
+    await flushPromises()
+
+    // Scrolled down a long list of attachments
+    content.scrollTop = 400
+    wrapper.vm.goToStep(1)
+    await flushPromises()
+    expect(content.scrollTop).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('stops the upload and keeps the form when it is cancelled', async () => {
+    const wrapper = mount(UploadArchiveDialog, {
+      props: { modelValue: true, coursesList: sampleCourses },
+      global: {
+        stubs: {
+          ...componentStubs,
+          Dialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          Button: { props: ['label'], template: '<button>{{ label }}</button>' },
+        },
+      },
+    })
+    const vm = wrapper.vm
+    const file = { name: 'a.pdf', size: 9, arrayBuffer: async () => new ArrayBuffer(8) }
+    Object.assign(vm.form, { academicYear: new Date('2024-01-01'), file, attachments: [] })
+    archiveServiceMock.uploadArchive.mockImplementationOnce(
+      (_data, onProgress, signal) =>
+        new Promise((_resolve, reject) => {
+          onProgress(100)
+          signal.addEventListener('abort', () => reject(new Error('canceled')))
+        })
+    )
+    vm.uploadStep = '4'
+    const upload = vm.handleUpload()
+    await flushPromises()
+    const cancel = wrapper.findAll('button').find((button) => button.text() === '取消上傳')
+    await cancel.trigger('click')
+    await upload
+
+    expect(vm.progress).toBeNull()
+    expect(vm.uploadStep).toBe('4')
+    expect(vm.form.file).toEqual(file)
+    expect(toastAddMock).not.toHaveBeenCalled()
+    expect(wrapper.emitted('upload-success')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('uploads the exam only when every attachment is fine', async () => {
     const wrapper = mountDialog()
     const vm = wrapper.vm
-    const uploaded = { archive: { id: 7, file_size: 10 }, course: { id: 'c1' } }
-    archiveServiceMock.uploadArchive.mockResolvedValueOnce({ data: uploaded })
+    archiveServiceMock.uploadArchive.mockResolvedValue({
+      data: { archive: { id: 7, file_size: 10 }, course: { id: 'c1' } },
+    })
     archiveServiceMock.getProcessingStatus.mockResolvedValue({ data: { step: 'done' } })
-    archiveServiceMock.addAttachment
+    archiveServiceMock.uploadAttachment
       .mockResolvedValueOnce({ data: { id: 1, name: 'q1.c', size: 5 } })
-      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockRejectedValueOnce({ response: { data: { detail: 'File contains malware' } } })
     Object.assign(vm.form, {
       category: 'freshman',
       academicYear: new Date('2024-01-01'),
@@ -360,17 +419,22 @@ describe('UploadArchiveDialog', () => {
         { name: 'q2.c', size: 5 },
       ],
     })
+    vm.uploadStep = '4'
+    await vm.handleUpload()
+    expect(archiveServiceMock.uploadArchive).not.toHaveBeenCalled()
+    expect(vm.uploadStep).toBe('3')
+    expect(vm.canGoOn).toBe(false)
+    expect(vm.form.attachments[0]).toMatchObject({ name: 'q2.c', problem: '未通過安全性掃描' })
+
+    vm.form.attachments = vm.form.attachments.slice(1)
+    expect(vm.canGoOn).toBe(true)
     await vm.handleUpload()
     await flushPromises()
-
-    expect(archiveServiceMock.addAttachment).toHaveBeenCalledTimes(2)
-    expect(archiveServiceMock.addAttachment.mock.calls[0].slice(0, 2)).toEqual(['c1', 7])
-    expect(wrapper.emitted('upload-success')[0][0].archive.attachments).toEqual([
-      { id: 1, name: 'q1.c', size: 5 },
-    ])
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ severity: 'warn', detail: 'q2.c：系統忙碌中，請稍後再試' })
-    )
+    // Not sent a second time
+    expect(archiveServiceMock.uploadAttachment).toHaveBeenCalledTimes(2)
+    const [sent] = archiveServiceMock.uploadArchive.mock.calls[0]
+    expect(sent.get('attachment_ids')).toBe('[1]')
+    expect(wrapper.emitted('upload-success')).toHaveLength(1)
     wrapper.unmount()
   })
 

@@ -22,7 +22,7 @@
         </div>
       </template>
       <UploadProgress v-if="progress" v-bind="progress" />
-      <Stepper v-else :value="uploadStep" @update:value="uploadStep = $event" linear>
+      <Stepper v-else ref="stepper" :value="uploadStep" @update:value="uploadStep = $event" linear>
         <StepList class="upload-steps">
           <Step value="1">選擇課程</Step>
           <Step value="2">考試資訊</Step>
@@ -265,10 +265,9 @@
                   <template v-else-if="form.file">
                     <div class="upload-summary-file">{{ form.file.name }}</div>
                     <small>{{ formatFileSize(form.file.size) }}</small>
-                    <template v-if="form.attachments.length">
-                      <div class="upload-summary-attachments">附件</div>
-                      <AttachmentList :files="form.attachments" />
-                    </template>
+                    <div v-if="form.attachments.length" class="upload-summary-attachments">
+                      附件 {{ form.attachments.length }} 個
+                    </div>
                   </template>
                 </section>
               </div>
@@ -278,9 +277,16 @@
       </Stepper>
 
       <!-- Outside the content, so the buttons stay in view while a long step scrolls -->
-      <template v-if="canClose || !progress" #footer>
+      <template #footer>
         <Button
-          v-if="progress"
+          v-if="uploading && progress"
+          label="取消上傳"
+          icon="pi pi-times"
+          severity="secondary"
+          @click="cancelUpload.abort()"
+        />
+        <Button
+          v-else-if="progress"
           :label="progress.step === 'done' ? '關閉' : '於背景處理'"
           :icon="progress.step === 'done' ? 'pi pi-times' : 'pi pi-window-minimize'"
           severity="secondary"
@@ -352,8 +358,7 @@ import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
 import { useMountOnce } from '../utils/useMountOnce'
 import { formatFileSize } from '../utils/fileSize'
-import { saveAttachments } from '../utils/attachments'
-import AttachmentList from './AttachmentList.vue'
+import { attachmentIds, hasProblem, uploadAttachments } from '../utils/attachments'
 import AttachmentPicker from './AttachmentPicker.vue'
 import UploadProgress from './UploadProgress.vue'
 
@@ -382,6 +387,7 @@ const UPLOAD_ERROR_MESSAGES = {
   'File is not a valid PDF': '檔案不是有效的 PDF',
   'Only PDF files are allowed': '僅接受 PDF 檔案',
   'File contains malware': '檔案未通過安全性掃描，無法上傳',
+  'Attachment not found': '附件放太久已失效，請移除後重新加入',
   'PDF contains scripts or attachments':
     '此 PDF 含有程式碼或附件，無法上傳。請用瀏覽器開啟後「列印」另存為 PDF，再上傳新的檔案。',
 }
@@ -485,17 +491,25 @@ const canGoToStep3 = computed(() => {
   return form.value.academicYear && form.value.type && form.value.filename && isFilenameValid.value
 })
 
+const canGoToStep4 = computed(() => form.value.file && !hasProblem(form.value.attachments))
+
 const canGoOn = computed(
-  () => ({ 1: canGoToStep2.value, 2: canGoToStep3.value, 3: form.value.file })[uploadStep.value]
+  () => ({ 1: canGoToStep2.value, 2: canGoToStep3.value, 3: canGoToStep4.value })[uploadStep.value]
 )
 
 function goToStep(change) {
   uploadStep.value = String(Number(uploadStep.value) + change)
 }
 
-// Once the file is on the server, the rest goes on without this dialog
-const canClose = computed(
-  () => progress.value && !['uploading', 'checking'].includes(progress.value.step)
+// The steps share one scrolling area, so a long step would leave the next one scrolled down
+const stepper = ref(null)
+watch(
+  uploadStep,
+  () => {
+    const content = stepper.value?.$el.closest('.p-dialog-content')
+    if (content) content.scrollTop = 0
+  },
+  { flush: 'post' }
 )
 
 // What the last step shows for each step before it
@@ -526,7 +540,7 @@ const summary = computed(() => [
 
 const canUpload = computed(() => {
   return (
-    form.value.file &&
+    canGoToStep4.value &&
     form.value.category &&
     form.value.subject &&
     form.value.professor &&
@@ -568,11 +582,18 @@ async function fetchProfessorsForSubject(subjectId) {
   }
 }
 
+// Stops the upload under way; the form stays filled in
+let cancelUpload = null
+
 const handleUpload = async () => {
+  cancelUpload = new AbortController()
+  const { signal } = cancelUpload
   try {
     uploading.value = true
 
     const cleanFile = await prepareAnonymousPdf(form.value.file)
+    // Nothing is saved unless every file is fine
+    if (!(await sendAttachments(signal))) return
 
     const formData = new FormData()
     formData.append('file', cleanFile)
@@ -584,17 +605,22 @@ const handleUpload = async () => {
     formData.append('filename', String(form.value.filename ?? '').trim())
     const year = new Date(form.value.academicYear).getFullYear()
     formData.append('academic_year', year)
+    formData.append('attachment_ids', attachmentIds(form.value.attachments))
 
     progress.value = { step: 'uploading', percent: 0 }
-    const { data: uploaded } = await archiveService.uploadArchive(formData, (percent) => {
-      progress.value = { step: percent < 100 ? 'uploading' : 'checking', percent }
-    })
+    const { data: uploaded } = await archiveService.uploadArchive(
+      formData,
+      (percent) => {
+        progress.value = { step: percent < 100 ? 'uploading' : 'checking', percent }
+      },
+      signal
+    )
 
-    await addAttachments(uploaded)
     emit('upload-success', uploaded)
     if (props.modelValue) followProcessing(uploaded.archive)
   } catch (error) {
     progress.value = null
+    if (signal.aborted) return
     notifyError(toast, error, {
       log: 'Upload error:',
       summary: '上傳失敗',
@@ -606,31 +632,29 @@ const handleUpload = async () => {
   }
 }
 
-// The exam is saved by now, so attachments that fail are only reported
-async function addAttachments({ archive, course }) {
-  if (!form.value.attachments.length) return
-  const { attachments, problems } = await saveAttachments(
-    course.id,
-    archive.id,
+// Goes back to the attachments when some were refused
+async function sendAttachments(signal) {
+  if (!form.value.attachments.length) return true
+  form.value.attachments = await uploadAttachments(
     form.value.attachments,
-    {
-      onProgress: (percent) => {
-        progress.value =
-          percent < 100
-            ? { step: 'uploading', percent, label: '附件上傳中' }
-            : { step: 'checking', label: '附件安全性掃描中' }
-      },
-    }
+    (percent) => {
+      progress.value =
+        percent < 100
+          ? { step: 'uploading', percent, label: '附件上傳中' }
+          : { step: 'checking', label: '附件安全性掃描中' }
+    },
+    signal
   )
-  archive.attachments = attachments
-  if (problems.length) {
-    toast.add({
-      severity: 'warn',
-      summary: '考古題已上傳，但有附件上傳失敗',
-      detail: problems.join('；'),
-      life: 8000,
-    })
-  }
+  if (!hasProblem(form.value.attachments)) return true
+  progress.value = null
+  uploadStep.value = '3'
+  toast.add({
+    severity: 'error',
+    summary: '上傳失敗',
+    detail: '有附件未通過，請移除後再上傳',
+    life: 5000,
+  })
+  return false
 }
 
 const PROCESSING_POLL_MS = 1000

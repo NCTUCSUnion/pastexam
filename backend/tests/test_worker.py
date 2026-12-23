@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 
 from app import worker
-from app.models.models import Archive, ArchiveType, Course
+from app.models.models import Archive, ArchiveAttachment, ArchiveType, Course
 
 
 @pytest.mark.asyncio
@@ -162,3 +162,32 @@ async def test_removing_a_file_checks_that_it_is_unused(uploaded):
     await worker.remove_object_task({}, "archives/1/old.pdf")
 
     assert uploaded.storage.objects == {uploaded.name: b"original"}
+
+
+@pytest.mark.asyncio
+async def test_attachments_that_no_archive_took_are_removed(uploaded, session_maker):
+    old = datetime.now(UTC) - timedelta(days=2)
+    rows = {
+        "forgotten": {"created_at": old},
+        "just added": {},
+        "used": {"created_at": old, "archive_id": uploaded.id},
+    }
+    names = {name: f"attachments/{uuid.uuid4()}.c" for name in rows}
+    uploaded.storage.objects.update({names[name]: b"x" for name in rows})
+    async with session_maker() as session:
+        session.add_all(
+            ArchiveAttachment(name="a.c", size=1, object_name=names[name], **values)
+            for name, values in rows.items()
+        )
+        await session.commit()
+
+    await worker.remove_unused_attachments_task({})
+
+    kept = {names["just added"], names["used"]}
+    assert set(uploaded.storage.objects) == {uploaded.name, *kept}
+    ours = ArchiveAttachment.object_name.in_(names.values())
+    async with session_maker() as session:
+        left = await session.execute(select(ArchiveAttachment.object_name).where(ours))
+        assert set(left.scalars()) == kept
+        await session.execute(delete(ArchiveAttachment).where(ours))
+        await session.commit()

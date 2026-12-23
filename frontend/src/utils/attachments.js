@@ -31,54 +31,39 @@ export function checkAttachments(existing, files) {
   return { accepted, problems }
 }
 
-const ERROR_MESSAGES = {
+// What the server answers when something is wrong with the file itself
+const REFUSALS = {
   'File size exceeds 10MB limit': '檔案超過 10MB 上限',
   'File is empty': '檔案是空的',
-  'File contains malware': '檔案未通過安全性掃描，無法上傳',
+  'File contains malware': '未通過安全性掃描',
   'Attachment type is not allowed': '不支援這種檔案',
   'Invalid attachment name': '檔名太長或無法使用',
-  'Too many attachments': `最多 ${MAX_ATTACHMENTS} 個附件`,
-  'An attachment with this name already exists': '已經有同名的附件',
 }
 
-function describeError(error) {
-  const status = error?.response?.status
-  if (status === 429) return '上傳次數已達上限，請稍後再試'
-  if (status === 503) return '系統忙碌中，請稍後再試'
-  return ERROR_MESSAGES[error?.response?.data?.detail] ?? '發生錯誤，請稍後再試'
-}
-
-// Makes the attachments of an archive those in `files`: `saved` ones that are missing are
-// deleted and picked files are added. One that fails does not stop the others. Returns
-// what the archive has afterwards and what went wrong.
-export async function saveAttachments(courseId, archiveId, files, { saved = [], onProgress } = {}) {
-  const problems = []
-  const attempt = async (name, action) => {
+// Uploads the picked files among `files`, so that an archive can be saved with them.
+// Returns the list with { id, name, size } in their place. Files the server refuses come
+// first, as { name, size, problem }. Anything else that goes wrong is thrown.
+export async function uploadAttachments(files, onProgress, signal) {
+  const uploaded = []
+  const refused = []
+  for (const file of files) {
+    if (file.id) {
+      uploaded.push(file)
+      continue
+    }
     try {
-      return await action()
+      const { data } = await archiveService.uploadAttachment(file, onProgress, signal)
+      uploaded.push(data)
     } catch (error) {
-      console.error('Attachment error:', error)
-      problems.push(`${name}：${describeError(error)}`)
-      return null
+      const problem = REFUSALS[error?.response?.data?.detail]
+      if (!problem) throw error
+      refused.push({ name: file.name, size: file.size, problem })
     }
   }
-
-  // First, to make room for the new ones and their names
-  const attachments = []
-  for (const attachment of saved) {
-    const kept = files.some((file) => file.id === attachment.id)
-    const deleted =
-      !kept &&
-      (await attempt(attachment.name, () =>
-        archiveService.deleteAttachment(courseId, archiveId, attachment.id)
-      ))
-    if (!deleted) attachments.push(attachment)
-  }
-  for (const file of files.filter((file) => !file.id)) {
-    const response = await attempt(file.name, () =>
-      archiveService.addAttachment(courseId, archiveId, file, onProgress)
-    )
-    if (response) attachments.push(response.data)
-  }
-  return { attachments, problems }
+  return [...refused, ...uploaded]
 }
+
+export const hasProblem = (files) => files.some((file) => file.problem)
+
+// For the `attachment_ids` field
+export const attachmentIds = (files) => JSON.stringify(files.map((file) => file.id))

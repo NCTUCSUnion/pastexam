@@ -126,7 +126,9 @@
         severity="success"
         @click="handleEdit"
         :loading="editLoading"
-        :disabled="editForm.shouldTransfer && !hasTransferTarget"
+        :disabled="
+          hasProblem(editForm.attachments) || (editForm.shouldTransfer && !hasTransferTarget)
+        "
       />
     </template>
   </Dialog>
@@ -138,7 +140,7 @@ import { ref, computed, watch } from 'vue'
 import { archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
-import { saveAttachments } from '../utils/attachments'
+import { attachmentIds, hasProblem, uploadAttachments } from '../utils/attachments'
 import { ARCHIVE_TYPE_OPTIONS } from '../constants/archive'
 import AttachmentPicker from './AttachmentPicker.vue'
 
@@ -235,6 +237,18 @@ const handleEdit = async () => {
     editLoading.value = true
     const courseId = props.courseId
 
+    // Nothing is saved unless every file is fine
+    editForm.value.attachments = await uploadAttachments(editForm.value.attachments)
+    if (hasProblem(editForm.value.attachments)) {
+      toast.add({
+        severity: 'error',
+        summary: '更新失敗',
+        detail: '有附件未通過，請移除後再儲存',
+        life: 5000,
+      })
+      return
+    }
+
     // Details and an optional move to another course are saved together
     const changes = {
       name: editForm.value.name,
@@ -242,6 +256,7 @@ const handleEdit = async () => {
       archive_type: editForm.value.type,
       has_answers: editForm.value.hasAnswers,
       academic_year: editForm.value.academicYear ? editForm.value.academicYear.getFullYear() : null,
+      attachment_ids: attachmentIds(editForm.value.attachments),
     }
     let transferred = false
     if (editForm.value.shouldTransfer && editForm.value.targetCategory) {
@@ -257,15 +272,6 @@ const handleEdit = async () => {
     }
 
     const { data: saved } = await archiveService.updateArchive(courseId, editForm.value.id, changes)
-
-    // In the course the archive is in now
-    const { attachments, problems } = await saveAttachments(
-      saved.course.id,
-      saved.id,
-      editForm.value.attachments,
-      { saved: saved.attachments }
-    )
-    saved.attachments = attachments
 
     trackEvent(EVENTS.EDIT_ARCHIVE, {
       action: 'submit',
@@ -285,14 +291,6 @@ const handleEdit = async () => {
       detail: successMessage,
       life: 3000,
     })
-    if (problems.length) {
-      toast.add({
-        severity: 'warn',
-        summary: '有附件沒有更新成功',
-        detail: problems.join('；'),
-        life: 8000,
-      })
-    }
   } catch (error) {
     notifyError(toast, error, {
       log: 'Update error:',

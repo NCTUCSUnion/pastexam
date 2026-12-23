@@ -6,7 +6,7 @@ import EditArchiveDialog from '@/components/EditArchiveDialog.vue'
 const trackEventMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 const updateArchiveMock = vi.hoisted(() => vi.fn())
-const deleteAttachmentMock = vi.hoisted(() => vi.fn(async () => ({})))
+const uploadAttachmentMock = vi.hoisted(() => vi.fn())
 const toastAddMock = vi.hoisted(() => vi.fn())
 
 vi.mock('primevue/usetoast', () => ({
@@ -16,7 +16,7 @@ vi.mock('primevue/usetoast', () => ({
 vi.mock('@/api', () => ({
   archiveService: {
     updateArchive: updateArchiveMock,
-    deleteAttachment: deleteAttachmentMock,
+    uploadAttachment: uploadAttachmentMock,
   },
 }))
 
@@ -114,19 +114,26 @@ describe('EditArchiveDialog', () => {
     expect(wrapper.vm.availableEditProfessors).toHaveLength(2)
   })
 
-  it('deletes a removed attachment in the course the archive is in now', async () => {
+  it('saves the attachments with the details, or nothing when one is refused', async () => {
     const attachments = [
       { id: 1, name: 'q1.c', size: 5 },
       { id: 2, name: 'q2.c', size: 5 },
     ]
-    const saved = { ...savedArchive, attachments }
-    updateArchiveMock.mockResolvedValueOnce({ data: saved })
-    const refresh = vi.fn()
-    const wrapper = mountDialog({ refresh, archive: { ...archive, attachments } })
-    wrapper.vm.editForm.attachments = wrapper.vm.editForm.attachments.slice(1)
+    const wrapper = mountDialog({ archive: { ...archive, attachments } })
+    const { editForm } = wrapper.vm
+    editForm.attachments = [attachments[1], { name: 'v.c', size: 5 }, { name: 'n.c', size: 5 }]
+    uploadAttachmentMock
+      .mockRejectedValueOnce({ response: { data: { detail: 'File contains malware' } } })
+      .mockResolvedValueOnce({ data: { id: 3, name: 'n.c', size: 5 } })
     await wrapper.vm.handleEdit()
-    expect(deleteAttachmentMock.mock.calls).toEqual([['c2', 'a1', 1]])
-    expect(refresh.mock.calls[0][0].attachments).toEqual([attachments[1]])
+    expect(updateArchiveMock).not.toHaveBeenCalled()
+    expect(editForm.attachments[0]).toMatchObject({ name: 'v.c', problem: '未通過安全性掃描' })
+
+    editForm.attachments = editForm.attachments.slice(1)
+    updateArchiveMock.mockResolvedValueOnce({ data: savedArchive })
+    await wrapper.vm.handleEdit()
+    expect(uploadAttachmentMock).toHaveBeenCalledTimes(2)
+    expect(updateArchiveMock.mock.calls[0][2].attachment_ids).toBe('[2,3]')
   })
 
   it('saves details and the transfer in one request', async () => {

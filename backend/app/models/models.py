@@ -127,7 +127,12 @@ class Archive(SQLModel, table=True):
 class ArchiveAttachment(SQLModel, table=True):
     __tablename__ = "archive_attachments"
     id: int | None = Field(default=None, primary_key=True)
-    archive_id: int = Field(foreign_key="archives.id", index=True)
+    # Empty between the upload of the file and that of its archive, see attachments.py
+    archive_id: int | None = Field(
+        default=None, foreign_key="archives.id", index=True
+    )
+    # Unknown for files that were imported
+    uploader_id: int | None = Field(default=None, foreign_key="users.id")
     # The name the uploader gave the file, which is also the name it downloads under
     name: str
     size: int

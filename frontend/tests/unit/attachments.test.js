@@ -1,25 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 
-const archiveServiceMock = vi.hoisted(() => ({ addAttachment: vi.fn(), deleteAttachment: vi.fn() }))
+const archiveServiceMock = vi.hoisted(() => ({ uploadAttachment: vi.fn() }))
 const toastAddMock = vi.hoisted(() => vi.fn())
 vi.mock('@/api', () => ({ archiveService: archiveServiceMock }))
 vi.mock('primevue/usetoast', () => ({ useToast: () => ({ add: toastAddMock }) }))
 
-const { checkAttachments, saveAttachments } = await import('@/utils/attachments')
+const { attachmentIds, checkAttachments, hasProblem, uploadAttachments } =
+  await import('@/utils/attachments')
 const { default: AttachmentPicker } = await import('@/components/AttachmentPicker.vue')
 
 const file = (name, size = 10) => ({ name, size })
 
 describe('attachments', () => {
-  beforeEach(() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    archiveServiceMock.addAttachment.mockImplementation(async (_course, _archive, { name }) => ({
-      data: { id: `new-${name}`, name, size: 10 },
-    }))
-    archiveServiceMock.deleteAttachment.mockResolvedValue({})
-  })
-
   afterEach(() => {
     vi.restoreAllMocks()
     vi.clearAllMocks()
@@ -44,36 +37,42 @@ describe('attachments', () => {
     expect(checkAttachments([], many).problems).toEqual(['20.c：最多 20 個附件'])
   })
 
-  it('deletes removed attachments first, then adds new ones and goes on after a failure', async () => {
+  it('uploads the picked files and puts refused ones first', async () => {
     const kept = { id: 1, ...file('kept.c') }
-    const removed = { id: 2, ...file('removed.c') }
-    const stuck = { id: 3, ...file('stuck.c') }
-    archiveServiceMock.deleteAttachment.mockImplementation(async (_course, _archive, id) => {
-      if (id === 3) throw new Error('offline')
-      return {}
-    })
-    archiveServiceMock.addAttachment.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'File contains malware' } },
+    archiveServiceMock.uploadAttachment.mockImplementation(async ({ name }) => {
+      if (name === 'virus.c') {
+        throw { response: { status: 400, data: { detail: 'File contains malware' } } }
+      }
+      return { data: { id: 2, name, size: 10 } }
     })
 
-    const { attachments, problems } = await saveAttachments(
-      'c1',
-      'a1',
-      [kept, file('virus.c'), file('new.c')],
-      { saved: [kept, removed, stuck] }
-    )
-    expect(attachments.map(({ name }) => name)).toEqual(['kept.c', 'stuck.c', 'new.c'])
-    expect(problems).toEqual([
-      'stuck.c：發生錯誤，請稍後再試',
-      'virus.c：檔案未通過安全性掃描，無法上傳',
+    const files = await uploadAttachments([kept, file('virus.c'), file('new.c')])
+    expect(files).toEqual([
+      { ...file('virus.c'), problem: '未通過安全性掃描' },
+      kept,
+      { id: 2, ...file('new.c') },
     ])
-    expect(archiveServiceMock.deleteAttachment).toHaveBeenCalledWith('c1', 'a1', 2)
+    expect(hasProblem(files)).toBe(true)
+    expect(attachmentIds(files.slice(1))).toBe('[1,2]')
+
+    // Not the fault of the file, so it can be tried again
+    archiveServiceMock.uploadAttachment.mockRejectedValueOnce({ response: { status: 503 } })
+    await expect(uploadAttachments([file('new.c')])).rejects.toEqual({ response: { status: 503 } })
   })
 
   it('picks and removes files', async () => {
     const wrapper = mount(AttachmentPicker, {
       props: { modelValue: [file('q1.c')] },
-      global: { stubs: { Button: { template: '<button><slot /></button>' } } },
+      global: {
+        stubs: {
+          Button: { props: ['label'], template: '<button>{{ label }}</button>' },
+          Dialog: {
+            props: ['visible'],
+            template:
+              '<div v-if="visible"><slot name="header" /><slot /><slot name="footer" /></div>',
+          },
+        },
+      },
     })
     const input = wrapper.find('input[type="file"]')
     Object.defineProperty(input.element, 'files', { value: [file('q2.c'), file('x.exe')] })
@@ -88,7 +87,29 @@ describe('attachments', () => {
       expect.objectContaining({ detail: 'x.exe：不支援這種檔案' })
     )
 
+    // The list is in a dialog of its own
+    expect(wrapper.text()).toContain('2 個')
+    expect(wrapper.text()).not.toContain('q1.c')
+    await wrapper.findAll('button')[0].trigger('click')
     await wrapper.find('[aria-label="移除 q1.c"]').trigger('click')
     expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([[file('q2.c')]])
+  })
+  it('counts files that were refused and opens the file chooser when there are none', async () => {
+    const wrapper = mount(AttachmentPicker, {
+      props: { modelValue: [{ ...file('v.c'), problem: '未通過安全性掃描' }, file('q.c')] },
+      global: {
+        stubs: {
+          Button: { props: ['label'], template: '<button>{{ label }}</button>' },
+          Dialog: true,
+        },
+      },
+    })
+    expect(wrapper.text()).toContain('2 個，1 個未通過')
+
+    await wrapper.setProps({ modelValue: [] })
+    const choose = vi.spyOn(wrapper.find('input[type="file"]').element, 'click')
+    expect(wrapper.find('button').text()).toBe('新增附件')
+    await wrapper.find('button').trigger('click')
+    expect(choose).toHaveBeenCalled()
   })
 })

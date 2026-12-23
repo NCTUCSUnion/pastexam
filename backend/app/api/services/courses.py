@@ -18,7 +18,11 @@ from sqlalchemy import update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.api.services.attachments import list_attachments
+from app.api.services.attachments import (
+    AttachmentIds,
+    list_attachments,
+    set_attachments,
+)
 from app.core.config import settings
 from app.db import session as db_session
 from app.db.session import get_session
@@ -614,12 +618,14 @@ async def update_archive(
     target_course_id: Annotated[int | None, Form()] = None,
     target_course_name: Annotated[str | None, Form()] = None,
     target_course_category: Annotated[CourseCategory | None, Form()] = None,
+    attachment_ids: AttachmentIds = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Update an archive's details and optionally move it to another course (by id,
     or by name and category, created if missing), all in one transaction.
+    `attachment_ids`, if given, are the attachments it has afterwards.
     Only admins can update archives.
     """
     archive = await _get_archive_or_404(db, course_id, archive_id)
@@ -644,6 +650,9 @@ async def update_archive(
     else:
         course = await _get_course_or_404(db, course_id)
     course_summary = CourseSummary.model_validate(course)
+
+    if attachment_ids is not None:
+        await set_attachments(db, archive.id, attachment_ids, current_user)
 
     archive.updated_at = datetime.now(UTC)
 

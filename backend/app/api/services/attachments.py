@@ -1,6 +1,10 @@
 """Files that belong to an archive but cannot be part of its PDF, such as test data.
 
 They are only ever handed out as downloads and never shown by the site.
+
+Each file is uploaded and scanned on its own first and belongs to no archive yet. Saving
+the archive names the files it should have, so either all of them are saved or nothing is.
+The worker deletes files that no archive took.
 """
 
 import asyncio
@@ -9,8 +13,11 @@ import logging
 import os
 import uuid
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
+from pydantic import AfterValidator, TypeAdapter
+from sqlalchemy import and_, or_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -24,7 +31,14 @@ from app.utils.virus_scan import VirusScanUnavailableError, is_infected
 
 logger = logging.getLogger(__name__)
 
+# A form field with a JSON list, since a form cannot tell an empty list from a missing one
+AttachmentIds = Annotated[
+    str | None, Form(), AfterValidator(TypeAdapter(list[int]).validate_json)
+]
+
 router = APIRouter()
+# Files that wait for their archive have no course in their path
+waiting_router = APIRouter()
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 MAX_ATTACHMENTS = 20
@@ -79,15 +93,13 @@ def _clean_name(file_name: str | None) -> str:
 
 
 async def _get_archive_or_404(
-    db: AsyncSession, course_id: int, archive_id: int, *, lock: bool = False
+    db: AsyncSession, course_id: int, archive_id: int
 ) -> Archive:
     query = select(Archive).where(
         Archive.id == archive_id,
         Archive.course_id == course_id,
         Archive.deleted_at.is_(None),
     )
-    if lock:
-        query = query.with_for_update()
     archive = (await db.execute(query)).scalar_one_or_none()
     if not archive:
         raise HTTPException(
@@ -115,14 +127,6 @@ async def _get_attachment_or_404(
     return attachment
 
 
-def _require_owner(archive: Archive, user: UserRoles) -> None:
-    if not user.is_admin and archive.uploader_id != user.user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You don't have permission to change this archive",
-        )
-
-
 async def list_attachments(
     db: AsyncSession, archive_ids: list[int]
 ) -> dict[int, list[ArchiveAttachment]]:
@@ -143,29 +147,57 @@ async def list_attachments(
     return found
 
 
-async def _require_room(db: AsyncSession, archive_id: int, name: str) -> None:
-    existing = (await list_attachments(db, [archive_id])).get(archive_id, [])
-    if len(existing) >= MAX_ATTACHMENTS:
+async def set_attachments(
+    db: AsyncSession, archive_id: int, attachment_ids: list[int], user: UserRoles
+) -> list[ArchiveAttachment]:
+    """Make these the attachments of an archive, without committing.
+
+    They are ones it has already, or files the user uploaded that wait for an archive.
+    Others that the archive has are deleted.
+    """
+    wanted = set(attachment_ids)
+    rows = await db.execute(
+        select(ArchiveAttachment)
+        .where(
+            ArchiveAttachment.deleted_at.is_(None),
+            or_(
+                ArchiveAttachment.archive_id == archive_id,
+                and_(
+                    ArchiveAttachment.id.in_(wanted),
+                    ArchiveAttachment.archive_id.is_(None),
+                    ArchiveAttachment.uploader_id == user.user_id,
+                ),
+            ),
+        )
+        .order_by(ArchiveAttachment.id)
+        # Neither another archive nor the worker's cleanup may take them meanwhile
+        .with_for_update()
+    )
+    kept = []
+    for attachment in rows.scalars():
+        if attachment.id in wanted:
+            attachment.archive_id = archive_id
+            kept.append(attachment)
+        else:
+            attachment.deleted_at = datetime.now(UTC)
+
+    if len(kept) != len(wanted):
+        raise _bad_request("Attachment not found")
+    if len(kept) > MAX_ATTACHMENTS:
         raise _bad_request("Too many attachments")
     # Same names would overwrite each other in a downloaded folder
-    if name.casefold() in {item.name.casefold() for item in existing}:
+    if len({attachment.name.casefold() for attachment in kept}) != len(kept):
         raise _bad_request("An attachment with this name already exists")
+    return kept
 
 
-@router.post(
-    "/{course_id}/archives/{archive_id}/attachments", response_model=AttachmentRead
-)
-async def add_attachment(
-    course_id: int,
-    archive_id: int,
+@waiting_router.post("", response_model=AttachmentRead)
+async def upload_attachment(
     file: UploadFile,
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
-    """Add a file to an archive. Only its uploader and admins can."""
-    archive = await _get_archive_or_404(db, course_id, archive_id)
-    _require_owner(archive, current_user)
-
+    """Scan and store a file that an archive can then be saved with."""
     # Like uploads: every attempt counts, and admins work in bulk
     if not current_user.is_admin:
         retry_after = await hit(
@@ -186,10 +218,7 @@ async def add_attachment(
         raise _bad_request("File size exceeds 10MB limit")
     if not content:
         raise _bad_request("File is empty")
-    await _require_room(db, archive_id, name)
 
-    # Give the connection back while the file is scanned and stored
-    await db.rollback()
     try:
         infected = await is_infected(content)
     except VirusScanUnavailableError:
@@ -202,7 +231,7 @@ async def add_attachment(
         raise _bad_request("File contains malware")
 
     extension = os.path.splitext(name)[1].lower()
-    object_name = f"attachments/{archive_id}/{uuid.uuid4()}{extension}"
+    object_name = f"attachments/{uuid.uuid4()}{extension}"
     stored = False
     try:
         storage_client = await asyncio.to_thread(get_storage_client)
@@ -217,11 +246,8 @@ async def add_attachment(
         )
         stored = True
 
-        # Again, now holding the archive: others may have added or deleted meanwhile
-        await _get_archive_or_404(db, course_id, archive_id, lock=True)
-        await _require_room(db, archive_id, name)
         attachment = ArchiveAttachment(
-            archive_id=archive_id,
+            uploader_id=current_user.user_id,
             name=name,
             size=len(content),
             object_name=object_name,
@@ -229,13 +255,11 @@ async def add_attachment(
         db.add(attachment)
         await db.commit()
         return AttachmentRead.model_validate(attachment)
-    except Exception as error:
+    except Exception:
+        logger.exception("Failed to store attachment %s", object_name)
         await db.rollback()
         if stored:
             await _remove_orphan(storage_client, object_name)
-        if isinstance(error, HTTPException):
-            raise
-        logger.exception("Failed to store attachment %s", object_name)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to upload file",
@@ -275,23 +299,6 @@ async def get_attachment_download_url(
             presigned_get_url, object_name, download_name=name
         )
     }
-
-
-@router.delete("/{course_id}/archives/{archive_id}/attachments/{attachment_id}")
-async def delete_attachment(
-    course_id: int,
-    archive_id: int,
-    attachment_id: int,
-    current_user: UserRoles = Depends(get_current_user),
-    db: AsyncSession = Depends(get_session),
-):
-    """Soft delete an attachment, like archives. Only the uploader and admins can."""
-    archive = await _get_archive_or_404(db, course_id, archive_id)
-    _require_owner(archive, current_user)
-    attachment = await _get_attachment_or_404(db, archive_id, attachment_id)
-    attachment.deleted_at = datetime.now(UTC)
-    await db.commit()
-    return {"success": True}
 
 
 async def _remove_orphan(storage_client, object_name: str) -> None:
