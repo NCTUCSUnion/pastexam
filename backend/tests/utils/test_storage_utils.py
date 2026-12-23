@@ -135,3 +135,10 @@ def test_object_exists(monkeypatch, code, expected):
             storage.object_exists("a.pdf")
     else:
         assert storage.object_exists("a.pdf") is expected
+
+
+def test_storage_that_does_not_answer_is_given_up(monkeypatch):
+    _signing_client(monkeypatch)
+    options = storage._get_client()._http.connection_pool_kw
+    assert options["timeout"].connect_timeout + options["timeout"].read_timeout < 30
+    assert options["retries"].total == 1
