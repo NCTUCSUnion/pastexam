@@ -115,8 +115,8 @@ vi.mock('@/api', () => ({
   },
 }))
 
-function createWrapper() {
-  return shallowMount(AdminView)
+function createWrapper(options) {
+  return shallowMount(AdminView, options)
 }
 
 let consoleErrorSpy
@@ -354,8 +354,6 @@ describe('AdminView', () => {
     expect(wrapper.vm.getCategorySeverity('graduate')).toBe('contrast')
     expect(wrapper.vm.isNotificationEffective(sampleNotifications[0])).toBe(true)
     expect(wrapper.vm.isNotificationEffective(sampleNotifications[1])).toBe(false)
-    expect(wrapper.vm.formatNotificationDate('invalid')).toBe('invalid')
-    expect(wrapper.vm.formatNotificationDate(now.toISOString())).not.toBe('—')
 
     wrapper.unmount()
   })
@@ -516,8 +514,6 @@ describe('AdminView', () => {
     notificationGetAllMock.mockRejectedValueOnce(new Error('fail'))
     await wrapper.vm.loadNotifications()
     expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ detail: '載入公告失敗' }))
-
-    expect(wrapper.vm.formatNotificationDate(null)).toBe('—')
 
     notificationGetAllMock.mockReset()
     notificationGetAllMock.mockResolvedValue({ data: sampleNotifications })
@@ -733,6 +729,21 @@ describe('AdminView', () => {
     await flushPromises()
     expect(vm.currentTab).toBe('2')
     expect(vm.filteredNotifications.map(({ id }) => id)).toEqual([2])
+    wrapper.unmount()
+  })
+
+  it('scrolls to the open tab, which a phone may not show', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const wrapper = createWrapper({
+      global: { stubs: { Tabs: { template: '<div><i class="p-tab-active" /></div>' } } },
+    })
+    await flushPromises()
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    wrapper.vm.handleTabChange('5')
+    await flushPromises()
+    expect(scrollIntoView).toHaveBeenCalledTimes(2)
+    delete Element.prototype.scrollIntoView
     wrapper.unmount()
   })
 })

@@ -1,7 +1,7 @@
 <template>
   <div class="h-full px-2 md:px-4 admin-container">
     <div class="card h-full flex flex-col">
-      <Tabs :value="currentTab" class="flex-1" @update:value="handleTabChange">
+      <Tabs ref="tabs" :value="currentTab" class="flex-1" @update:value="handleTabChange">
         <TabList>
           <Tab value="0">課程管理</Tab>
           <Tab value="1">使用者管理</Tab>
@@ -183,7 +183,7 @@
                 <Column field="last_login" header="最近登入" sortable style="width: 15%">
                   <template #body="{ data }">
                     <span v-if="data.last_login" class="text-sm">
-                      {{ data.last_login ? formatRelativeTime(data.last_login) : '從未登入' }}
+                      {{ formatRelativeTime(data.last_login) }}
                     </span>
                     <span v-else class="text-sm text-500"> 從未登入 </span>
                   </template>
@@ -313,7 +313,7 @@
                 >
                   <template #body="{ data }">
                     <span class="text-sm text-700">
-                      {{ formatNotificationDate(data.updated_at || data.created_at) }}
+                      {{ formatRelativeTime(data.updated_at || data.created_at) }}
                     </span>
                   </template>
                 </Column>
@@ -630,7 +630,15 @@ defineOptions({
   name: 'AdminView',
 })
 
-import { ref, computed, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
+import {
+  ref,
+  computed,
+  watch,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  defineAsyncComponent,
+} from 'vue'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import { getCurrentUser } from '../utils/auth'
@@ -756,6 +764,15 @@ const getInitialTab = () => {
 }
 
 const currentTab = ref(getInitialTab())
+
+// On a phone the tabs do not fit, and only a click scrolls to one by itself
+const tabs = ref(null)
+const scrollToCurrentTab = async () => {
+  await nextTick()
+  tabs.value?.$el.querySelector('.p-tab-active')?.scrollIntoView({ block: 'nearest' })
+}
+onMounted(scrollToCurrentTab)
+watch(currentTab, scrollToCurrentTab)
 const logMounted = useMountOnce(() => currentTab.value === '4')
 const statusMounted = useMountOnce(() => currentTab.value === '5')
 
@@ -823,10 +840,6 @@ const isNotificationEffective = (notification) => {
   }
 
   return true
-}
-
-const formatNotificationDate = (value) => {
-  return formatRelativeTime(value)
 }
 
 const resetNotificationForm = () => {
@@ -1564,10 +1577,6 @@ watch(
   left: 1rem;
   top: 50%;
   margin-top: -0.5rem;
-}
-
-.relative {
-  position: relative;
 }
 
 /* Mobile responsive adjustments */
