@@ -1,4 +1,7 @@
 
+import pytest
+from minio.error import S3Error
+
 from app.utils import storage
 
 
@@ -23,6 +26,7 @@ class FakeStorage:
 def test_get_storage_client_creates_bucket(monkeypatch):
     fake = FakeStorage()
     monkeypatch.setattr(storage, "_storage_client", None)
+    monkeypatch.setattr(storage, "_bucket_ready", False)
     monkeypatch.setattr(storage, "Minio", lambda *args, **kwargs: fake)
 
     client = storage.get_storage_client()
@@ -43,7 +47,6 @@ def test_presigning_needs_no_request_to_storage(monkeypatch):
     """Without a region the client asks the server for the bucket's location
     (a blocking request) before it can sign a URL."""
     monkeypatch.setattr(storage, "_storage_client", None)
-    monkeypatch.setattr(storage.Minio, "bucket_exists", lambda *_a, **_k: True)
     # Nothing listens here, so any request would fail
     monkeypatch.setattr(storage.settings, "RUSTFS_ENDPOINT", "127.0.0.1:9")
 
@@ -53,7 +56,6 @@ def test_presigning_needs_no_request_to_storage(monkeypatch):
 
 def _signing_client(monkeypatch):
     monkeypatch.setattr(storage, "_storage_client", None)
-    monkeypatch.setattr(storage.Minio, "bucket_exists", lambda *_a, **_k: True)
 
 
 def _query(url: str) -> dict[str, str]:
@@ -96,3 +98,40 @@ def test_download_urls_ask_the_browser_to_save_the_file(monkeypatch):
         "2024_%E5%BE%AE%E7%A9%8D%E5%88%86%20%28%E4%B8%80%29_"
         "%E7%8E%8B%E6%95%99%E6%8E%88_%E6%9C%9F%E4%B8%AD%E8%80%83.pdf"
     )
+
+
+def test_bucket_is_checked_again_after_storage_was_down(monkeypatch):
+    fake = FakeStorage()
+    monkeypatch.setattr(storage, "_storage_client", fake)
+    monkeypatch.setattr(storage, "_bucket_ready", False)
+
+    def down(_bucket):
+        raise ConnectionError
+
+    monkeypatch.setattr(fake, "bucket_exists", down)
+    with pytest.raises(ConnectionError):
+        storage.get_storage_client()
+
+    monkeypatch.setattr(fake, "bucket_exists", lambda _bucket: False)
+    storage.get_storage_client()
+    assert fake.called_make_bucket is True
+
+
+@pytest.mark.parametrize(
+    "code, expected", [(None, True), ("NoSuchKey", False), ("AccessDenied", None)]
+)
+def test_object_exists(monkeypatch, code, expected):
+    fake = FakeStorage()
+
+    def stat_object(_bucket, _name):
+        if code:
+            raise S3Error(None, code, "", "", "", "")
+
+    fake.stat_object = stat_object
+    monkeypatch.setattr(storage, "_storage_client", fake)
+
+    if expected is None:
+        with pytest.raises(S3Error):
+            storage.object_exists("a.pdf")
+    else:
+        assert storage.object_exists("a.pdf") is expected

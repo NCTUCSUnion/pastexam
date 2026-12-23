@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -54,7 +55,9 @@ from app.utils.auth_ws import (
 from app.utils.discussion_hub import discussion_hub
 from app.utils.names import find_course, require_name
 from app.utils.rate_limit import hit
-from app.utils.storage import presigned_get_url
+from app.utils.storage import object_exists, presigned_get_url
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -210,6 +213,23 @@ async def get_archive_download_url(
     download_name = (
         f"{archive.academic_year}_{course_name}_{archive.professor}_{archive.name}.pdf"
     )
+
+    # The browser opens the link as a page, so a link that fails would replace the site
+    # with storage's error. Ask first, without holding a database connection.
+    await db.commit()
+    try:
+        found = await asyncio.to_thread(object_exists, object_name)
+    except Exception:
+        logger.exception("Could not reach storage for %s", object_name)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="File storage is unavailable",
+        )
+    if not found:
+        logger.error("Archive %s has no file %s", archive_id, object_name)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Archive file not found"
+        )
 
     # Increment in SQL so concurrent downloads are not lost
     await db.execute(
