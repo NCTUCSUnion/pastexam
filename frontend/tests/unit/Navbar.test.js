@@ -16,6 +16,7 @@ const toastAddMock = vi.hoisted(() => vi.fn())
 const courseServiceListMock = vi.hoisted(() => vi.fn())
 const courseServiceClearCacheMock = vi.hoisted(() => vi.fn())
 const userServiceForgetMeMock = vi.hoisted(() => vi.fn())
+const resetMyArchivesMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 const notificationStoreMock = vi.hoisted(() => ({
   state: {
@@ -106,6 +107,9 @@ vi.mock('@/utils/useNotifications', () => ({
 
 const getPushSubscriptionMock = vi.hoisted(() => vi.fn(async () => null))
 vi.mock('@/utils/webPush', () => ({ getPushSubscription: getPushSubscriptionMock }))
+vi.mock('@/utils/useMyArchives', () => ({
+  useMyArchives: () => ({ resetMyArchives: resetMyArchivesMock }),
+}))
 
 vi.mock('@/utils/http', () => ({
   isUnauthorizedError: isUnauthorizedErrorMock,
@@ -585,6 +589,7 @@ describe('Navbar methods', () => {
     expect(notificationStoreMock.resetNotifications).toHaveBeenCalledTimes(1)
     expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(2)
     expect(userServiceForgetMeMock).toHaveBeenCalledTimes(2)
+    expect(resetMyArchivesMock).toHaveBeenCalledTimes(1)
   })
 
   it('renders template states for authentication transitions', async () => {

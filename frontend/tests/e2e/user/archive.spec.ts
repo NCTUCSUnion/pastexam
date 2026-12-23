@@ -97,6 +97,30 @@ test.describe('User › Archive browsing', () => {
       })
     })
 
+    const exam = {
+      id: 201,
+      name: '期末考',
+      academic_year: 2024,
+      archive_type: 'final',
+      professor: '王教授',
+      course_id: 101,
+      course_name: '資料結構',
+    }
+    await page.route('**/api/users/me/recent/201', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: JSON_HEADERS,
+        body: JSON.stringify([exam]),
+      })
+    })
+    await page.route('**/api/users/me/favorites/201', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ items: [exam], ids: [exam.id] }),
+      })
+    })
+
     let downloadEndpointCalled = false
     await page.route('**/api/courses/101/archives/201/download', async (route) => {
       downloadEndpointCalled = true
@@ -242,10 +266,21 @@ trailer <</Root 1 0 R>>
 
     await expect.poll(() => downloadEndpointCalled).toBeTruthy()
 
+    await clickWhenVisible(previewDialog.getByRole('button', { name: '收藏', exact: true }))
+    await expect(previewDialog.getByRole('button', { name: '取消收藏' })).toBeVisible()
+
     await clickWhenVisible(previewDialog.getByRole('button', { name: 'Close' }))
     await expect(previewDialog).toBeHidden()
 
     const downloadCell = archiveRow.locator('td').nth(4)
     await expect(downloadCell).toHaveText(/\b4\b/)
+
+    // Both lists show above the courses once the search is cleared
+    await searchInput.fill('')
+    const recentBlock = page.getByRole('button', { name: '最近看過' })
+    await expect(recentBlock).toBeVisible()
+    await expect(recentBlock).not.toHaveAttribute('aria-expanded', 'true')
+    await clickWhenVisible(page.getByRole('treeitem', { name: '資料結構 2024 期末考 · 王教授' }))
+    await expect(previewDialog).toContainText('期末考')
   })
 })

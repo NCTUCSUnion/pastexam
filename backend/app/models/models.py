@@ -193,6 +193,38 @@ class ArchiveDiscussionMessage(SQLModel, table=True):
     )
 
 
+class ArchiveFavorite(SQLModel, table=True):
+    __tablename__ = "archive_favorites"
+    user_id: int = Field(foreign_key="users.id", primary_key=True, ondelete="CASCADE")
+    archive_id: int = Field(
+        foreign_key="archives.id", primary_key=True, ondelete="CASCADE"
+    )
+    created_at: datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            default=lambda: datetime.now(UTC),
+            nullable=False,
+        )
+    )
+
+
+class ArchiveView(SQLModel, table=True):
+    """An archive the user previewed; only the last few of each user are kept"""
+
+    __tablename__ = "archive_views"
+    user_id: int = Field(foreign_key="users.id", primary_key=True, ondelete="CASCADE")
+    archive_id: int = Field(
+        foreign_key="archives.id", primary_key=True, ondelete="CASCADE"
+    )
+    viewed_at: datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            default=lambda: datetime.now(UTC),
+            nullable=False,
+        )
+    )
+
+
 class Meme(SQLModel, table=True):
     __tablename__ = "memes"
     id: int | None = Field(default=None, primary_key=True)
@@ -577,6 +609,18 @@ class ArchiveSearchResults(BaseModel):
     items: list[ArchiveSearchItem]
     # More archives match than are listed
     has_more: bool = False
+
+
+class FavoriteArchives(BaseModel):
+    # The newest few, for the course menu
+    items: list[ArchiveSearchItem]
+    # All of them
+    ids: list[int]
+
+
+class MyArchives(BaseModel):
+    favorites: FavoriteArchives
+    recent: list[ArchiveSearchItem]
 
 
 class WsTicketRequest(BaseModel):

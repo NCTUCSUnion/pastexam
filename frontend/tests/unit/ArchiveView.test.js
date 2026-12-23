@@ -5,6 +5,7 @@ import { ref, nextTick } from 'vue'
 import ArchiveView from '@/views/Archive.vue'
 import { keepSharedArchive } from '@/utils/sharedArchive'
 import { usePush } from '@/utils/usePush'
+import { useMyArchives } from '@/utils/useMyArchives'
 
 const trackEventMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn())
@@ -26,6 +27,11 @@ const getArchivePreviewUrlMock = vi.hoisted(() => vi.fn())
 const getArchiveDownloadLinksMock = vi.hoisted(() => vi.fn())
 const deleteArchiveMock = vi.hoisted(() => vi.fn())
 const updateArchiveMock = vi.hoisted(() => vi.fn())
+
+const getMyArchivesMock = vi.hoisted(() => vi.fn())
+const getFavoritesMock = vi.hoisted(() => vi.fn())
+const addFavoriteMock = vi.hoisted(() => vi.fn())
+const recordViewMock = vi.hoisted(() => vi.fn())
 
 const toastAddMock = vi.hoisted(() => vi.fn())
 const confirmRequireMock = vi.hoisted(() => vi.fn())
@@ -114,6 +120,12 @@ vi.mock('@/api', () => ({
     updateArchive: updateArchiveMock,
   },
   pushService: pushServiceMock,
+  myArchiveService: {
+    getMyArchives: getMyArchivesMock,
+    getFavorites: getFavoritesMock,
+    addFavorite: addFavoriteMock,
+    recordView: recordViewMock,
+  },
 }))
 
 const downloadAsZipMock = vi.hoisted(() => vi.fn())
@@ -207,6 +219,12 @@ describe('ArchiveView', () => {
     pushServiceMock.getState.mockResolvedValue({
       data: { public_key: null, preferences: null, courses: [] },
     })
+    useMyArchives().resetMyArchives()
+    getMyArchivesMock.mockResolvedValue({
+      data: { favorites: { items: [], ids: [] }, recent: [] },
+    })
+    getFavoritesMock.mockResolvedValue({ data: [] })
+    recordViewMock.mockResolvedValue({ data: [] })
     getCourseArchivesMock.mockReset()
     peekCourseArchivesMock.mockReset()
     peekCourseArchivesMock.mockReturnValue(null)
@@ -1450,6 +1468,129 @@ describe('ArchiveView', () => {
       expect(toastAddMock).toHaveBeenCalledWith(
         expect.objectContaining({ summary: '找不到考古題' })
       )
+      wrapper.unmount()
+    })
+  })
+
+  describe('favorites and recently viewed', () => {
+    const exam = {
+      id: 'a2',
+      name: 'Final',
+      academic_year: '2022',
+      archive_type: 'final',
+      professor: 'Prof. Wang',
+      course_id: 'c1',
+      course_name: 'Calculus I',
+    }
+
+    const mountView = () =>
+      mount(ArchiveView, {
+        global: {
+          provide: {
+            toast: { add: toastAddMock },
+            confirm: { require: confirmRequireMock },
+            sidebarVisible: ref(true),
+          },
+          stubs: componentStubs,
+        },
+      })
+
+    it('does not wait for the lists to show the courses', async () => {
+      getMyArchivesMock.mockReturnValue(new Promise(() => {}))
+      const wrapper = mountView()
+      await flushPromises()
+      expect(getMyArchivesMock).toHaveBeenCalledTimes(1)
+      expect(wrapper.vm.coursesList).toEqual(sampleCourses)
+      expect(wrapper.vm.loading).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('records a preview that opens with the link of the list', async () => {
+      getCourseArchivesMock.mockReset()
+      getCourseArchivesMock.mockResolvedValue({
+        data: baseArchives.map((item) => ({ ...item, preview_url: 'https://files/a.pdf' })),
+      })
+      recordViewMock.mockReturnValue(new Promise(() => {}))
+      const wrapper = mountView()
+      await flushPromises()
+      await wrapper.vm.openFoundArchive(exam)
+      await flushPromises()
+
+      expect(wrapper.vm.showPreview).toBe(true)
+      expect(wrapper.vm.selectedArchive.previewUrl).toBe('https://files/a.pdf')
+      expect(getArchivePreviewUrlMock).not.toHaveBeenCalled()
+      expect(recordViewMock.mock.calls).toEqual([['a2']])
+      expect(useMyArchives().state.recent).toEqual([exam])
+
+      // A new link for the same preview is not another preview
+      wrapper.vm.handlePreviewError()
+      await flushPromises()
+      expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(1)
+      expect(recordViewMock).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+
+    it('changes the star at once and reports when that fails', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      await wrapper.vm.openFoundArchive(exam)
+      await flushPromises()
+
+      const limit = '最多只能收藏 500 份考古題'
+      addFavoriteMock.mockRejectedValueOnce({ response: { status: 409, data: { detail: limit } } })
+      wrapper.vm.togglePreviewFavorite()
+      expect(wrapper.vm.isFavorite('a2')).toBe(true)
+      await flushPromises()
+      expect(wrapper.vm.isFavorite('a2')).toBe(false)
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ severity: 'error', summary: '收藏失敗', detail: limit })
+      )
+
+      addFavoriteMock.mockResolvedValueOnce({ data: { items: [exam], ids: ['a2'] } })
+      wrapper.vm.togglePreviewFavorite()
+      await flushPromises()
+      expect(addFavoriteMock).toHaveBeenLastCalledWith('a2')
+      expect(useMyArchives().state.favorites).toEqual({ items: [exam], ids: ['a2'] })
+      wrapper.unmount()
+    })
+
+    it('shows all favorites in place of the course until one is opened', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      await wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      expect(wrapper.find('.subject-header').exists()).toBe(true)
+
+      wrapper.vm.showFavorites()
+      await nextTick()
+      expect(wrapper.find('.subject-header').exists()).toBe(false)
+      expect(wrapper.find('.archive-list').exists()).toBe(false)
+
+      // Downloads from the exam's own course
+      wrapper.vm.downloadFavorite(exam)
+      await flushPromises()
+      expect(getArchiveDownloadUrlMock).toHaveBeenLastCalledWith('c1', 'a2')
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ detail: '正在下載 2022_Calculus I_Prof. Wang_Final.pdf' })
+      )
+
+      await wrapper.vm.openFoundArchive(exam)
+      await flushPromises()
+      expect(wrapper.find('.subject-header').exists()).toBe(true)
+      expect(wrapper.vm.showPreview).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('keeps what was opened while the courses were still loading', async () => {
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      let answerCourses
+      listCoursesMock.mockReturnValueOnce(new Promise((resolve) => (answerCourses = resolve)))
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.showFavorites()
+      answerCourses({ data: sampleCourses })
+      await flushPromises()
+      expect(wrapper.vm.showingFavorites).toBe(true)
+      expect(wrapper.vm.selectedSubject).toBeNull()
       wrapper.unmount()
     })
   })

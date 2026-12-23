@@ -365,4 +365,35 @@ describe('PdfPreviewModal', () => {
     vi.unstubAllGlobals()
     wrapper.unmount()
   })
+
+  it('offers to add the exam to the favorites or to remove it', async () => {
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: '', courseId: 3, archiveId: 42 },
+      global: {
+        stubs: {
+          Dialog: {
+            template: '<div><slot name="maximizebutton" :maximizeCallback="() => {}" /></div>',
+          },
+          Button: { props: ['icon'], template: '<button :data-icon="icon"></button>' },
+          ArchiveDiscussionPanel: true,
+        },
+      },
+    })
+    const star = () => wrapper.find('button')
+    expect(star().attributes()).toMatchObject({
+      'data-icon': 'pi pi-star',
+      'aria-label': '收藏',
+      title: '收藏',
+    })
+    await star().trigger('click')
+    expect(wrapper.emitted('toggle-favorite')).toHaveLength(1)
+
+    await wrapper.setProps({ favorite: true })
+    expect(star().attributes()).toMatchObject({
+      'data-icon': 'pi pi-star-fill',
+      'aria-label': '取消收藏',
+      title: '取消收藏',
+    })
+    wrapper.unmount()
+  })
 })

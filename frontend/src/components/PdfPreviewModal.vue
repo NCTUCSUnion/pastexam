@@ -17,6 +17,17 @@
     <template #maximizebutton="{ maximized, maximizeCallback }">
       <Button
         v-if="courseId && archiveId"
+        :icon="favorite ? 'pi pi-star-fill' : 'pi pi-star'"
+        severity="secondary"
+        text
+        rounded
+        :aria-label="favorite ? '取消收藏' : '收藏'"
+        :title="favorite ? '取消收藏' : '收藏'"
+        style="width: 2.5rem; height: 2.5rem; padding: 0"
+        @click="emit('toggle-favorite')"
+      />
+      <Button
+        v-if="courseId && archiveId"
         icon="pi pi-share-alt"
         severity="secondary"
         text
@@ -307,6 +318,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  favorite: {
+    type: Boolean,
+    default: false,
+  },
   // As { id, name, size }
   attachments: {
     type: Array,
@@ -329,6 +344,7 @@ const emit = defineEmits([
   'error',
   'download',
   'download-attachment',
+  'toggle-favorite',
 ])
 
 useUnauthorizedEvent(() => {
