@@ -440,10 +440,6 @@ describe('ArchiveView', () => {
     expect(listCoursesMock.mock.calls.length).toBe(coursesRequestsBefore)
     expect(getCourseArchivesMock.mock.calls.length).toBe(archiveRequestsBeforeEdits)
 
-    expect(vm.getCategoryTag('大一課程')).toBe('大一')
-    expect(vm.formatDownloadCount(0)).toBe('0')
-    expect(vm.formatDownloadCount(12)).toBe('12')
-
     wrapper.unmount()
   })
 
@@ -935,6 +931,7 @@ describe('ArchiveView', () => {
       await flushPromises()
       const { vm } = wrapper
       vm.filters.year = '1999'
+      vm.showFavorites()
       getCourseArchivesMock.mockReset()
       getCourseArchivesMock.mockResolvedValue({ data: [{ ...baseArchives[0], id: 70 }] })
 
@@ -942,6 +939,7 @@ describe('ArchiveView', () => {
       await flushPromises()
 
       expect(vm.selectedSubject).toBe('Physics')
+      expect(vm.showingFavorites).toBe(false)
       expect(vm.filters.year).toBe('')
       expect(vm.showPreview).toBe(true)
       expect(vm.selectedArchive.id).toBe(70)
@@ -1048,6 +1046,29 @@ describe('ArchiveView', () => {
         wrapper.unmount()
       }
     })
+  })
+
+  it('keeps the saved course when the courses cannot be loaded', async () => {
+    const saved = JSON.stringify({ label: 'Calculus I', id: 'c1' })
+    localStorage.setItem('selected-subject', saved)
+    sessionStorage.setItem('shared-archive', JSON.stringify({ courseId: 'c2', archiveId: 'a2' }))
+    listCoursesMock.mockReset()
+    listCoursesMock.mockRejectedValue(new Error('offline'))
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: { confirm: { require: confirmRequireMock }, sidebarVisible: ref(true) },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+
+    expect(localStorage.getItem('selected-subject')).toBe(saved)
+    // Not that the exam is gone as well, which nobody knows
+    expect(toastAddMock.mock.calls.map(([toast]) => toast.summary)).toEqual(['載入失敗'])
+    consoleErrorSpy.mockRestore()
+    wrapper.unmount()
   })
 
   it('drops a saved course that no longer exists', async () => {
@@ -1302,7 +1323,7 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
-  it('covers authentication and mobile menu utilities', async () => {
+  it('builds the menu of the phone drawer', async () => {
     const sidebarInjected = ref(true)
 
     const wrapper = mount(ArchiveView, {
@@ -1319,10 +1340,6 @@ describe('ArchiveView', () => {
     await flushPromises()
 
     const vm = wrapper.vm
-
-    vm.checkAuthentication()
-    expect(vm.isAuthenticatedRef).toBe(true)
-    expect(vm.userData?.id).toBe(10)
 
     const mobileMenu = vm.mobileMenuItems
     expect(Array.isArray(mobileMenu)).toBe(true)
@@ -1346,10 +1363,6 @@ describe('ArchiveView', () => {
 
     await flushPromises()
 
-    // getCurrentCategory fallback when no course selected
-    wrapper.vm.selectedCourse = null
-    expect(wrapper.vm.getCurrentCategory).toBe('')
-
     // Unauthorized preview download branch
     wrapper.vm.selectedCourse = 'c1'
     wrapper.vm.selectedSubject = 'Calculus I'
@@ -1367,13 +1380,6 @@ describe('ArchiveView', () => {
     expect(wrapper.vm.canDeleteArchive({ isMine: false })).toBe(false)
     wrapper.vm.isAdmin = true
     expect(wrapper.vm.canDeleteArchive({ isMine: false })).toBe(true)
-
-    // checkAuthentication when user missing
-    isAuthenticatedMock.mockReturnValueOnce(true)
-    getCurrentUserMock.mockReturnValueOnce(null)
-    wrapper.vm.checkAuthentication()
-    expect(wrapper.vm.isAuthenticatedRef).toBe(false)
-    expect(wrapper.vm.userData).toBeNull()
 
     // Mobile menu command toggles sidebar
     const menu = wrapper.vm.mobileMenuItems
@@ -1571,6 +1577,10 @@ describe('ArchiveView', () => {
       await flushPromises()
       await wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
       expect(wrapper.find('.subject-header').exists()).toBe(true)
+
+      wrapper.vm.filters.professor = 'Nobody'
+      await nextTick()
+      expect(wrapper.get('.archive-list').text()).toContain('沒有符合條件的考古題')
 
       wrapper.vm.showFavorites()
       await nextTick()

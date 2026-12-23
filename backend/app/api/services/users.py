@@ -83,14 +83,11 @@ async def get_users(
     elif status_filter == "suspended":
         filters.append(User.deleted_at.is_not(None))
     if search and search.strip():
-        escaped = (
-            search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        )
-        pattern = f"%{escaped}%"
+        text = search.strip()
         filters.append(
             or_(
-                User.name.ilike(pattern, escape="\\"),
-                User.email.ilike(pattern, escape="\\"),
+                User.name.icontains(text, autoescape=True),
+                User.email.icontains(text, autoescape=True),
             )
         )
     if is_admin is not None:
@@ -115,9 +112,7 @@ async def get_users(
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
-    return UserPage(
-        items=result.scalars().all(), total=total, page=page, page_size=page_size
-    )
+    return UserPage(items=result.scalars().all(), total=total)
 
 
 @router.post("/admin/users", response_model=UserRead)

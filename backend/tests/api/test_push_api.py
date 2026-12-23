@@ -261,7 +261,7 @@ async def test_a_push_that_cannot_be_queued_fails_no_announcement(
     client, make_user, sign_in, session_maker, monkeypatch
 ):
     pool = AsyncMock(side_effect=ConnectionError)
-    monkeypatch.setattr("app.worker.get_redis_pool", pool)
+    monkeypatch.setattr("app.utils.jobs.get_redis_pool", pool)
     sign_in(await make_user(), is_admin=True)
     response = await client.post(
         "/notifications/admin/notifications", json={"title": "Title", "body": "Body"}

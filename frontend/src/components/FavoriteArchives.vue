@@ -3,7 +3,16 @@
     <div v-if="loading" class="flex justify-content-center mt-4">
       <ProgressSpinner class="app-progress-spinner" :strokeWidth="8" aria-label="載入中" />
     </div>
-    <template v-else-if="listed">
+    <div
+      v-else-if="!listed"
+      class="flex flex-column align-items-center gap-2 py-5 text-500"
+      role="alert"
+    >
+      <i class="pi pi-exclamation-circle text-4xl"></i>
+      <span class="text-sm mt-2">無法載入收藏，請稍後再試</span>
+      <Button label="重試" icon="pi pi-refresh" size="small" text @click="load" />
+    </div>
+    <template v-else>
       <div class="favorites-header">
         <i class="pi pi-star"></i>
         收藏
@@ -103,10 +112,8 @@
 <script setup>
 // All favorites, shown on the archive page in place of a course
 import { computed, onMounted, ref } from 'vue'
-import { useToast } from 'primevue/usetoast'
 import { myArchiveService } from '../api'
 import { getArchiveTypeName } from '../constants/archive'
-import { notifyError } from '../utils/notifyError'
 import { useBreakpoint } from '../utils/useBreakpoint'
 import { useMyArchives } from '../utils/useMyArchives'
 
@@ -116,7 +123,6 @@ defineProps({
 
 const emit = defineEmits(['preview', 'download', 'remove'])
 
-const toast = useToast()
 const { isMobile } = useBreakpoint()
 const { isFavorite, loadMyArchives } = useMyArchives()
 
@@ -126,21 +132,19 @@ const listed = ref(null)
 // One that is removed leaves at once, and is back in its place if that fails
 const favorites = computed(() => listed.value?.filter((archive) => isFavorite(archive.id)) ?? [])
 
-onMounted(async () => {
+async function load() {
+  loading.value = true
   try {
     // Both, so favorites added on another device since the page opened are known as such
     const [{ data }] = await Promise.all([myArchiveService.getFavorites(), loadMyArchives()])
     listed.value = data
   } catch (error) {
-    notifyError(toast, error, {
-      log: 'Error loading favorites:',
-      summary: '載入失敗',
-      detail: '無法載入收藏',
-    })
+    console.error('Error loading favorites:', error)
   } finally {
     loading.value = false
   }
-})
+}
+onMounted(load)
 </script>
 
 <style scoped>

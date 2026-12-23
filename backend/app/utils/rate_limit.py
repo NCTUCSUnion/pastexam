@@ -1,5 +1,7 @@
 import logging
 
+from fastapi import HTTPException, status
+
 from app.utils.redis import get_redis
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,19 @@ async def hit(key: str, limit: int, window_seconds: int) -> int | None:
     if int(count) > limit:
         return max(ttl, 1)
     return None
+
+
+async def limit_requests(
+    key: str, limit: int, window_seconds: int, detail: str
+) -> None:
+    """Count a request and refuse it once there were more than `limit`."""
+    retry_after = await hit(key, limit, window_seconds)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=detail,
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 async def reset(key: str) -> None:

@@ -17,41 +17,41 @@ const routes = [
   {
     path: '/',
     name: 'Home',
-    component: () => import(/* webpackChunkName: "home" */ '../views/Home.vue'),
+    component: () => import('../views/Home.vue'),
     meta: { requiresGuest: true },
   },
   {
     path: '/archive',
     name: 'Archive',
-    component: () => import(/* webpackChunkName: "archive" */ '../views/Archive.vue'),
+    component: () => import('../views/Archive.vue'),
     meta: { requiresAuth: true },
   },
   {
     path: '/admin',
     name: 'Admin',
-    component: () => import(/* webpackChunkName: "admin" */ '../views/Admin.vue'),
+    component: () => import('../views/Admin.vue'),
     meta: { requiresAuth: true, requiresAdmin: true },
   },
   {
     path: '/login/callback',
     name: 'LoginCallback',
-    component: () => import(/* webpackChunkName: "login-callback" */ '../views/LoginCallback.vue'),
+    component: () => import('../views/LoginCallback.vue'),
     meta: { requiresGuest: true },
   },
   {
     path: '/terms',
     name: 'TermsOfService',
-    component: () => import(/* webpackChunkName: "terms" */ '../views/TermsOfService.vue'),
+    component: () => import('../views/TermsOfService.vue'),
   },
   {
     path: '/privacy',
     name: 'PrivacyPolicy',
-    component: () => import(/* webpackChunkName: "privacy" */ '../views/PrivacyPolicy.vue'),
+    component: () => import('../views/PrivacyPolicy.vue'),
   },
   {
     path: '/:pathMatch(.*)*',
     name: 'NotFound',
-    component: () => import(/* webpackChunkName: "not-found" */ '../views/NotFound.vue'),
+    component: () => import('../views/NotFound.vue'),
   },
 ]
 
@@ -86,7 +86,7 @@ router.beforeEach(async (to) => {
     return { name: 'Home' }
   }
   if (isSharedLink) {
-    return { name: 'Archive', replace: true }
+    return { name: 'Archive' }
   }
   if (to.meta.requiresGuest && isLoggedIn) {
     return { name: 'Archive' }
@@ -94,7 +94,7 @@ router.beforeEach(async (to) => {
   const keptTarget = to.name === 'Archive' && getSessionItem(STORAGE_KEYS.session.PUSH_TARGET)
   if (keptTarget) {
     removeSessionItem(STORAGE_KEYS.session.PUSH_TARGET)
-    return { name: 'Archive', query: { [keptTarget]: 'open' }, replace: true }
+    return { name: 'Archive', query: { [keptTarget]: 'open' } }
   }
   if (to.meta.requiresAdmin && (!currentUser || !currentUser.is_admin)) {
     return { name: 'Archive' }

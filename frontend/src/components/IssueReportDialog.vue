@@ -6,7 +6,6 @@
     :closeOnEscape="true"
     :style="{ width: '36rem', maxWidth: '90vw' }"
     :contentStyle="{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }"
-    class="issue-report-dialog"
     :pt="{ root: { 'aria-label': '問題回報', 'aria-labelledby': null } }"
   >
     <template #header>

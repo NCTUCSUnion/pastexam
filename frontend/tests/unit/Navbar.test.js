@@ -15,7 +15,6 @@ const isAuthenticatedMock = vi.hoisted(() => vi.fn())
 const toastAddMock = vi.hoisted(() => vi.fn())
 const courseServiceListMock = vi.hoisted(() => vi.fn())
 const courseServiceClearCacheMock = vi.hoisted(() => vi.fn())
-const userServiceForgetMeMock = vi.hoisted(() => vi.fn())
 const resetMyArchivesMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 const notificationStoreMock = vi.hoisted(() => ({
@@ -50,9 +49,6 @@ vi.mock('@/api', () => ({
   courseService: {
     listCourses: courseServiceListMock,
     clearCache: courseServiceClearCacheMock,
-  },
-  userService: {
-    forgetMe: userServiceForgetMeMock,
   },
 }))
 
@@ -219,7 +215,7 @@ describe('Navbar methods', () => {
     }
 
     toastAddMock.mockClear()
-    localLoginMock.mockRejectedValueOnce(new Error('fail'))
+    localLoginMock.mockRejectedValueOnce({ response: { status: 401 } })
 
     await Navbar.methods.handleLocalLogin.call(ctx)
 
@@ -229,12 +225,21 @@ describe('Navbar methods', () => {
     )
     expect(ctx.loading).toBe(false)
 
-    toastAddMock.mockClear()
-    localLoginMock.mockRejectedValueOnce({ response: { status: 429 } })
-    await Navbar.methods.handleLocalLogin.call(ctx)
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ summary: '登入失敗', detail: '登入失敗次數過多，請稍後再試' })
-    )
+    for (const [error, detail] of [
+      [{ response: { status: 429 } }, '登入失敗次數過多，請稍後再試'],
+      [new Error('Network Error'), '發生錯誤，請稍後再試'],
+    ]) {
+      localLoginMock.mockRejectedValueOnce(error)
+      await Navbar.methods.handleLocalLogin.call(ctx)
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ summary: '登入失敗', detail })
+      )
+    }
+
+    // Enter pressed again while the first login is on its way
+    localLoginMock.mockClear()
+    await Navbar.methods.handleLocalLogin.call({ ...ctx, loading: true })
+    expect(localLoginMock).not.toHaveBeenCalled()
   })
 
   it('opens login dialog and tracks dialog event', () => {
@@ -579,7 +584,6 @@ describe('Navbar methods', () => {
     }
 
     courseServiceClearCacheMock.mockClear()
-    userServiceForgetMeMock.mockClear()
     await Navbar.watch.isAuthenticated.call(ctx, true)
     expect(initSpy).toHaveBeenCalled()
     expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(1)
@@ -588,7 +592,6 @@ describe('Navbar methods', () => {
     await Navbar.watch.isAuthenticated.call(ctx, false)
     expect(notificationStoreMock.resetNotifications).toHaveBeenCalledTimes(1)
     expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(2)
-    expect(userServiceForgetMeMock).toHaveBeenCalledTimes(2)
     expect(resetMyArchivesMock).toHaveBeenCalledTimes(1)
   })
 

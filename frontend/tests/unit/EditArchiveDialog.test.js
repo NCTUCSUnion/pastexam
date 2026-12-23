@@ -201,6 +201,21 @@ describe('EditArchiveDialog', () => {
     expect(changes).not.toHaveProperty('target_course_id')
   })
 
+  it('needs a name, a professor and a year', async () => {
+    const { vm } = mountDialog()
+    expect(vm.isComplete).toBe(true)
+    for (const [field, empty] of [
+      ['name', ' '],
+      ['professor', ''],
+      ['academicYear', null],
+    ]) {
+      const before = vm.editForm[field]
+      vm.editForm[field] = empty
+      expect(vm.isComplete).toBe(false)
+      vm.editForm[field] = before
+    }
+  })
+
   it('does not claim a transfer without a target', async () => {
     const refresh = vi.fn()
     const wrapper = mountDialog({ refresh })

@@ -10,13 +10,8 @@
  */
 export const trackEvent = (eventName, eventData = {}) => {
   try {
-    // Check if umami is available
-    if (typeof window !== 'undefined' && window.umami) {
-      window.umami.track(eventName, eventData)
-      //   console.log('Event tracked:', eventName, eventData)
-    } else {
-      //   console.warn('Umami not loaded, event not tracked:', eventName, eventData)
-    }
+    // Missing when a content blocker stopped it
+    window.umami?.track(eventName, eventData)
   } catch (error) {
     console.error('Error tracking event:', error, eventName, eventData)
   }
@@ -30,7 +25,6 @@ export const EVENTS = {
   // Auth events
   LOGIN: 'login',
   LOGOUT: 'logout',
-  LOGIN_OAUTH: 'login-oauth',
   LOGIN_LOCAL: 'login-local',
 
   // Navigation events

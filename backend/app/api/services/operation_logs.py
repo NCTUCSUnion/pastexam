@@ -27,11 +27,6 @@ router = APIRouter()
 DEFAULT_DAYS = 7
 
 
-def _contains(column, value: str):
-    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return column.ilike(f"%{escaped}%", escape="\\")
-
-
 async def _find_targets(
     db: AsyncSession, records: list[OperationLog]
 ) -> dict[tuple[str, int], LogTargetNow]:
@@ -99,9 +94,11 @@ async def list_operation_logs(
             OperationLog.created_at < taipei_day_start(end) + timedelta(days=1)
         )
     if target and target.strip():
-        filters.append(_contains(OperationLog.target_name, target.strip()))
+        filters.append(
+            OperationLog.target_name.icontains(target.strip(), autoescape=True)
+        )
     if user and user.strip():
-        filters.append(_contains(OperationLog.user_name, user.strip()))
+        filters.append(OperationLog.user_name.icontains(user.strip(), autoescape=True))
     if target_type is not None and target_id is not None:
         filters += [
             OperationLog.target_type == target_type.value,
@@ -149,6 +146,4 @@ async def list_operation_logs(
             for record in records
         ],
         total=total,
-        page=page,
-        page_size=page_size,
     )

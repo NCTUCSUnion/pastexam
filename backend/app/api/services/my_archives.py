@@ -12,12 +12,12 @@ from app.models.models import (
     ArchiveFavorite,
     ArchiveSearchItem,
     ArchiveView,
-    Course,
     FavoriteArchives,
     MyArchives,
     User,
     UserRoles,
 )
+from app.utils.archives import select_archive_items
 from app.utils.auth import get_current_user
 
 router = APIRouter()
@@ -28,26 +28,9 @@ MAX_RECENT = 5
 MENU_FAVORITES = 5
 
 
-def _select_archives():
-    """Archives that still exist, with the course they are in now"""
-    return (
-        select(
-            Archive.id,
-            Archive.name,
-            Archive.academic_year,
-            Archive.archive_type,
-            Archive.professor,
-            Archive.course_id,
-            Course.name.label("course_name"),
-        )
-        .join(Course, Course.id == Archive.course_id)
-        .where(Archive.deleted_at.is_(None), Course.deleted_at.is_(None))
-    )
-
-
 async def _list_favorites(db: AsyncSession, user_id: int) -> list[ArchiveSearchItem]:
     rows = await db.execute(
-        _select_archives()
+        select_archive_items()
         .join(ArchiveFavorite, ArchiveFavorite.archive_id == Archive.id)
         .where(ArchiveFavorite.user_id == user_id)
         .order_by(ArchiveFavorite.created_at.desc(), Archive.id.desc())
@@ -57,7 +40,7 @@ async def _list_favorites(db: AsyncSession, user_id: int) -> list[ArchiveSearchI
 
 async def _list_recent(db: AsyncSession, user_id: int) -> list[ArchiveSearchItem]:
     rows = await db.execute(
-        _select_archives()
+        select_archive_items()
         .join(ArchiveView, ArchiveView.archive_id == Archive.id)
         .where(ArchiveView.user_id == user_id)
         .order_by(ArchiveView.viewed_at.desc(), Archive.id.desc())
@@ -73,7 +56,7 @@ def _summarize(favorites: list[ArchiveSearchItem]) -> FavoriteArchives:
 
 
 async def _require_archive(db: AsyncSession, archive_id: int) -> None:
-    found = await db.execute(_select_archives().where(Archive.id == archive_id))
+    found = await db.execute(select_archive_items().where(Archive.id == archive_id))
     if not found.first():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"

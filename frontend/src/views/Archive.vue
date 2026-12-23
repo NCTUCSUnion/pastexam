@@ -39,7 +39,7 @@
           </div>
 
           <!-- Fixed upload section for desktop -->
-          <div v-if="isAuthenticatedRef" class="upload-section p-3">
+          <div class="upload-section p-3">
             <Button
               icon="pi pi-cloud-upload"
               label="上傳考古題"
@@ -57,7 +57,6 @@
         v-if="isMobile && drawerReady"
         :visible="sidebarVisible"
         @update:visible="sidebarVisible = $event"
-        class="mobile-drawer"
         position="left"
         :style="{ width: '300px', maxWidth: '85vw' }"
         :autoFocus="false"
@@ -123,7 +122,7 @@
             </template>
           </div>
 
-          <div v-if="isAuthenticatedRef" class="pt-3">
+          <div class="pt-3">
             <Button
               icon="pi pi-cloud-upload"
               label="上傳考古題"
@@ -141,7 +140,7 @@
           <div v-if="selectedSubject" class="p-3 subject-header">
             <div class="flex align-items-center gap-2">
               <Tag severity="secondary" class="text-sm">
-                {{ getCategoryTag(getCategoryName(getCurrentCategory)) }}
+                {{ COURSE_CATEGORIES[getCategoryKeyForCourse(selectedCourse)]?.tag }}
               </Tag>
               <span class="text-xl font-medium flex-1 min-w-0">{{ selectedSubject }}</span>
               <Button
@@ -297,7 +296,7 @@
                               @click="downloadArchive(data)"
                             />
                             <Button
-                              v-if="canEditArchive(data) || canDeleteArchive(data)"
+                              v-if="canDeleteArchive(data)"
                               icon="pi pi-ellipsis-v"
                               severity="secondary"
                               text
@@ -359,7 +358,7 @@
                                 </div>
                               </td>
                               <td style="width: 10%">
-                                <span>{{ formatDownloadCount(data.downloadCount) }}</span>
+                                <span>{{ data.downloadCount }}</span>
                               </td>
                               <td style="width: 35%">
                                 <div class="flex gap-2.5">
@@ -379,7 +378,7 @@
                                     :loading="downloadingId === data.id"
                                   />
                                   <Button
-                                    v-if="canEditArchive(data)"
+                                    v-if="isAdmin"
                                     icon="pi pi-pencil"
                                     @click="openEditDialog(data)"
                                     size="small"
@@ -404,6 +403,13 @@
                   </AccordionContent>
                 </AccordionPanel>
               </Accordion>
+              <div
+                v-if="archives.length && !groupedArchives.length"
+                class="flex flex-column align-items-center gap-2 py-5 text-500"
+              >
+                <i class="pi pi-inbox text-4xl"></i>
+                <span class="text-sm mt-2">沒有符合條件的考古題</span>
+              </div>
               <Menu v-if="isMobile" ref="cardMenu" :model="cardMenuItems" popup />
             </div>
             <div
@@ -480,7 +486,7 @@
             :archive="editingArchive"
             :courseId="selectedCourse"
             :coursesList="coursesList"
-            :categoryOptions="categoryOptions"
+            :categoryOptions="CATEGORY_OPTIONS"
             :professors="professors"
             :refresh="refreshAfterEdit"
           />
@@ -495,12 +501,7 @@ import { useToast } from 'primevue/usetoast'
 import CourseSearchResults from '../components/CourseSearchResults.vue'
 import MyArchivesMenu from '../components/MyArchivesMenu.vue'
 import { useBreakpoint } from '../utils/useBreakpoint'
-import {
-  COURSE_CATEGORIES,
-  CATEGORY_OPTIONS,
-  ARCHIVE_TYPES,
-  getCategoryName,
-} from '../constants/archive'
+import { COURSE_CATEGORIES, CATEGORY_OPTIONS, ARCHIVE_TYPES } from '../constants/archive'
 defineOptions({
   name: 'ArchiveView',
 })
@@ -541,18 +542,10 @@ onBeforeUnmount(() => {
   }
 })
 
-// Auth related data
-const isAuthenticatedRef = ref(false)
-const userData = ref(null)
-
 const archives = ref([])
 const loading = ref(true)
-const filters = ref({
-  year: '',
-  professor: '',
-  type: '',
-  hasAnswers: false,
-})
+const noFilters = () => ({ year: '', professor: '', type: '', hasAnswers: false })
+const filters = ref(noFilters())
 
 // On a phone the filters are folded away behind a button that counts the active ones
 const filtersOpen = ref(false)
@@ -998,17 +991,20 @@ function showCourseMenu(response) {
   coursesList.value = response.data
 }
 
+// Resolves with whether the menu could be loaded
 async function fetchCourses() {
   try {
     loading.value = true
     // An old menu in memory shows at once; a newer one replaces it when it arrives
     showCourseMenu(await courseService.listCourses({ onRefresh: showCourseMenu }))
+    return true
   } catch (error) {
     notifyError(toast, error, {
       log: 'Error fetching courses:',
       summary: '載入失敗',
       detail: '無法載入課程資料',
     })
+    return false
   } finally {
     loading.value = false
   }
@@ -1030,16 +1026,13 @@ function filterBySubject(course) {
   showingFavorites.value = false
   selectedSubject.value = course.label
   selectedCourse.value = course.id
-  filters.value.professor = ''
-  filters.value.year = ''
-  filters.value.type = ''
+  filters.value = noFilters()
   expandedPanels.value = []
   shouldResetPanels.value = true
 
   const categoryKey = getCategoryKeyForCourse(course.id)
   if (categoryKey) {
     expandedMenuItems.value = { [categoryKey]: true }
-    // console.log("Expanding category:", categoryKey, expandedMenuItems.value);
   }
 
   setLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT, { label: course.label, id: course.id })
@@ -1115,7 +1108,6 @@ function toListArchive(archive, receivedAt = Date.now()) {
     professor: archive.professor,
     hasAnswers: archive.has_answers,
     attachments: archive.attachments ?? [],
-    subject: selectedSubject.value,
     isMine: archive.is_mine,
     downloadCount: archive.download_count,
     // Signed for at least an hour; used for the preview while still fresh
@@ -1410,8 +1402,6 @@ function closePreview() {
   previewError.value = false
 }
 
-const categoryOptions = CATEGORY_OPTIONS
-
 watch(
   () => groupedArchives.value,
   (newGroups) => {
@@ -1449,10 +1439,6 @@ const canDeleteArchive = (archive) => {
   return isAdmin.value || Boolean(archive.isMine)
 }
 
-const canEditArchive = () => {
-  return isAdmin.value
-}
-
 // Editing and deleting on a phone: one menu, opened from the card it is for
 const cardMenu = ref(null)
 const cardMenuArchive = ref(null)
@@ -1463,7 +1449,7 @@ const cardMenuItems = computed(() => {
     {
       label: '編輯',
       icon: 'pi pi-pencil',
-      visible: canEditArchive(archive),
+      visible: isAdmin.value,
       command: () => openEditDialog(archive),
     },
     {
@@ -1484,8 +1470,12 @@ const openCardMenu = (event, archive) => {
 const confirmDelete = (archive) => {
   confirm.require({
     message: '確定要刪除此考古題嗎？',
-    header: '確認刪除',
+    header: '刪除確認',
     icon: 'pi pi-exclamation-triangle',
+    rejectClass: 'p-button-secondary p-button-outlined',
+    acceptClass: 'p-button-danger',
+    rejectLabel: '取消',
+    acceptLabel: '刪除',
     accept: () => {
       deleteArchive(archive)
     },
@@ -1567,7 +1557,6 @@ function refreshAfterEdit(result) {
 onMounted(async () => {
   const user = getCurrentUser()
   isAdmin.value = user?.is_admin || false
-  checkAuthentication()
 
   const shared = takeSharedArchive()
   const subjectData = shared
@@ -1589,35 +1578,30 @@ onMounted(async () => {
   }
   drawerReady.value = true
 
-  await fetchCourses()
+  const coursesLoaded = await fetchCourses()
   // Opened something from the favorites while the courses were still loading
   if (selectedCourse.value || showingFavorites.value) return
+  if (!coursesLoaded) {
+    // Nothing is known about the course, so it stays saved for the next visit
+    if (closedDrawerForSavedCourse) sidebarVisible.value = true
+    return
+  }
 
   if (shared) {
     await openSharedArchive(shared, savedArchivesRequest)
   } else if (subjectData) {
-    try {
-      // Verify the course still exists in the current course list
-      const courseExists = Object.values(coursesList.value).some((category) =>
-        category.some((course) => course.id === subjectData.id && course.name === subjectData.label)
-      )
+    // The course may have been removed or renamed since the last visit
+    const courseExists = Object.values(coursesList.value).some((category) =>
+      category.some((course) => course.id === subjectData.id && course.name === subjectData.label)
+    )
 
-      if (courseExists) {
-        selectedSubject.value = subjectData.label
-        selectedCourse.value = subjectData.id
+    if (courseExists) {
+      selectedSubject.value = subjectData.label
+      selectedCourse.value = subjectData.id
+      expandedMenuItems.value = { [getCategoryKeyForCourse(subjectData.id)]: true }
 
-        const categoryKey = getCategoryKeyForCourse(subjectData.id)
-        if (categoryKey) {
-          expandedMenuItems.value = { [categoryKey]: true }
-        }
-
-        await fetchArchives(savedArchivesRequest)
-      } else {
-        removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
-        if (closedDrawerForSavedCourse) sidebarVisible.value = true
-      }
-    } catch (error) {
-      console.error('Error parsing saved subject:', error)
+      await fetchArchives(savedArchivesRequest)
+    } else {
       removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
       if (closedDrawerForSavedCourse) sidebarVisible.value = true
     }
@@ -1630,9 +1614,8 @@ watch(keptSharedArchives, async () => {
   const shared = takeSharedArchive()
   if (!shared) return
   stopPicking()
-  filters.value = { year: '', professor: '', type: '', hasAnswers: false }
-  await fetchCourses()
-  await openSharedArchive(shared)
+  filters.value = noFilters()
+  if (await fetchCourses()) await openSharedArchive(shared)
 })
 
 async function openSharedArchive({ courseId, archiveId }, archivesRequest) {
@@ -1640,6 +1623,8 @@ async function openSharedArchive({ courseId, archiveId }, archivesRequest) {
     .flat()
     .find((item) => item.id === courseId)
   if (course) {
+    showingFavorites.value = false
+    if (isMobile.value) sidebarVisible.value = false
     selectedSubject.value = course.name
     selectedCourse.value = course.id
     setLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT, { label: course.name, id: course.id })
@@ -1685,18 +1670,6 @@ function handleUploadSuccess(result) {
   }
 }
 
-function getCategoryTag(categoryLabel) {
-  const category = Object.values(COURSE_CATEGORIES).find((cat) => cat.name === categoryLabel)
-  return category?.tag || categoryLabel
-}
-
-function formatDownloadCount(count) {
-  if (count === 0 || count === null || count === undefined) {
-    return '0'
-  }
-  return count.toString()
-}
-
 async function downloadAttachment(attachment) {
   try {
     const { data } = await archiveService.getAttachmentDownloadUrl(
@@ -1725,32 +1698,6 @@ async function handlePreviewDownload(onComplete, getPdfBytes) {
     showDownloadError(error)
   } finally {
     onComplete()
-  }
-}
-
-const getCurrentCategory = computed(() => {
-  if (!selectedCourse.value) return ''
-
-  for (const [category, courses] of Object.entries(coursesList.value)) {
-    const course = courses.find((c) => c.id === selectedCourse.value)
-    if (course) return category
-  }
-  return ''
-})
-
-const checkAuthentication = () => {
-  isAuthenticatedRef.value = isAuthenticated()
-  if (isAuthenticatedRef.value) {
-    const user = getCurrentUser()
-    if (user) {
-      userData.value = user
-    } else {
-      isAuthenticatedRef.value = false
-      userData.value = null
-    }
-  } else {
-    isAuthenticatedRef.value = false
-    userData.value = null
   }
 }
 
@@ -1863,17 +1810,6 @@ const mobileMenuItems = computed(() => {
   z-index: 1;
 }
 
-/* Mobile sidebar specific styles */
-.mobile-drawer {
-  display: none;
-}
-
-@media (max-width: 768px) {
-  .mobile-drawer {
-    display: block;
-  }
-}
-
 /* On a phone each archive is a card instead of a table row */
 .archive-card {
   border: 1px solid var(--p-content-border-color);
@@ -1975,57 +1911,10 @@ const mobileMenuItems = computed(() => {
     width: 100%;
   }
 
-  /* Dialog font size adjustments for mobile */
-  :deep(.p-dialog .p-dialog-content) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-dialog-header) {
-    font-size: 1rem;
-  }
-
-  :deep(.p-dialog label) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-inputtext) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-button) {
-    font-size: 0.875rem;
-    padding: 0.5rem 0.75rem;
-  }
-
-  :deep(.p-dialog .p-dropdown-label),
-  :deep(.p-dialog .p-autocomplete-input),
-  :deep(.p-dialog .p-calendar-input) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-checkbox-label) {
-    font-size: 0.875rem;
-  }
-
   :deep(.p-tag) {
     font-size: 0.625rem;
     padding: 0.125rem 0.375rem;
     white-space: nowrap;
-  }
-
-  /* Make table container scrollable on mobile */
-  :deep(.p-accordion-content) {
-    padding: 0.5rem;
-    overflow-x: auto;
-  }
-
-  /* Accordion adjustments for mobile */
-  :deep(.p-accordion .p-accordion-header) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-accordion .p-accordion-content) {
-    padding: 0.5rem;
   }
 }
 
@@ -2058,11 +1947,6 @@ const mobileMenuItems = computed(() => {
 
   :deep(.p-tag) {
     white-space: nowrap;
-  }
-
-  /* Make accordion content scrollable on desktop too */
-  :deep(.p-accordion-content) {
-    overflow-x: auto;
   }
 
   /* Ensure buttons don't wrap on desktop */

@@ -30,12 +30,12 @@ dependencies = [
     "rapid-orientation>=0.0.11",
     "redis[hiredis]>=8.1.0",
     "sqlmodel>=0.0.39",
+    "urllib3>=2.8.1",
     "uvicorn[standard]>=0.52.1",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=7.0.0",

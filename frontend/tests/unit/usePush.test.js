@@ -42,21 +42,24 @@ describe('usePush', () => {
     expect(subscription.unsubscribe).not.toHaveBeenCalled()
   })
 
-  it('does not end the one that is being saved', async () => {
+  it('does not end the one that another tab is saving', async () => {
+    // Web Locks: one callback at a time
+    let last = Promise.resolve()
+    const request = vi.fn((_name, callback) => (last = last.then(callback)))
+    vi.stubGlobal('navigator', { locks: { request } })
     let saved
     api.saveDevice.mockReturnValue(new Promise((resolve) => (saved = resolve)))
-    let answered
-    api.getState.mockReturnValueOnce(new Promise((resolve) => (answered = resolve)))
-    const early = push.load()
-    await vi.waitFor(() => expect(api.getState).toHaveBeenCalled())
+    api.getState.mockResolvedValue(answer({ announcement: true }))
 
     const enabling = push.enableDevice({ announcement: true })
-    answered(answer(null))
-    await early
-    const late = push.load()
-    api.getState.mockResolvedValueOnce(answer({ announcement: true }))
+    const loading = push.load()
+    await vi.waitFor(() => expect(api.saveDevice).toHaveBeenCalled())
+    expect(api.getState).not.toHaveBeenCalled()
     saved()
-    await Promise.all([enabling, late])
+    await Promise.all([enabling, loading])
+    vi.unstubAllGlobals()
+
+    expect(new Set(request.mock.calls.map(([name]) => name)).size).toBe(1)
     expect(subscription.unsubscribe).not.toHaveBeenCalled()
     expect(push.state.preferences).toEqual({ announcement: true })
   })

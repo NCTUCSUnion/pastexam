@@ -62,6 +62,16 @@ describe('router guard', () => {
     expect(getSessionJson('shared-archive')).toBeNull()
   })
 
+  it('keeps the page a shared link was opened from in the history', async () => {
+    login({ admin: true })
+    await visit('/admin')
+    await router.push('/archive?course=3&archive=42')
+    expect(router.currentRoute.value.fullPath).toBe('/archive')
+    router.back()
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('Admin'))
+    sessionStorage.clear()
+  })
+
   it('opens what a push notification is about after the login', async () => {
     expect(await visit('/archive?reports=open')).toBe('Home')
     login()

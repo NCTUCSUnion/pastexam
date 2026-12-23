@@ -171,7 +171,7 @@ def pdf_uploads(storage, monkeypatch):
     monkeypatch.setattr(f"{module}.get_storage_client", lambda: storage)
     monkeypatch.setattr(f"{module}.check_pdf", AsyncMock())
     monkeypatch.setattr(f"{module}.is_infected", AsyncMock(return_value=False))
-    monkeypatch.setattr("app.worker.get_redis_pool", AsyncMock())
+    monkeypatch.setattr("app.utils.jobs.get_redis_pool", AsyncMock())
 
 
 @pytest.mark.asyncio

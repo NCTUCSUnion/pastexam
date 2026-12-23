@@ -86,7 +86,7 @@ def fake_files(monkeypatch):
     monkeypatch.setattr(f"{ARCHIVES}.check_pdf", AsyncMock(return_value="safe"))
     monkeypatch.setattr(f"{ATTACHMENTS}.object_exists", lambda name: True)
     monkeypatch.setattr("app.api.services.courses.object_exists", lambda name: True)
-    monkeypatch.setattr("app.worker.get_redis_pool", AsyncMock())
+    monkeypatch.setattr("app.utils.jobs.get_redis_pool", AsyncMock())
 
 
 @pytest.fixture
@@ -181,7 +181,8 @@ async def test_login_and_logout_are_recorded(visitor, session_maker, make_user):
 
     login = await _password_login(visitor, user.name, user.password)
     token = login.json()["access_token"]
-    await visitor.post("/auth/logout", headers={"Authorization": f"Bearer {token}"})
+    for _ in range(2):  # a token that was logged out already adds nothing
+        await visitor.post("/auth/logout", headers={"Authorization": f"Bearer {token}"})
 
     records = await _records(session_maker)
     assert [record.action for record in records] == ["login", "logout"]

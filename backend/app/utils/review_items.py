@@ -2,7 +2,6 @@
 
 from datetime import date
 
-from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -42,8 +41,21 @@ async def add_archive_item(
     ).scalar_one_or_none()
     if waiting:
         waiting.details = details
-        flag_modified(waiting, "details")
         return
+    if item_type == ReviewItemType.ORIENTATION:
+        # An admin answered already and the worker has yet to turn the pages. Asking
+        # again could turn them twice.
+        corrected = await db.execute(
+            select(ReviewItem.id)
+            .where(
+                ReviewItem.type == item_type.value,
+                ReviewItem.archive_id == archive_id,
+                ReviewItem.details.has_key("turns"),
+            )
+            .limit(1)
+        )
+        if corrected.first():
+            return
     row = (
         await db.execute(
             select(Archive, Course.name)

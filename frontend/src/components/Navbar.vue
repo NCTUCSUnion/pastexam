@@ -148,7 +148,7 @@ import { useBreakpoint } from '../utils/useBreakpoint'
 import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken, removeToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
-import { authService, courseService, userService } from '../api'
+import { authService, courseService } from '../api'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
@@ -167,6 +167,7 @@ export default {
     IssueReportDialog: defineAsyncComponent(() => import('./IssueReportDialog.vue')),
   },
   emits: ['toggle-sidebar'],
+  inject: { confirm: { default: null } },
   data() {
     return {
       loginVisible: false,
@@ -246,12 +247,14 @@ export default {
       },
     },
     isAuthenticated(newValue) {
-      // Courses, archive lists and the profile were loaded for the previous login
+      // Courses and archive lists were loaded for the previous login
       courseService.clearCache()
-      userService.forgetMe()
       if (newValue) {
         void this.initializeNotifications()
       } else {
+        // Nothing of the previous login stays open over the home page
+        this.issueReportVisible = false
+        this.confirm?.close()
         this.notificationStore.resetNotifications()
         usePush().reset()
         useMyArchives().resetMyArchives()
@@ -334,6 +337,7 @@ export default {
     },
 
     async handleLocalLogin() {
+      if (this.loading) return
       if (!this.username || !this.password) {
         this.toast.add({
           severity: 'error',
@@ -359,11 +363,11 @@ export default {
       } catch (error) {
         console.error('Login failed:', error)
         trackEvent(EVENTS.LOGIN_LOCAL, { success: false })
+        const reasons = { 401: '帳號或密碼錯誤', 429: '登入失敗次數過多，請稍後再試' }
         this.toast.add({
           severity: 'error',
           summary: '登入失敗',
-          detail:
-            error?.response?.status === 429 ? '登入失敗次數過多，請稍後再試' : '帳號或密碼錯誤',
+          detail: reasons[error?.response?.status] ?? '發生錯誤，請稍後再試',
           life: 3000,
         })
       } finally {
@@ -388,24 +392,12 @@ export default {
     handleOAuthLogin() {
       this.loginVisible = false
       trackEvent(EVENTS.LOGIN, { type: 'direct-oauth' })
-      // trackEvent(EVENTS.LOGIN_OAUTH, { provider: 'NYCU' })
       authService.login()
     },
 
     checkAuthentication() {
-      this.isAuthenticated = isAuthenticated()
-      if (this.isAuthenticated) {
-        const user = getCurrentUser()
-        if (user) {
-          this.userData = user
-        } else {
-          this.isAuthenticated = false
-          this.userData = null
-        }
-      } else {
-        this.isAuthenticated = false
-        this.userData = null
-      }
+      this.userData = isAuthenticated() ? getCurrentUser() : null
+      this.isAuthenticated = Boolean(this.userData)
     },
 
     async handleLogout() {
@@ -503,10 +495,6 @@ export default {
 </script>
 
 <style scoped>
-.p-dialog .p-dialog-content {
-  padding: 1.5rem;
-}
-
 .title-text {
   background: linear-gradient(to right, var(--title-gradient-start), var(--title-gradient-end));
   -webkit-background-clip: text;

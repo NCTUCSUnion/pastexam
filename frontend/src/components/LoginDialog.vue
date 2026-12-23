@@ -117,8 +117,4 @@ defineEmits(['local-login', 'oauth-login', 'google-login'])
 :deep(.p-inputtext) {
   width: 100%;
 }
-
-:deep(.p-float-label) {
-  width: 100%;
-}
 </style>

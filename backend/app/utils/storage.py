@@ -2,6 +2,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
+import urllib3
 from minio import Minio
 from minio.error import S3Error
 
@@ -26,6 +27,14 @@ def _get_client() -> Minio:
             # A known region lets URLs be signed locally; without one every new
             # client first asks the server for the bucket's location
             region=settings.RUSTFS_REGION,
+            # By default requests wait for minutes, and with a few of them the threads
+            # that logins and course pages need as well are all taken
+            http_client=urllib3.PoolManager(
+                timeout=urllib3.Timeout(connect=3, read=15),
+                retries=urllib3.Retry(
+                    total=1, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504]
+                ),
+            ),
         )
     return _storage_client
 

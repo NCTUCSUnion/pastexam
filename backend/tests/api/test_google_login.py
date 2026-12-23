@@ -1,12 +1,12 @@
 import uuid
 from urllib.parse import parse_qs, urlparse
 
+import jwt
 import pytest
 from sqlalchemy import delete, select
 
 from app.core.config import settings
 from app.models.models import User
-from app.utils.jwt import jwt
 
 
 @pytest.fixture()

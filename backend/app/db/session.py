@@ -21,7 +21,4 @@ AsyncSessionLocal = sessionmaker(
 
 async def get_session() -> AsyncSession:
     async with AsyncSessionLocal() as session:
-        try:
-            yield session
-        finally:
-            await session.close()
+        yield session

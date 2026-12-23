@@ -1,10 +1,7 @@
 """Progress of the worker's work on uploaded files, kept in Redis."""
 
-import logging
-
+from app.utils.jobs import start_job
 from app.utils.redis import get_redis
-
-logger = logging.getLogger(__name__)
 
 WAITING = "waiting"
 COMPRESSING = "compressing"
@@ -40,10 +37,4 @@ async def count_attempt(work: int | str) -> int:
 
 async def start_processing() -> None:
     """Let the worker look for waiting files now; it also does so by itself."""
-    from app.worker import get_redis_pool
-
-    try:
-        pool = await get_redis_pool()
-        await pool.enqueue_job("process_archive_task")
-    except Exception:
-        logger.warning("Could not start the processing", exc_info=True)
+    await start_job("process_archive_task")

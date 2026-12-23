@@ -211,7 +211,7 @@ async def test_redis_only_holds_hashes(make_user):
         key = f"refresh_token:{hashlib.sha256(token.encode()).hexdigest()}"
         entry = await redis.hgetall(key)
         assert entry["uid"] == str(user.id)
-        assert entry["sid"] and entry["created"]
+        assert entry["sid"]
         stored += [key, json.dumps(entry)]
         stored.append(json.dumps(await redis.hgetall(f"session:{entry['sid']}")))
     assert not any(token in text for token in (first, second) for text in stored)

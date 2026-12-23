@@ -4,7 +4,10 @@
     :model="blocks"
     :expandedKeys="expandedKeys"
     @update:expandedKeys="emit('update:expandedKeys', $event)"
-    :pt="{ itemLabel: { class: 'hidden' } }"
+    :pt="{
+      itemLabel: { class: 'hidden' },
+      contentWrapper: { class: 'min-w-0' },
+    }"
     class="w-full mb-2"
   >
     <!-- Takes the place of the plain label, which stays as the name for screen readers -->

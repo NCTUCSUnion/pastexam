@@ -89,7 +89,7 @@
                   color: isDarkTheme ? 'rgba(255, 255, 255, 0.7)' : 'rgba(0, 0, 0, 0.6)',
                 }"
               >
-                {{ animatedValues[stat.key] }}
+                {{ statisticValues[stat.key] }}
               </div>
             </div>
           </div>
@@ -112,31 +112,13 @@ import { memeService, statisticsService } from '../api'
 const { isDarkTheme } = useTheme()
 const codeEl = ref(null)
 const selectedMeme = ref({ code: '', language: '' })
-const fullText = computed(() => selectedMeme.value.code)
 const language = computed(() => selectedMeme.value.language)
 const isLoading = ref(true)
 
-const statisticsData = ref({
-  totalUsers: 0,
-  totalDownloads: 0,
-  onlineUsers: 0,
-  totalArchives: 0,
-  totalCourses: 0,
-  activeToday: 0,
-})
-
-const animatedValues = ref({
-  totalUsers: 0,
-  totalDownloads: 0,
-  onlineUsers: 0,
-  totalArchives: 0,
-  totalCourses: 0,
-  activeToday: 0,
-})
-
+const statisticValues = ref({})
 const statsLoaded = ref(false)
 
-const statistics = computed(() => [
+const statistics = [
   {
     key: 'totalUsers',
     label: '總用戶數',
@@ -173,10 +155,9 @@ const statistics = computed(() => [
     icon: 'pi pi-chart-line',
     color: '#26A69A',
   },
-])
+]
 
 let typingInterval
-let animationIntervals = {}
 
 // highlight.js is most of this page's code; fetch it alongside the API calls
 const loadHighlighter = () =>
@@ -194,7 +175,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   clearInterval(typingInterval)
-  Object.values(animationIntervals).forEach(clearInterval)
 })
 
 async function fetchRandomMeme(highlighter) {
@@ -251,12 +231,7 @@ function startTypewriter(highlightCode) {
   if (!target) return
   target.replaceChildren()
 
-  if (!fullText.value) {
-    console.error('fullText.value is undefined or empty')
-    return
-  }
-
-  const { fragment, nodes } = prepareTypewriterNodes(fullText.value, highlightCode)
+  const { fragment, nodes } = prepareTypewriterNodes(selectedMeme.value.code, highlightCode)
   target.append(fragment)
 
   let nodeIndex = 0
@@ -280,9 +255,10 @@ async function fetchStatistics() {
   try {
     const response = await statisticsService.getSystemStatistics()
 
-    if (response.data && response.data.data) {
-      statisticsData.value = response.data.data
-      animateCounters()
+    if (response.data?.success && response.data.data) {
+      statisticValues.value = Object.fromEntries(
+        Object.entries(response.data.data).map(([key, value]) => [key, formatNumber(value)])
+      )
       statsLoaded.value = true
     } else {
       console.error('Invalid API response format:', response.data)
@@ -290,38 +266,9 @@ async function fetchStatistics() {
     }
   } catch (error) {
     console.error('Error fetching statistics:', error)
-    const nanData = {
-      totalUsers: NaN,
-      totalDownloads: NaN,
-      onlineUsers: NaN,
-      totalArchives: NaN,
-      totalCourses: NaN,
-      activeToday: NaN,
-    }
-
-    statisticsData.value = nanData
-    animatedValues.value = {
-      totalUsers: 'NaN',
-      totalDownloads: 'NaN',
-      onlineUsers: 'NaN',
-      totalArchives: 'NaN',
-      totalCourses: 'NaN',
-      activeToday: 'NaN',
-    }
+    statisticValues.value = Object.fromEntries(statistics.map(({ key }) => [key, 'NaN']))
     statsLoaded.value = true
   }
-}
-
-function animateCounters() {
-  Object.keys(statisticsData.value).forEach((key) => {
-    const targetValue = statisticsData.value[key]
-
-    if (animationIntervals[key]) {
-      clearInterval(animationIntervals[key])
-    }
-
-    animatedValues.value[key] = formatNumber(targetValue)
-  })
 }
 
 function formatNumber(num) {
