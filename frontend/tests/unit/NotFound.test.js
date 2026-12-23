@@ -71,10 +71,8 @@ describe('NotFound view', () => {
     const querySpy = vi.spyOn(document, 'querySelector').mockReturnValue(backgroundElement)
     const wrapper = mountView()
     expect(getCodeBgSvgMock).toHaveBeenCalled()
-    expect(backgroundElement.style.setProperty).toHaveBeenCalledWith(
-      'background-image',
-      'mocked-bg'
-    )
+    // The pattern is drawn by the moving layer, which reads it from this variable
+    expect(backgroundElement.style.setProperty).toHaveBeenCalledWith('--code-bg-image', 'mocked-bg')
     querySpy.mockRestore()
     wrapper.unmount()
   })

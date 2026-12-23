@@ -82,11 +82,19 @@
         />
       </div>
 
-      <div class="mt-3 p-3 bg-blue-50 border-round text-sm flex align-items-center">
-        <i class="pi pi-info-circle text-blue-600 mr-2"></i>
-        <span class="text-blue-800">
-          點擊「提交到 GitHub」將會跳轉到 GitHub 頁面，您可以在那裡完成問題提交
-        </span>
+      <div class="mt-3 p-3 bg-blue-50 border-round text-sm">
+        <div class="flex align-items-center">
+          <i class="pi pi-info-circle text-blue-600 mr-2"></i>
+          <span class="text-blue-800">
+            點擊「提交到 GitHub」將會跳轉到 GitHub 頁面，您可以在那裡完成問題提交
+          </span>
+        </div>
+        <div class="flex align-items-center mt-2">
+          <i class="pi pi-eye text-blue-600 mr-2"></i>
+          <span class="text-blue-800 issue-public-notice">
+            回報會成為公開的 GitHub issue，所有人都看得到內容與聯絡方式，請勿填寫個人資料
+          </span>
+        </div>
       </div>
     </div>
   </Dialog>

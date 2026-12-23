@@ -1160,6 +1160,13 @@ onMounted(async () => {
     : null
   savedArchivesRequest?.catch(() => {})
 
+  // On a phone the course drawer covers the page, so keep it closed when a saved course
+  // is about to be shown; it opens again if that course turns out to be gone
+  const closedDrawerForSavedCourse = isMobile.value && Boolean(subjectData?.id)
+  if (closedDrawerForSavedCourse) {
+    sidebarVisible.value = false
+  }
+
   await fetchCourses()
 
   if (subjectData) {
@@ -1181,10 +1188,12 @@ onMounted(async () => {
         await fetchArchives(savedArchivesRequest)
       } else {
         removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
+        if (closedDrawerForSavedCourse) sidebarVisible.value = true
       }
     } catch (error) {
       console.error('Error parsing saved subject:', error)
       removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
+      if (closedDrawerForSavedCourse) sidebarVisible.value = true
     }
   }
 })
