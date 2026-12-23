@@ -39,9 +39,9 @@ describe('attachments', () => {
       'e.txt：檔案是空的',
     ])
 
-    const many = Array.from({ length: 11 }, (_, index) => file(`${index}.c`))
-    expect(checkAttachments([], many).accepted).toHaveLength(10)
-    expect(checkAttachments([], many).problems).toEqual(['10.c：最多 10 個附件'])
+    const many = Array.from({ length: 21 }, (_, index) => file(`${index}.c`))
+    expect(checkAttachments([], many).accepted).toHaveLength(20)
+    expect(checkAttachments([], many).problems).toEqual(['20.c：最多 20 個附件'])
   })
 
   it('deletes removed attachments first, then adds new ones and goes on after a failure', async () => {

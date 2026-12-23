@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
-MAX_ATTACHMENTS = 10
+MAX_ATTACHMENTS = 20
 MAX_NAME_LENGTH = 120
 # Keep in step with frontend/src/constants/attachment.js
 ALLOWED_EXTENSIONS = frozenset(
