@@ -9,13 +9,14 @@ from sqlalchemy.orm import aliased
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.api.services.courses import ARCHIVE_TYPE_LABELS
 from app.core.config import settings
 from app.db.session import get_session
 from app.models.models import (
+    ARCHIVE_TYPE_LABELS,
     Archive,
     Course,
     MissingArchiveReport,
+    PageTurns,
     ReportCreate,
     ReportRead,
     ReviewItem,
@@ -27,20 +28,21 @@ from app.models.models import (
     UserRoles,
     WrongArchiveReport,
 )
+from app.utils.archive_processing import forget_attempts, start_job
 from app.utils.auth import get_current_user, require_admin
 from app.utils.push import queue_push
 from app.utils.rate_limit import hit
+from app.utils.review_items import archive_title
 
 router = APIRouter()
 
 # Handled reports older than this are no longer shown to their reporter
 SHOWN_AFTER_HANDLING = timedelta(days=180)
 MAX_USER_AGENT_LENGTH = 300
-
-
-def _archive_title(course_name: str, archive: Archive) -> str:
-    label = ARCHIVE_TYPE_LABELS[archive.archive_type]
-    return f"{course_name} {archive.academic_year} {label}"[:200]
+ARCHIVE_ITEM_TYPES = (
+    ReviewItemType.ORIENTATION.value,
+    ReviewItemType.PROCESSING_FAILED.value,
+)
 
 
 async def _build_item(
@@ -66,7 +68,7 @@ async def _build_item(
         return ReviewItem(
             type=report.type.value,
             reason=report.reason.value,
-            title=_archive_title(course_name, archive),
+            title=archive_title(course_name, archive),
             description=report.description,
             archive_id=archive.id,
         )
@@ -134,6 +136,26 @@ async def list_my_reports(
     return (await db.execute(query)).scalars().all()
 
 
+# What the site noticed about an archive is moot once the archive is deleted. A report
+# still wants an answer.
+def _still_matters():
+    archive_exists = (
+        select(Archive.id)
+        .join(Course, Course.id == Archive.course_id)
+        .where(
+            Archive.id == ReviewItem.archive_id,
+            Archive.deleted_at.is_(None),
+            Course.deleted_at.is_(None),
+        )
+        .exists()
+    )
+    return or_(ReviewItem.type.not_in(ARCHIVE_ITEM_TYPES), archive_exists)
+
+
+def _waits():
+    return and_(ReviewItem.handled_at.is_(None), _still_matters())
+
+
 @router.get("/admin/items", response_model=ReviewItemPage)
 async def list_review_items(
     state: Literal["pending", "handled"] = "pending",
@@ -144,11 +166,7 @@ async def list_review_items(
     db: AsyncSession = Depends(get_session),
 ):
     handled = state == "handled"
-    conditions = [
-        ReviewItem.handled_at.is_not(None)
-        if handled
-        else ReviewItem.handled_at.is_(None)
-    ]
+    conditions = [ReviewItem.handled_at.is_not(None) if handled else _waits()]
     if type is not None:
         conditions.append(ReviewItem.type == type.value)
     total = await db.scalar(
@@ -182,7 +200,7 @@ async def list_review_items(
         read.archive_id = archive.id if course else None
         read.course_id = course.id if course else None
         if course:
-            read.title = _archive_title(course.name, archive)
+            read.title = archive_title(course.name, archive)
         items.append(read)
     return ReviewItemPage(items=items, total=total)
 
@@ -193,11 +211,36 @@ async def count_pending_items(
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, int]:
     count = await db.scalar(
-        select(func.count())
-        .select_from(ReviewItem)
-        .where(ReviewItem.handled_at.is_(None))
+        select(func.count()).select_from(ReviewItem).where(_waits())
     )
     return {"count": count}
+
+
+async def _take_item(
+    db: AsyncSession, item_id: int, item_type: ReviewItemType | None = None
+) -> ReviewItem:
+    """An item that waits, locked so that of two admins only the first handles it"""
+    item = await db.get(ReviewItem, item_id, with_for_update=True)
+    if item is None or (item_type and item.type != item_type.value):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Item not found"
+        )
+    if item.handled_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Item already handled"
+        )
+    return item
+
+
+async def _finish_item(
+    db: AsyncSession, item: ReviewItem, admin: UserRoles, result: str
+) -> ReviewItem:
+    item.handled_at = datetime.now(UTC)
+    item.handled_by_id = admin.user_id
+    item.result = result
+    await db.commit()
+    await db.refresh(item)
+    return item
 
 
 @router.post("/admin/items/{item_id}/handle", response_model=ReportRead)
@@ -207,20 +250,55 @@ async def handle_review_item(
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
-    # Locked, so that of two admins only the first one's result is kept
-    item = await db.get(ReviewItem, item_id, with_for_update=True)
-    if item is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Item not found"
-        )
-    if item.handled_at is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Item already handled"
-        )
-    item.handled_at = datetime.now(UTC)
-    item.handled_by_id = current_user.user_id
-    item.result = body.result
-    await db.commit()
-    await db.refresh(item)
+    item = await _finish_item(
+        db, await _take_item(db, item_id), current_user, body.result
+    )
     await queue_push("push_report_result_task", item.id)
+    return item
+
+
+@router.post("/admin/items/{item_id}/turn", response_model=ReportRead)
+async def turn_pages(
+    item_id: int,
+    body: PageTurns,
+    current_user: UserRoles = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+):
+    """
+    Turn the pages the site was unsure about. The worker changes the file.
+    """
+    item = await _take_item(db, item_id, ReviewItemType.ORIENTATION)
+    if set(body.turns) != set(item.details["pages"]):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Every unsure page needs an answer",
+        )
+    turns = {str(page): count for page, count in body.turns.items() if count}
+    if not turns:
+        return await _finish_item(db, item, current_user, "確認無誤")
+    item.details = {**item.details, "turns": turns}
+    item = await _finish_item(db, item, current_user, "已校正方向")
+    await start_job("turn_pages_task")
+    return item
+
+
+@router.post("/admin/items/{item_id}/reprocess", response_model=ReportRead)
+async def process_again(
+    item_id: int,
+    current_user: UserRoles = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+):
+    """
+    Let the worker try once more. If that fails too, a new item tells so.
+    """
+    item = await _take_item(db, item_id, ReviewItemType.PROCESSING_FAILED)
+    archive = await db.get(Archive, item.archive_id) if item.archive_id else None
+    if archive is None or archive.deleted_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Archive not found"
+        )
+    archive.processed_at = None
+    await forget_attempts(archive.id)
+    item = await _finish_item(db, item, current_user, "已重新處理")
+    await start_job("process_archive_task")
     return item

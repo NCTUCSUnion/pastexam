@@ -29,6 +29,7 @@ from app.core.config import settings
 from app.db import session as db_session
 from app.db.session import get_session
 from app.models.models import (
+    ARCHIVE_TYPE_LABELS,
     Archive,
     ArchiveBatchDownload,
     ArchiveDiscussionMessage,
@@ -78,14 +79,6 @@ DISCUSSION_MESSAGE_MAX_LENGTH = 200
 DISCUSSION_LOGIN_CHECK_SECONDS = 30
 MAX_SEARCH_RESULTS = 50
 MAX_SEARCH_WORDS = 8
-
-# As the website names them, so people can search for what they see
-ARCHIVE_TYPE_LABELS = {
-    ArchiveType.MIDTERM: "期中考",
-    ArchiveType.FINAL: "期末考",
-    ArchiveType.QUIZ: "小考",
-    ArchiveType.OTHER: "其他",
-}
 
 
 def _discussion_public_display_name(*, nickname: str | None, name: str | None) -> str:

@@ -34,7 +34,7 @@ from app.models.models import (
     CourseSummary,
     UserRoles,
 )
-from app.utils.archive_processing import DONE, WAITING, get_step
+from app.utils.archive_processing import DONE, WAITING, get_step, start_job
 from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
 from app.utils.pdf_safety import UNREADABLE, UNSAFE, PdfCheckBusyError, check_pdf
@@ -233,7 +233,7 @@ async def upload_archive(
             raise HTTPException(status_code=499, detail="Upload cancelled")
         await db.commit()
         await db.refresh(archive)
-        await _start_processing()
+        await start_job("process_archive_task")
         await queue_push("push_exam_task", archive.id)
 
         # Everything the page needs to show the new archive (and course) without
@@ -264,17 +264,6 @@ async def upload_archive(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to upload file",
         )
-
-
-async def _start_processing() -> None:
-    from app.worker import get_redis_pool
-
-    try:
-        pool = await get_redis_pool()
-        await pool.enqueue_job("process_archive_task")
-    except Exception:
-        # The file is saved, and the worker looks for waiting files by itself too
-        logger.warning("Could not start processing an upload", exc_info=True)
 
 
 @router.get("/{archive_id}/processing")

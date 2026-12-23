@@ -2,6 +2,9 @@
 export const WRONG_ARCHIVE = 'wrong_archive'
 export const MISSING_ARCHIVE = 'missing_archive'
 export const SITE_ISSUE = 'site_issue'
+// Noticed by the site itself
+export const ORIENTATION = 'orientation'
+export const PROCESSING_FAILED = 'processing_failed'
 
 export const WRONG_ARCHIVE_REASONS = [
   { label: '年份或類型標錯', value: 'year_or_type' },
@@ -22,6 +25,22 @@ export const REVIEW_ITEM_TYPES = {
   [WRONG_ARCHIVE]: { label: '考古題有誤', severity: 'info' },
   [MISSING_ARCHIVE]: { label: '考古題缺失', severity: 'info' },
   [SITE_ISSUE]: { label: '網站問題', severity: 'info' },
+  [ORIENTATION]: { label: '方向待確認', severity: 'warn' },
+  [PROCESSING_FAILED]: { label: '處理失敗', severity: 'danger' },
+}
+
+const FAILED_STEPS = {
+  compress: '壓縮失敗',
+  turn: '方向判斷失敗',
+  ocr: '文字辨識失敗',
+  check: '處理後的檔案未通過檢查',
+  interrupted: '處理中斷',
+  rotate: '方向校正失敗',
+}
+
+export function describeFailure({ failed = [], kept_original: kept }) {
+  const steps = failed.map((step) => FAILED_STEPS[step] ?? step).join('、')
+  return kept ? `${steps}，已保留原始檔案` : steps
 }
 
 export function getReviewItemType(type) {

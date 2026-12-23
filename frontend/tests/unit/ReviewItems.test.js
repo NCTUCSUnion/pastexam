@@ -5,12 +5,13 @@ import ReviewItems from '@/components/ReviewItems.vue'
 const getReviewItems = vi.hoisted(() => vi.fn())
 const getPendingCount = vi.hoisted(() => vi.fn())
 const handleReviewItem = vi.hoisted(() => vi.fn())
+const processAgain = vi.hoisted(() => vi.fn())
 const listCourses = vi.hoisted(() => vi.fn())
 const getCourseArchives = vi.hoisted(() => vi.fn())
 const toastAdd = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api', () => ({
-  reportService: { getReviewItems, getPendingCount, handleReviewItem },
+  reportService: { getReviewItems, getPendingCount, handleReviewItem, processAgain },
   courseService: { listCourses, getCourseArchives },
 }))
 vi.mock('primevue/usetoast', () => ({ useToast: () => ({ add: toastAdd }) }))
@@ -88,7 +89,27 @@ describe('ReviewItems', () => {
     handleReviewItem.mockRejectedValueOnce({ response: { status: 409 } })
     await wrapper.vm.finish()
     expect(wrapper.vm.dialogVisible).toBe(false)
-    expect(toastAdd.mock.calls.at(-1)[0].detail).toBe('這筆回報已由其他管理員處理')
+    expect(toastAdd.mock.calls.at(-1)[0].detail).toBe('這筆事項已由其他管理員處理')
+  })
+
+  it('answers what the site noticed with one click', async () => {
+    processAgain.mockResolvedValue({ data: {} })
+    const failed = {
+      ...item,
+      id: 6,
+      type: 'processing_failed',
+      details: { failed: ['ocr'], kept_original: true },
+    }
+    const wrapper = await mountList()
+    expect(wrapper.vm.contentOf(failed)).toBe('文字辨識失敗，已保留原始檔案')
+    expect(wrapper.vm.contentOf({ type: 'orientation', details: { pages: [2, 3] } })).toBe(
+      '2 頁方向無法判斷'
+    )
+    await wrapper.vm.processAgain(failed)
+    expect(processAgain).toHaveBeenCalledWith(6)
+    await wrapper.vm.confirmFine(failed)
+    expect(handleReviewItem).toHaveBeenCalledWith(6, '確認無誤')
+    expect(getReviewItems).toHaveBeenCalledTimes(3)
   })
 
   it('opens the reported exam for editing', async () => {

@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import io
+import json
 import logging
 import os
 import tempfile
@@ -29,6 +30,7 @@ from app.models.models import (
     PushSubscription,
     PushType,
     ReviewItem,
+    ReviewItemType,
     User,
 )
 from app.utils.archive_processing import (
@@ -37,9 +39,10 @@ from app.utils.archive_processing import (
     count_attempt,
     set_step,
 )
-from app.utils.pdf_processing import run_step
+from app.utils.pdf_processing import PdfStepError, run_step, unsure_pages_file
 from app.utils.pdf_safety import SAFE, check_pdf
 from app.utils.push import PushDeviceAddress, PushMessage, send_push
+from app.utils.review_items import add_archive_item
 from app.utils.storage import SIGNED_URL_LIFETIME, get_storage_client
 
 logger = logging.getLogger(__name__)
@@ -62,8 +65,13 @@ _processing = asyncio.Lock()
 _MAX_PROCESSING_ATTEMPTS = 2
 
 
-async def _improve(archive_id: int, content: bytes) -> bytes:
-    """The PDF, smaller, upright and searchable as far as that worked."""
+async def _improve(
+    archive_id: int, content: bytes
+) -> tuple[bytes, list[str], list[int]]:
+    """The PDF, smaller, upright and searchable as far as that worked, the steps that
+    failed, and the pages whose direction someone should look at."""
+    failed = []
+    unsure = []
     with tempfile.TemporaryDirectory(prefix="pastexam-pdf-") as folder:
         current = Path(folder) / "original.pdf"
         current.write_bytes(content)
@@ -74,9 +82,60 @@ async def _improve(archive_id: int, content: bytes) -> bytes:
         ):
             await set_step(archive_id, step)
             target = Path(folder) / f"{name}.pdf"
-            if await run_step(name, current, target):
-                current = target
-        return current.read_bytes()
+            try:
+                if await run_step(name, current, target):
+                    current = target
+            except PdfStepError:
+                failed.append(name)
+            if unsure_pages_file(target).exists():
+                unsure = json.loads(unsure_pages_file(target).read_text())
+        return current.read_bytes(), failed, unsure
+
+
+async def _replace_file(
+    ctx, archive_id: int, old_name: str, content: bytes, **values
+) -> None:
+    """Store a new file for an archive and delete the old one later."""
+    # A new name, since browsers keep what they loaded under the old one
+    folder, _ = os.path.split(old_name)
+    new_name = f"{folder}/{uuid.uuid4()}.pdf"
+    storage_client = await asyncio.to_thread(get_storage_client)
+    await asyncio.to_thread(
+        storage_client.put_object,
+        bucket_name=settings.RUSTFS_BUCKET_NAME,
+        object_name=new_name,
+        data=io.BytesIO(content),
+        length=len(content),
+        content_type="application/pdf",
+    )
+    async with AsyncSession(engine) as db:
+        await db.execute(
+            update(Archive)
+            .where(Archive.id == archive_id, Archive.object_name == old_name)
+            .values(
+                object_name=new_name,
+                file_sha256=hashlib.sha256(content).hexdigest(),
+                **values,
+            )
+        )
+        await db.commit()
+    # Pages that are open now still hold links to the old file
+    await ctx["redis"].enqueue_job(
+        "remove_object_task",
+        old_name,
+        _defer_by=SIGNED_URL_LIFETIME + timedelta(minutes=5),
+    )
+
+
+async def _report_failure(archive_id: int, failed: list[str], kept: bool) -> None:
+    async with AsyncSession(engine) as db:
+        await add_archive_item(
+            db,
+            ReviewItemType.PROCESSING_FAILED,
+            archive_id,
+            {"failed": failed, "kept_original": kept},
+        )
+        await db.commit()
 
 
 async def process_archive_task(ctx) -> None:
@@ -97,49 +156,103 @@ async def process_archive_task(ctx) -> None:
             return
         archive_id, object_name = waiting
 
-        new_name = object_name
-        new_hash = None
-        storage_client = await asyncio.to_thread(get_storage_client)
+        content = improved = None
+        failed, unsure = [], []
         # Counted first: a file that takes the whole worker down is not tried forever
         if await count_attempt(archive_id) > _MAX_PROCESSING_ATTEMPTS:
             logger.error("Leaving archive %s as it was uploaded", archive_id)
+            failed = ["interrupted"]
         else:
+            storage_client = await asyncio.to_thread(get_storage_client)
             content = await asyncio.to_thread(_read_object, storage_client, object_name)
-            improved = await _improve(archive_id, content)
-            if improved != content and await check_pdf(improved) == SAFE:
-                # A new name, since browsers keep what they loaded under the old one
-                folder, _ = os.path.split(object_name)
-                new_name = f"{folder}/{uuid.uuid4()}.pdf"
-                new_hash = hashlib.sha256(improved).hexdigest()
-                await asyncio.to_thread(
-                    storage_client.put_object,
-                    bucket_name=settings.RUSTFS_BUCKET_NAME,
-                    object_name=new_name,
-                    data=io.BytesIO(improved),
-                    length=len(improved),
-                    content_type="application/pdf",
-                )
+            improved, failed, unsure = await _improve(archive_id, content)
+            if improved != content and await check_pdf(improved) != SAFE:
+                improved = content
+                failed.append("check")
 
-        async with AsyncSession(engine) as db:
-            await db.execute(
-                update(Archive)
-                .where(Archive.id == archive_id, Archive.object_name == object_name)
-                .values(
-                    object_name=new_name,
-                    processed_at=datetime.now(UTC),
-                    **({"file_sha256": new_hash} if new_hash else {}),
+        done = {"processed_at": datetime.now(UTC)}
+        if improved != content:
+            await _replace_file(ctx, archive_id, object_name, improved, **done)
+        else:
+            async with AsyncSession(engine) as db:
+                await db.execute(
+                    update(Archive)
+                    .where(Archive.id == archive_id, Archive.object_name == object_name)
+                    .values(**done)
                 )
-            )
-            await db.commit()
-
-        if new_name != object_name:
-            # Pages that are open now still hold links to the old file
-            await ctx["redis"].enqueue_job(
-                "remove_object_task",
-                object_name,
-                _defer_by=SIGNED_URL_LIFETIME + timedelta(minutes=5),
-            )
+                await db.commit()
+        if failed:
+            await _report_failure(archive_id, failed, kept=improved == content)
+        if unsure:
+            async with AsyncSession(engine) as db:
+                await add_archive_item(
+                    db, ReviewItemType.ORIENTATION, archive_id, {"pages": unsure}
+                )
+                await db.commit()
     await ctx["redis"].enqueue_job("process_archive_task")
+
+
+async def _turn_pages(content: bytes, turns: dict[str, int]) -> bytes:
+    """The PDF with pages turned, and with their text read again."""
+    with tempfile.TemporaryDirectory(prefix="pastexam-pdf-") as folder:
+        original, turned, reread = (
+            Path(folder) / f"{name}.pdf" for name in ("original", "turned", "reread")
+        )
+        original.write_bytes(content)
+        await run_step("rotate", original, turned, json.dumps(turns))
+        try:
+            await run_step("reread", turned, reread, ",".join(sorted(turns, key=int)))
+        except PdfStepError:
+            return turned.read_bytes()  # upright, but found by its old text
+        return reread.read_bytes()
+
+
+async def turn_pages_task(ctx) -> None:
+    """Turn the pages of the exams whose direction an admin has corrected."""
+    while await _turn_next_file(ctx):
+        # Uploads that came meanwhile were left to whoever held the lock
+        await ctx["redis"].enqueue_job("process_archive_task")
+
+
+async def _turn_next_file(ctx) -> bool:
+    async with _processing:
+        async with AsyncSession(engine) as db:
+            row = (
+                await db.execute(
+                    select(ReviewItem.id, ReviewItem.details, Archive)
+                    .join(Archive, Archive.id == ReviewItem.archive_id)
+                    .where(
+                        ReviewItem.type == ReviewItemType.ORIENTATION.value,
+                        ReviewItem.details.has_key("turns"),
+                        Archive.deleted_at.is_(None),
+                    )
+                    .order_by(ReviewItem.id)
+                    .limit(1)
+                )
+            ).first()
+            if row is None:
+                return False
+            item_id, details, archive = row
+            # Done before the work: turning the pages twice would be wrong
+            turns = details["turns"]
+            await db.execute(
+                update(ReviewItem)
+                .where(ReviewItem.id == item_id)
+                .values(details={"pages": details["pages"], "turned": turns})
+            )
+            archive_id, object_name = archive.id, archive.object_name
+            await db.commit()
+        try:
+            storage_client = await asyncio.to_thread(get_storage_client)
+            content = await asyncio.to_thread(_read_object, storage_client, object_name)
+            turned = await _turn_pages(content, turns)
+            if await check_pdf(turned) != SAFE:
+                raise PdfStepError("check")
+            await _replace_file(ctx, archive_id, object_name, turned)
+        except Exception:
+            logger.exception("Could not turn pages of archive %s", archive_id)
+            await _report_failure(archive_id, ["rotate"], kept=True)
+        return True
 
 
 async def hash_files_task(_ctx) -> None:
@@ -199,16 +312,20 @@ async def remove_unused_attachments_task(_ctx) -> None:
     """Delete attachments whose archive was never saved."""
     async with AsyncSession(engine) as db:
         object_names = (
-            await db.execute(
-                delete(ArchiveAttachment)
-                .where(
-                    ArchiveAttachment.archive_id.is_(None),
-                    ArchiveAttachment.created_at
-                    < datetime.now(UTC) - _ATTACHMENT_WAITS,
+            (
+                await db.execute(
+                    delete(ArchiveAttachment)
+                    .where(
+                        ArchiveAttachment.archive_id.is_(None),
+                        ArchiveAttachment.created_at
+                        < datetime.now(UTC) - _ATTACHMENT_WAITS,
+                    )
+                    .returning(ArchiveAttachment.object_name)
                 )
-                .returning(ArchiveAttachment.object_name)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         await db.commit()
     for object_name in object_names:
         await remove_object_task(_ctx, object_name)
@@ -322,6 +439,7 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(settings.REDIS_URL)
     functions: ClassVar[list] = [
         func(process_archive_task, keep_result=0, timeout=20 * 60),
+        func(turn_pages_task, keep_result=0, timeout=20 * 60),
         remove_object_task,
         func(push_announcements_task, keep_result=0, timeout=10 * 60),
         func(push_exam_task, keep_result=0, timeout=10 * 60),
@@ -333,6 +451,13 @@ class WorkerSettings:
             process_archive_task,
             minute=set(range(0, 60, 5)),
             run_at_startup=True,
+            keep_result=0,
+            timeout=20 * 60,
+        ),
+        # The same, for corrected pages
+        cron(
+            turn_pages_task,
+            minute=set(range(2, 60, 5)),
             keep_result=0,
             timeout=20 * 60,
         ),

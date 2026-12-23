@@ -7,6 +7,7 @@ fails or gains nothing, the PDF stays as it was.
 
 import asyncio
 import io
+import json
 import logging
 import os
 import resource
@@ -24,8 +25,14 @@ _MIN_IMAGE_BYTES = 60_000
 # Every new JPEG loses a little quality, so a small gain is not worth it
 _MAX_IMAGE_RATIO = 0.8
 _MAX_FILE_RATIO = 0.95
-_OCR_LANGUAGES = ("chi_tra", "eng")
-_OCR_PAGE_TIMEOUT_SECONDS = 120
+_OCR_OPTIONS = {
+    "language": ["chi_tra", "eng"],
+    "output_type": "pdf",
+    "optimize": 0,
+    "jobs": 1,
+    "tesseract_timeout": 120,  # per page
+    "progress_bar": False,
+}
 
 # PaddleOCR's model for the direction of a page. Tesseract's own check turned upright
 # photos upside down.
@@ -35,11 +42,29 @@ _MODEL_STD = (0.229, 0.224, 0.225)
 # By quarter turns. Measured on the 10,886 pages of the site and the old system: no
 # upright page is turned. Handwritten formulas can look upside down, hence the 0.9.
 _MIN_TURN_SCORES = {1: 0.75, 2: 0.9, 3: 0.75}
+# Below the scores above but over this one, someone should look: 1 file in 80 of those
+# measured. Even lower are blank pages, which look the same any way up.
+_MIN_UNSURE_SCORE = 0.4
 
 # The steps read untrusted files with C libraries, so they run in their own process.
 # The server has little memory to spare; a file that needs more keeps its old form.
 _MEMORY_LIMIT_BYTES = 1024 * 1024 * 1024
-_TIMEOUT_SECONDS = {"compress": 120, "turn": 120, "ocr": 900}
+_TIMEOUT_SECONDS = {
+    "compress": 120,
+    "turn": 120,
+    "ocr": 900,
+    "rotate": 120,
+    "reread": 900,
+}
+
+
+class PdfStepError(Exception):
+    """A step crashed or took too long. Its text says which one."""
+
+
+def unsure_pages_file(target: Path) -> Path:
+    """Where the turn step lists the pages it could not decide on."""
+    return target.with_suffix(".unsure.json")
 
 
 def _smaller_image(image) -> tuple[bytes, tuple[int, int]] | None:
@@ -115,8 +140,8 @@ def _has_page_without_text(source: Path) -> bool:
         return any(not page.get_textpage().get_text_range().strip() for page in pdf)
 
 
-def _turns_needed(page, model) -> int:
-    """How many quarter turns clockwise bring the page upright; 0 when in doubt."""
+def _turns_needed(page, model) -> int | None:
+    """How many quarter turns clockwise bring the page upright; None when in doubt."""
     import numpy as np
     from PIL import Image
 
@@ -149,15 +174,14 @@ def _turns_needed(page, model) -> int:
         for state in range(4)
     ]
     state = int(np.argmax(scores))
-    if state == 0 or scores[state] < _MIN_TURN_SCORES[state]:
+    if state == 0 or scores[state] < _MIN_UNSURE_SCORE:
         return 0
-    return 4 - state
+    return 4 - state if scores[state] >= _MIN_TURN_SCORES[state] else None
 
 
 def turn(source: Path, target: Path) -> None:
     """Write a copy with sideways pages turned upright, or nothing without any."""
     import onnxruntime
-    import pikepdf
     import pypdfium2
 
     options = onnxruntime.SessionOptions()
@@ -170,13 +194,31 @@ def turn(source: Path, target: Path) -> None:
     )
     with pypdfium2.PdfDocument(source) as pdf:
         turns = [_turns_needed(page, model) for page in pdf]
-    if not any(turns):
-        return
+    unsure = [number for number, count in enumerate(turns, 1) if count is None]
+    if unsure:
+        unsure_pages_file(target).write_text(json.dumps(unsure))
+    if any(turns):
+        _rotate_pages(
+            source, target, {number: count for number, count in enumerate(turns, 1)}
+        )
+
+
+def _rotate_pages(source: Path, target: Path, turns: dict[int, int | None]) -> None:
+    """Turn pages, numbered from 1, clockwise by that many quarters."""
+    import pikepdf
+
     with pikepdf.open(source) as pdf:
-        for page, count in zip(pdf.pages, turns, strict=True):
-            if count:
+        for number, page in enumerate(pdf.pages, 1):
+            if count := turns.get(number):
                 page.rotate(90 * count, relative=True)
         pdf.save(target)
+
+
+def rotate(source: Path, target: Path, turns: str) -> None:
+    """Write a copy with the pages turned as an admin said: {number: quarters}."""
+    _rotate_pages(
+        source, target, {int(key): count for key, count in json.loads(turns).items()}
+    )
 
 
 def ocr(source: Path, target: Path) -> None:
@@ -185,24 +227,32 @@ def ocr(source: Path, target: Path) -> None:
 
     if not _has_page_without_text(source):
         return
-    ocrmypdf.ocr(
-        source,
-        target,
-        language=list(_OCR_LANGUAGES),
-        mode="skip",  # leaves pages that have text alone
-        output_type="pdf",
-        optimize=0,
-        jobs=1,
-        tesseract_timeout=_OCR_PAGE_TIMEOUT_SECONDS,
-        progress_bar=False,
-    )
+    # Leaves pages that have text alone
+    ocrmypdf.ocr(source, target, mode="skip", **_OCR_OPTIONS)
 
 
-_STEPS = {"compress": compress, "turn": turn, "ocr": ocr}
+def reread(source: Path, target: Path, pages: str) -> None:
+    """Write a copy with new invisible text over some pages, e.g. "2,5"."""
+    import ocrmypdf
+
+    # Drops the text found while the page lay on its side; real text stays
+    ocrmypdf.ocr(source, target, mode="redo", pages=pages, **_OCR_OPTIONS)
 
 
-async def run_step(step: str, source: Path, target: Path) -> bool:
-    """Run one step in its own process; whether it wrote a better PDF to `target`."""
+_STEPS = {
+    "compress": compress,
+    "turn": turn,
+    "ocr": ocr,
+    "rotate": rotate,
+    "reread": reread,
+}
+
+
+async def run_step(step: str, source: Path, target: Path, *options: str) -> bool:
+    """Run one step in its own process; whether it wrote a better PDF to `target`.
+
+    Raises PdfStepError when it failed, so that an admin can be told.
+    """
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",
@@ -210,6 +260,7 @@ async def run_step(step: str, source: Path, target: Path) -> bool:
         step,
         str(source),
         str(target),
+        *options,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
         # Not the worker's environment, which holds its secrets
@@ -229,7 +280,7 @@ async def run_step(step: str, source: Path, target: Path) -> bool:
         )
     except TimeoutError:
         logger.warning("PDF step %s timed out", step)
-        return False
+        raise PdfStepError(step) from None
     finally:
         if process.returncode is None:
             os.killpg(process.pid, signal.SIGKILL)
@@ -238,11 +289,11 @@ async def run_step(step: str, source: Path, target: Path) -> bool:
         logger.warning(
             "PDF step %s failed: %s", step, errors.decode(errors="replace")[-500:]
         )
-        return False
+        raise PdfStepError(step)
     return target.exists()
 
 
 if __name__ == "__main__":
     os.nice(10)  # visitors come first
     resource.setrlimit(resource.RLIMIT_AS, (_MEMORY_LIMIT_BYTES, _MEMORY_LIMIT_BYTES))
-    _STEPS[sys.argv[1]](Path(sys.argv[2]), Path(sys.argv[3]))
+    _STEPS[sys.argv[1]](Path(sys.argv[2]), Path(sys.argv[3]), *sys.argv[4:])

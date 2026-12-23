@@ -21,4 +21,13 @@ export const reportService = {
   handleReviewItem(id, result) {
     return api.post(`/reports/admin/items/${id}/handle`, { result })
   },
+
+  // `turns`: quarter turns clockwise by page number
+  turnPages(id, turns) {
+    return api.post(`/reports/admin/items/${id}/turn`, { turns })
+  },
+
+  processAgain(id) {
+    return api.post(`/reports/admin/items/${id}/reprocess`)
+  },
 }

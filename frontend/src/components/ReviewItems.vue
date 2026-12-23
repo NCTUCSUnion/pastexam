@@ -79,14 +79,43 @@
             label="檢視"
             @click="openItem(data)"
           />
-          <Button
-            v-else
-            icon="pi pi-pencil"
-            severity="secondary"
-            size="small"
-            label="處理"
-            @click="openItem(data)"
-          />
+          <div v-else class="flex gap-2">
+            <Button
+              v-if="data.type === ORIENTATION"
+              icon="pi pi-refresh"
+              severity="secondary"
+              size="small"
+              label="校正方向"
+              :disabled="!data.archive_id"
+              @click="openOrientation(data)"
+            />
+            <Button
+              v-else-if="data.type === PROCESSING_FAILED"
+              icon="pi pi-replay"
+              severity="secondary"
+              size="small"
+              label="重新處理"
+              :loading="busyId === data.id"
+              @click="processAgain(data)"
+            />
+            <Button
+              v-else
+              icon="pi pi-pencil"
+              severity="secondary"
+              size="small"
+              label="處理"
+              @click="openItem(data)"
+            />
+            <Button
+              v-if="isNoticed(data)"
+              icon="pi pi-check"
+              severity="secondary"
+              size="small"
+              label="確認無誤"
+              :disabled="busyId === data.id"
+              @click="confirmFine(data)"
+            />
+          </div>
         </template>
       </Column>
     </DataTable>
@@ -148,6 +177,13 @@
       </template>
     </Dialog>
 
+    <OrientationDialog
+      v-if="orientationMounted"
+      v-model:visible="orientationVisible"
+      :item="orientationItem"
+      @done="afterHandling"
+    />
+
     <EditArchiveDialog
       v-if="editMounted"
       v-model:visible="editVisible"
@@ -168,9 +204,12 @@ import { courseService, reportService } from '../api'
 import { CATEGORY_OPTIONS } from '../constants/archive'
 import {
   MISSING_ARCHIVE,
+  ORIENTATION,
+  PROCESSING_FAILED,
   REVIEW_ITEM_TYPES,
   SITE_ISSUE,
   WRONG_ARCHIVE,
+  describeFailure,
   getReportReason,
   getReviewItemType,
 } from '../constants/report'
@@ -180,6 +219,7 @@ import { sharedArchiveLink } from '../utils/sharedArchive'
 import { formatDateTime } from '../utils/time'
 import { useMountOnce } from '../utils/useMountOnce'
 
+const OrientationDialog = defineAsyncComponent(() => import('./OrientationDialog.vue'))
 const EditArchiveDialog = defineAsyncComponent(() => import('./EditArchiveDialog.vue'))
 
 // How many items wait, for the badge on the tab
@@ -206,11 +246,15 @@ const rows = ref(10)
 // An answer to an earlier filter or page is dropped
 let requestSeq = 0
 
+const isNoticed = ({ type }) => [ORIENTATION, PROCESSING_FAILED].includes(type)
+
 const subjectOf = (item) => (item.type === SITE_ISSUE ? getReportReason(item) : item.title)
 
 function contentOf(item) {
   if (item.type === SITE_ISSUE) return item.title
   if (item.type === WRONG_ARCHIVE) return getReportReason(item)
+  if (item.type === ORIENTATION) return `${item.details.pages.length} 頁方向無法判斷`
+  if (item.type === PROCESSING_FAILED) return describeFailure(item.details)
   return item.description || '—'
 }
 
@@ -275,9 +319,11 @@ const detailRows = computed(() => {
       value: item.title,
       href: item.archive_id && sharedArchiveLink(item.course_id, item.archive_id),
     },
-    item.type !== MISSING_ARCHIVE && { label: '問題類型', value: getReportReason(item) },
+    isNoticed(item)
+      ? { label: '內容', value: contentOf(item) }
+      : item.type !== MISSING_ARCHIVE && { label: '問題類型', value: getReportReason(item) },
     item.description && { label: '說明', value: item.description },
-    { label: '回報者', value: item.reporter_name || '—' },
+    !isNoticed(item) && { label: '回報者', value: item.reporter_name || '—' },
     { label: '時間', value: formatDateTime(item.created_at) },
     item.details?.page && { label: '頁面', value: item.details.page },
     item.details?.user_agent && { label: '瀏覽器', value: item.details.user_agent },
@@ -293,23 +339,58 @@ function openItem(item) {
   dialogVisible.value = true
 }
 
-async function finish() {
-  saving.value = true
+// Sends an answer. Resolves with whether the item is handled now, by whomever.
+async function handle(send, summary = '處理完成') {
   try {
-    await reportService.handleReviewItem(opened.value.id, result.value)
-    toast.add({ severity: 'success', summary: '處理完成', life: 3000 })
+    await send()
+    toast.add({ severity: 'success', summary, life: 3000 })
   } catch (error) {
     const alreadyHandled = error?.response?.status === 409
     notifyError(toast, error, {
-      log: 'Handle report error:',
+      log: 'Handle review item error:',
       summary: '處理失敗',
-      detail: alreadyHandled ? '這筆回報已由其他管理員處理' : '發生錯誤，請稍後再試',
+      detail: alreadyHandled ? '這筆事項已由其他管理員處理' : '發生錯誤，請稍後再試',
     })
-    if (!alreadyHandled) return
-  } finally {
-    saving.value = false
+    return alreadyHandled
   }
+  return true
+}
+
+async function finish() {
+  saving.value = true
+  const handled = await handle(() => reportService.handleReviewItem(opened.value.id, result.value))
+  saving.value = false
+  if (!handled) return
   dialogVisible.value = false
+  await afterHandling()
+}
+
+// The item whose button was pressed
+const busyId = ref(null)
+
+async function handleAtOnce(item, send, summary) {
+  busyId.value = item.id
+  const handled = await handle(send, summary)
+  busyId.value = null
+  if (handled) await afterHandling()
+}
+
+const confirmFine = (item) =>
+  handleAtOnce(item, () => reportService.handleReviewItem(item.id, '確認無誤'))
+
+const processAgain = (item) =>
+  handleAtOnce(item, () => reportService.processAgain(item.id), '已排入重新處理')
+
+const orientationItem = ref(null)
+const orientationVisible = ref(false)
+const orientationMounted = useMountOnce(orientationVisible)
+
+function openOrientation(item) {
+  orientationItem.value = item
+  orientationVisible.value = true
+}
+
+async function afterHandling() {
   await load()
   // The list shows only one type, so its total is not the number that waits
   if (type.value) loadPendingCount()
