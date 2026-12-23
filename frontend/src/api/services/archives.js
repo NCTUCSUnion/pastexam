@@ -10,14 +10,19 @@ function forgetChangedCourses(response, ...courseIds) {
 }
 
 export const archiveService = {
-  async uploadArchive(formData) {
+  async uploadArchive(formData, onProgress) {
     const response = await api.post('/archives/upload', formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
+      onUploadProgress: ({ progress }) => onProgress?.(Math.round((progress ?? 0) * 100)),
     })
     forgetChangedCourses(response)
     return response
+  },
+
+  getProcessingStatus(archiveId) {
+    return api.get(`/archives/${archiveId}/processing`)
   },
 
   async getArchivePreviewUrl(courseId, archiveId) {

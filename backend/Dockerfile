@@ -9,6 +9,11 @@ ENV PYTHONUNBUFFERED=1
 ENV FORWARDED_ALLOW_IPS="*"
 
 ENV UV_LINK_MODE=copy
+
+# Reads the text of scanned exams (app/utils/pdf_processing.py)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-chi-tra \
+    && rm -rf /var/lib/apt/lists/*
 # The image is built without the dev group; keep `uv run` from syncing it back in
 # (which downloads from PyPI on every container start)
 ENV UV_NO_SYNC=1

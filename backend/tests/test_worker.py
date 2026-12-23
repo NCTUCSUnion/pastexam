@@ -1,314 +1,13 @@
-import asyncio
+import uuid
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
-from arq.worker import JobExecutionFailed
+from sqlalchemy import delete, update
 
 from app import worker
-from app.utils.crypto import encrypt_secret
-
-
-class FakeSession:
-    def __init__(self, results):
-        self._results = results
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, tb):
-        return False
-
-    async def execute(self, _query):
-        if not self._results:
-            raise AssertionError("No more results configured")
-        return self._results.pop(0)
-
-
-class FakeObject:
-    def __init__(self, data: bytes):
-        self._data = data
-        self.closed = False
-        self.released = False
-
-    def read(self):
-        return self._data
-
-    def close(self):
-        self.closed = True
-
-    def release_conn(self):
-        self.released = True
-
-
-class FakeStorage:
-    def __init__(self):
-        self.requests: list[tuple[str, str]] = []
-
-    def get_object(self, bucket_name, object_name):
-        self.requests.append((bucket_name, object_name))
-        return FakeObject(b"%PDF-1.4 fake data")
-
-
-class FakeGenAIClient:
-    def __init__(self, should_fail: bool = False):
-        self.should_fail = should_fail
-        self.uploads: list[bytes] = []
-        self.deleted: list[str] = []
-        self.last_contents = None
-
-        client = self
-
-        class Files:
-            def upload(self, *, file, config):
-                data = file.read()
-                client.uploads.append(data)
-                return SimpleNamespace(name=f"uploaded-{len(client.uploads)}")
-
-            def delete(self, *, name):
-                client.deleted.append(name)
-
-        class Models:
-            def generate_content(self, *, model, contents, config):
-                client.last_model = model
-                client.last_config = config
-                client.last_contents = contents
-                if client.should_fail:
-                    raise RuntimeError("generation failed")
-                return SimpleNamespace(text="Generated exam content")
-
-        self.files = Files()
-        self.models = Models()
-
-
-def _user_result(user):
-    return SimpleNamespace(scalar_one_or_none=lambda: user)
-
-
-def _archives_result(items):
-    return SimpleNamespace(all=lambda: items)
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_success(monkeypatch):
-    user = SimpleNamespace(gemini_api_key="API_KEY")
-    archive = SimpleNamespace(
-        id=1,
-        name="Midterm",
-        object_name="archives/1.pdf",
-        professor="Prof X",
-        academic_year=2024,
-        archive_type="final",
-        deleted_at=None,
-    )
-    course = SimpleNamespace(name="Algorithms", deleted_at=None)
-    fake_session = FakeSession(
-        [_user_result(user), _archives_result([(archive, course)])]
-    )
-
-    monkeypatch.setattr(
-        worker,
-        "AsyncSession",
-        lambda *_args, **_kwargs: fake_session,
-    )
-    monkeypatch.setattr(
-        worker,
-        "load_default_prompt_template",
-        lambda: "Prompt {professor} {course_name} "
-        "{archives_count} {archives_details}",
-    )
-
-    fake_storage = FakeStorage()
-    monkeypatch.setattr(worker, "get_storage_client", lambda: fake_storage)
-
-    fake_client = FakeGenAIClient()
-    monkeypatch.setattr(worker.genai, "Client", lambda api_key: fake_client)
-
-    result = await worker.generate_exam_content(
-        archive_ids=[1],
-        user_id=7,
-        prompt=None,
-        temperature=0.5,
-    )
-
-    assert result["success"] is True
-    # The disclaimer is a Markdown callout above the exam
-    assert result["generated_content"].startswith("> ⚠️ **注意事項 / NOTICE**")
-    assert len(result["archives_used"]) == 1
-    assert fake_client.uploads
-    assert fake_client.deleted == ["uploaded-1"]
-    assert fake_storage.requests == [
-        (worker.settings.RUSTFS_BUCKET_NAME, "archives/1.pdf")
-    ]
-    assert fake_client.last_model == worker.settings.GEMINI_MODEL
-    assert fake_client.last_config == {"temperature": 0.5}
-
-    # Without an explicit temperature the model's own default is used
-    fake_client.uploads.clear()
-    fake_client.deleted.clear()
-    fake_session._results = [_user_result(user), _archives_result([(archive, course)])]
-    await worker.generate_exam_content(archive_ids=[1], user_id=7)
-    assert fake_client.last_config is None
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_closes_the_session_before_slow_calls(
-    monkeypatch,
-):
-    user = SimpleNamespace(gemini_api_key="API_KEY")
-    archive = SimpleNamespace(
-        id=1,
-        name="Midterm",
-        object_name="archives/1.pdf",
-        professor="Prof X",
-        academic_year=2024,
-        archive_type="final",
-    )
-    course = SimpleNamespace(name="Algorithms")
-
-    class TrackedSession(FakeSession):
-        open = False
-
-        async def __aenter__(self):
-            TrackedSession.open = True
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb):
-            TrackedSession.open = False
-            return False
-
-    fake_session = TrackedSession(
-        [_user_result(user), _archives_result([(archive, course)])]
-    )
-    monkeypatch.setattr(worker, "AsyncSession", lambda *_a, **_k: fake_session)
-    monkeypatch.setattr(
-        worker,
-        "load_default_prompt_template",
-        lambda: "{professor} {course_name} {archives_count} {archives_details}",
-    )
-
-    class CheckingStorage(FakeStorage):
-        def get_object(self, bucket_name, object_name):
-            # An open session here keeps a transaction idle for the whole job
-            assert not TrackedSession.open
-            return super().get_object(bucket_name, object_name)
-
-    monkeypatch.setattr(worker, "get_storage_client", lambda: CheckingStorage())
-
-    fake_client = FakeGenAIClient()
-    original_generate = fake_client.models.generate_content
-
-    def checking_generate(**kwargs):
-        assert not TrackedSession.open
-        return original_generate(**kwargs)
-
-    fake_client.models.generate_content = checking_generate
-    monkeypatch.setattr(worker.genai, "Client", lambda api_key: fake_client)
-
-    result = await worker.generate_exam_content(archive_ids=[1], user_id=7)
-
-    assert result["success"] is True
-    assert result["archives_used"][0]["course"] == "Algorithms"
-    assert result["archives_used"][0]["archive_type"] == "final"
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_missing_user(monkeypatch):
-    fake_session = FakeSession([_user_result(None)])
-    monkeypatch.setattr(
-        worker,
-        "AsyncSession",
-        lambda *_args, **_kwargs: fake_session,
-    )
-
-    with pytest.raises(ValueError, match="API key not found"):
-        await worker.generate_exam_content(
-            archive_ids=[1],
-            user_id=99,
-            prompt=None,
-            temperature=0.7,
-        )
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_missing_archives(monkeypatch):
-    user = SimpleNamespace(gemini_api_key="KEY")
-    fake_session = FakeSession([_user_result(user), _archives_result([])])
-    monkeypatch.setattr(
-        worker,
-        "AsyncSession",
-        lambda *_args, **_kwargs: fake_session,
-    )
-
-    with pytest.raises(ValueError, match="Archives not found"):
-        await worker.generate_exam_content(
-            archive_ids=[1],
-            user_id=8,
-            prompt=None,
-            temperature=0.7,
-        )
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_cleans_up_on_failure(monkeypatch):
-    user = SimpleNamespace(gemini_api_key="KEY")
-    archive = SimpleNamespace(
-        id=1,
-        name="Midterm",
-        object_name="archives/1.pdf",
-        professor="Prof",
-        academic_year=2024,
-        archive_type="final",
-        deleted_at=None,
-    )
-    course = SimpleNamespace(name="Algorithms", deleted_at=None)
-    fake_session = FakeSession(
-        [_user_result(user), _archives_result([(archive, course)])]
-    )
-    monkeypatch.setattr(
-        worker,
-        "AsyncSession",
-        lambda *_args, **_kwargs: fake_session,
-    )
-    monkeypatch.setattr(
-        worker,
-        "load_default_prompt_template",
-        lambda: "Prompt {professor}",
-    )
-    monkeypatch.setattr(worker, "get_storage_client", FakeStorage)
-
-    failing_client = FakeGenAIClient(should_fail=True)
-    monkeypatch.setattr(worker.genai, "Client", lambda api_key: failing_client)
-
-    with pytest.raises(RuntimeError, match="generation failed"):
-        await worker.generate_exam_content(
-            archive_ids=[1],
-            user_id=1,
-            prompt=None,
-            temperature=1.0,
-        )
-
-    assert failing_client.deleted == ["uploaded-1"]
-
-
-@pytest.mark.asyncio
-async def test_generate_ai_exam_task_calls_generate(monkeypatch):
-    called = {}
-
-    async def fake_generate(**kwargs):
-        called["kwargs"] = kwargs
-        return {"success": True}
-
-    monkeypatch.setattr(worker, "generate_exam_content", fake_generate)
-
-    result = await worker.generate_ai_exam_task(
-        None,
-        {"archive_ids": [1, 2], "user_id": 3, "temperature": 0.9},
-    )
-
-    assert result == {"success": True}
-    assert called["kwargs"]["archive_ids"] == [1, 2]
-    assert called["kwargs"]["user_id"] == 3
-    assert called["kwargs"]["temperature"] == 0.9
+from app.models.models import Archive, ArchiveType, Course
 
 
 @pytest.mark.asyncio
@@ -329,104 +28,137 @@ async def test_get_redis_pool_is_reused_within_an_event_loop():
     assert await first.ping()
 
 
-async def test_generate_exam_content_decrypts_the_stored_key(monkeypatch):
-    user = SimpleNamespace(gemini_api_key=encrypt_secret("REAL_KEY"))
-    archive = SimpleNamespace(
-        id=1,
-        name="Midterm",
-        object_name="archives/1.pdf",
-        professor="Prof X",
-        academic_year=2024,
-        archive_type="final",
-        deleted_at=None,
-    )
-    course = SimpleNamespace(name="Algorithms", deleted_at=None)
-    fake_session = FakeSession(
-        [_user_result(user), _archives_result([(archive, course)])]
-    )
-    monkeypatch.setattr(worker, "AsyncSession", lambda *_a, **_k: fake_session)
-    monkeypatch.setattr(worker, "get_storage_client", lambda: FakeStorage())
+class FakeObject:
+    def __init__(self, data: bytes):
+        self._data = data
 
-    used_keys = []
-    fake_client = FakeGenAIClient()
+    def read(self):
+        return self._data
 
-    def make_client(api_key):
-        used_keys.append(api_key)
-        return fake_client
+    def close(self):
+        pass
 
-    monkeypatch.setattr(worker.genai, "Client", make_client)
-
-    await worker.generate_exam_content(archive_ids=[1], user_id=7)
-
-    assert used_keys == ["REAL_KEY"]
+    def release_conn(self):
+        pass
 
 
-class RecordingStreamRedis:
-    def __init__(self):
-        self.events = []
+class ProcessingStorage:
+    def __init__(self, objects):
+        self.objects = objects
 
-    async def xadd(self, name, fields):
-        self.events.append(fields)
+    def get_object(self, bucket_name, object_name):
+        return FakeObject(self.objects[object_name])
 
-    async def expire(self, name, seconds):
-        return None
+    def put_object(self, *, bucket_name, object_name, data, length, content_type):
+        self.objects[object_name] = data.read(length)
+
+    def remove_object(self, *, bucket_name, object_name):
+        del self.objects[object_name]
+
+
+@pytest.fixture
+async def uploaded(session_maker, make_user, monkeypatch):
+    """An uploaded archive that waits for the worker, and what storage holds."""
+    monkeypatch.setattr(worker, "engine", session_maker.kw["bind"])
+    user = await make_user()
+    name = f"archives/1/{uuid.uuid4()}.pdf"
+    storage = ProcessingStorage({name: b"original"})
+    monkeypatch.setattr(worker, "get_storage_client", lambda: storage)
+    monkeypatch.setattr(worker, "check_pdf", AsyncMock(return_value="safe"))
+    async with session_maker() as session:
+        # Anything left waiting by other tests would come first
+        await session.execute(
+            update(Archive)
+            .where(Archive.processed_at.is_(None))
+            .values(processed_at=datetime.now(UTC))
+        )
+        course = Course(name=f"Worker {uuid.uuid4().hex[:8]}", category="general")
+        session.add(course)
+        await session.flush()
+        archive = Archive(
+            name="final",
+            academic_year=2024,
+            archive_type=ArchiveType.FINAL,
+            professor="Prof",
+            object_name=name,
+            course_id=course.id,
+            uploader_id=user.id,
+        )
+        session.add(archive)
+        await session.commit()
+        ids = archive.id, course.id
+    yield SimpleNamespace(id=ids[0], name=name, storage=storage)
+    async with session_maker() as session:
+        await session.execute(delete(Archive).where(Archive.id == ids[0]))
+        await session.execute(delete(Course).where(Course.id == ids[1]))
+        await session.commit()
+
+
+async def _stored(session_maker, archive_id):
+    async with session_maker() as session:
+        return await session.get(Archive, archive_id)
 
 
 @pytest.mark.asyncio
-async def test_generate_ai_exam_task_reports_interruptions(monkeypatch):
-    async def cancelled(**kwargs):
-        # ARQ cancels the job coroutine when job_timeout is reached
-        raise asyncio.CancelledError
+async def test_processing_replaces_the_file(uploaded, session_maker, monkeypatch):
+    monkeypatch.setattr(worker, "_improve", AsyncMock(return_value=b"smaller"))
+    redis = AsyncMock()
 
-    monkeypatch.setattr(worker, "generate_exam_content", cancelled)
-    redis = RecordingStreamRedis()
+    await worker.process_archive_task({"redis": redis})
 
-    with pytest.raises(asyncio.CancelledError):
-        await worker.generate_ai_exam_task(
-            {"redis": redis, "job_id": "job-1"},
-            {"archive_ids": [1], "user_id": 1},
-        )
-
-    assert [e["status"] for e in redis.events] == ["in_progress", "failed"]
-    assert redis.events[-1]["error"] == "interrupted"
-
-
-def test_classify_generation_error():
-    from google.genai import errors as genai_errors
-
-    def client_error(code, message):
-        return genai_errors.ClientError(code, {"error": {"message": message}})
-
-    classify = worker.classify_generation_error
-    assert classify(asyncio.CancelledError()) == "interrupted"
-    assert classify(TimeoutError()) == "timeout"
-    assert classify(JobExecutionFailed("max 1 retries exceeded")) == "interrupted"
-    assert classify(worker.EmptyGenerationError()) == "empty_response"
-    assert (
-        classify(ValueError("User API key not found. Please configure it"))
-        == "api_key_missing"
-    )
-    assert classify(client_error(429, "Resource exhausted")) == "quota_exceeded"
-    assert classify(client_error(400, "API key not valid.")) == "api_key_invalid"
-    assert classify(client_error(403, "Permission denied")) == "api_key_invalid"
-    assert classify(RuntimeError("boom")) == "failed"
+    archive = await _stored(session_maker, uploaded.id)
+    assert archive.processed_at is not None
+    assert archive.object_name != uploaded.name
+    assert uploaded.storage.objects[archive.object_name] == b"smaller"
+    # Links to the old file work for up to two hours, so it is deleted later
+    assert uploaded.name in uploaded.storage.objects
+    removal = redis.enqueue_job.await_args_list[0]
+    assert removal.args == ("remove_object_task", uploaded.name)
+    assert removal.kwargs["_defer_by"] > timedelta(hours=2)
+    # Then looks for the next file
+    assert redis.enqueue_job.await_args_list[1].args == ("process_archive_task",)
 
 
-def test_classify_generation_error_after_result_round_trip():
-    import pickle
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", ["unsafe", "unreadable"])
+async def test_a_worse_result_is_not_used(
+    uploaded, session_maker, monkeypatch, verdict
+):
+    monkeypatch.setattr(worker, "_improve", AsyncMock(return_value=b"broken"))
+    monkeypatch.setattr(worker, "check_pdf", AsyncMock(return_value=verdict))
 
-    from google.genai import errors as genai_errors
+    await worker.process_archive_task({"redis": AsyncMock()})
 
-    # ARQ stores a failed job's exception pickled; it comes back as APIError
-    stored = pickle.loads(
-        pickle.dumps(
-            genai_errors.ClientError(429, {"error": {"message": "Resource exhausted"}})
-        )
-    )
-    assert worker.classify_generation_error(stored) == "quota_exceeded"
+    archive = await _stored(session_maker, uploaded.id)
+    assert archive.processed_at is not None
+    assert archive.object_name == uploaded.name
+    assert uploaded.storage.objects == {uploaded.name: b"original"}
 
 
-def test_interrupted_jobs_are_not_retried():
-    assert worker.WorkerSettings.retry_jobs is False
-    assert worker.WorkerSettings.max_tries == 1
-    assert 0 < worker.WorkerSettings.job_completion_wait
+@pytest.mark.asyncio
+async def test_a_file_that_keeps_failing_is_left_alone(
+    uploaded, session_maker, monkeypatch
+):
+    improve = AsyncMock(side_effect=RuntimeError("crash"))
+    monkeypatch.setattr(worker, "_improve", improve)
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            await worker.process_archive_task({"redis": AsyncMock()})
+        assert (await _stored(session_maker, uploaded.id)).processed_at is None
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    archive = await _stored(session_maker, uploaded.id)
+    assert improve.await_count == 2
+    assert archive.processed_at is not None
+    assert archive.object_name == uploaded.name
+
+
+@pytest.mark.asyncio
+async def test_removing_a_file_checks_that_it_is_unused(uploaded):
+    uploaded.storage.objects["archives/1/old.pdf"] = b"old"
+
+    await worker.remove_object_task({}, uploaded.name)
+    await worker.remove_object_task({}, "archives/1/old.pdf")
+
+    assert uploaded.storage.objects == {uploaded.name: b"original"}

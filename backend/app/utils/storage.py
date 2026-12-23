@@ -51,6 +51,10 @@ def object_exists(object_name: str) -> bool:
     return True
 
 
+def get_object_size(object_name: str) -> int:
+    return _get_client().stat_object(settings.RUSTFS_BUCKET_NAME, object_name).size
+
+
 def _attachment(file_name: str) -> str:
     # The plain name is only for clients without RFC 6266 support
     return (

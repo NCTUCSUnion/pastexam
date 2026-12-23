@@ -11,17 +11,22 @@ dependencies = [
     "bcrypt>=5.0.0",
     "cryptography>=50.0.0",
     "fastapi[standard]>=0.141.1",
-    "google-genai>=2.16.0",
     "greenlet>=3.5.4",
     "httpx>=0.28.1",
     "itsdangerous>=2.2.0",
     "minio>=7.2.15",
+    "numpy>=2.0.0",
+    "ocrmypdf>=17.15.1",
+    "onnxruntime>=1.20.0",
     "pikepdf>=10.18.5",
+    "pillow>=13.0.0",
     "psycopg2-binary>=2.9.12",
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.15.1",
+    "pypdfium2>=5.16.0",
     "python-multipart>=0.0.32",
     "pyyaml>=6.0.2",
+    "rapid-orientation>=0.0.11",
     "redis[hiredis]>=8.1.0",
     "sqlmodel>=0.0.39",
     "uvicorn[standard]>=0.52.1",
@@ -38,3 +43,7 @@ dev = [
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["fastapi.Depends", "fastapi.Form"]
+
+[tool.uv]
+# rapid-orientation is only here for its model file; its own code needs OpenCV, ours does not
+override-dependencies = ["opencv-python; sys_platform == 'never'"]

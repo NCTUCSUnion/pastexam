@@ -94,6 +94,11 @@ class Archive(SQLModel, table=True):
     download_count: int = Field(default=0)
 
     object_name: str
+    # When the worker finished compressing the file and reading its text; empty while
+    # that is still to be done
+    processed_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
 
     uploader_id: int | None = Field(default=None, foreign_key="users.id")
     uploader: Optional["User"] = Relationship(back_populates="archives")
