@@ -160,6 +160,7 @@
 </template>
 
 <script setup>
+import { useToast } from 'primevue/usetoast'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { discussionService, userService } from '../api'
 import { getCurrentUser } from '../utils/auth'
@@ -207,7 +208,7 @@ const connected = ref(false)
 const connecting = ref(false)
 const draft = ref('')
 
-const toast = inject('toast', null)
+const toast = useToast()
 const confirm = inject('confirm', null)
 
 let socket = null
@@ -248,7 +249,7 @@ const messageLengthLabel = computed(() => {
 
 const messageLengthColor = computed(() => {
   const len = (draft.value || '').length
-  return len > MESSAGE_MAX_LENGTH ? 'var(--red-500)' : 'var(--text-secondary)'
+  return len > MESSAGE_MAX_LENGTH ? 'var(--p-red-500)' : 'var(--text-secondary)'
 })
 
 function isExpanded(messageId) {
@@ -312,7 +313,7 @@ function scheduleReconnect() {
   if (!currentUser.value) return
   if (reconnectTimer) return
   if (reconnectAttempts.value >= WS_RECONNECT_MAX_ATTEMPTS) {
-    toast?.add?.({
+    toast.add({
       severity: 'warn',
       summary: '連線中斷',
       detail: '討論區已斷線，請重新整理後再試',
@@ -418,7 +419,7 @@ async function connect({ renew = false } = {}) {
           draft.value = pendingContent
         }
         pendingContent = null
-        toast?.add?.({
+        toast.add({
           severity: 'error',
           summary: '送出失敗',
           detail: data.detail || '無法送出訊息，請稍後再試',
@@ -530,7 +531,7 @@ async function deleteMessage(msg) {
     messages.value = messages.value.filter((m) => m.id !== msg.id)
   } catch (error) {
     console.error('Delete message error:', error)
-    toast?.add?.({
+    toast.add({
       severity: 'error',
       summary: '刪除失敗',
       detail: '無法刪除訊息，請稍後再試',
@@ -603,7 +604,7 @@ async function saveNickname() {
       length: nextNickname.length,
     })
 
-    toast?.add?.({
+    toast.add({
       severity: 'success',
       summary: '儲存成功',
       detail: '討論區設定已儲存',
@@ -613,7 +614,7 @@ async function saveNickname() {
   } catch (error) {
     console.error('Update nickname error:', error)
     const detail = error?.response?.data?.detail
-    toast?.add?.({
+    toast.add({
       severity: 'error',
       summary: '更新失敗',
       detail: typeof detail === 'string' && detail.trim() ? detail : '無法更新暱稱，請稍後再試',

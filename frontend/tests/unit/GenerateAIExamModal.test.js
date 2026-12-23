@@ -64,13 +64,33 @@ const aiExamServiceMock = vi.hoisted(() => ({
   clearApiKey: vi.fn(),
 }))
 
-const courseServiceMock = vi.hoisted(() => ({
-  getCourseArchives: vi.fn(),
-}))
+const courseServiceMock = vi.hoisted(() => {
+  // Lists received during a test, reused like the service reuses a recent list
+  const recent = new Map()
+  const service = {
+    getCourseArchives: vi.fn(),
+    getRecentCourseArchives: vi.fn(async (courseId) => {
+      if (!recent.has(courseId)) {
+        recent.set(courseId, (await service.getCourseArchives(courseId)).data)
+      }
+      return recent.get(courseId)
+    }),
+    getCourseProfessors: vi.fn(async (courseId) => {
+      const archives = await service.getRecentCourseArchives(courseId)
+      return [...new Set(archives.map((archive) => archive.professor).filter(Boolean))].sort()
+    }),
+    forgetRecent: () => recent.clear(),
+  }
+  return service
+})
 
 const archiveServiceMock = vi.hoisted(() => ({
   getArchivePreviewUrl: vi.fn(),
   getArchiveDownloadUrl: vi.fn(),
+}))
+
+vi.mock('primevue/usetoast', () => ({
+  useToast: () => ({ add: toastAddMock }),
 }))
 
 vi.mock('@/api', () => ({
@@ -144,6 +164,7 @@ function mountModal(props = {}) {
 
 describe('GenerateAIExamModal', () => {
   beforeEach(() => {
+    courseServiceMock.forgetRecent()
     vi.useFakeTimers()
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     unauthorizedHandlers.length = 0
@@ -430,6 +451,7 @@ describe('GenerateAIExamModal', () => {
     expect(vm.availableProfessors).toEqual(['Prof. Physics'])
 
     // A course answer that lands after the category changed is dropped too
+    courseServiceMock.forgetRecent()
     let resolveLate
     courseServiceMock.getCourseArchives.mockImplementationOnce(
       () => new Promise((resolve) => (resolveLate = resolve))
@@ -451,9 +473,12 @@ describe('GenerateAIExamModal', () => {
 
     expect(vm.renderedExam).toBe('')
     vm.result = { generated_content: '# Title\n\n$x^2$' }
-    await flushPromises()
-    await vi.dynamicImportSettled()
-    expect(vm.renderedExam).toContain('<h1>Title</h1>')
+    // The renderer (marked, KaTeX, DOMPurify) loads on first use; the first load in a
+    // worker can take a while, and the module is stored only after the import settles,
+    // so wait for the rendered exam itself rather than for the import
+    await vi.waitFor(() => expect(vm.renderedExam).toContain('<h1>Title</h1>'), {
+      timeout: 10000,
+    })
     expect(vm.renderedExam).toContain('katex')
     wrapper.unmount()
   })
@@ -469,6 +494,8 @@ describe('GenerateAIExamModal', () => {
     vm.form.category = 'freshman'
     vm.form.course_name = 'Calculus I'
 
+    // Each step below answers with a new list, not one received moments ago
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockRejectedValueOnce(new Error('prof fetch failed'))
     await vm.onCourseChange()
     await flushPromises()
@@ -479,6 +506,7 @@ describe('GenerateAIExamModal', () => {
     toastAddMock.mockClear()
     vm.form.course_name = 'Calculus I'
     isUnauthorizedErrorMock.mockReturnValueOnce(true)
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockRejectedValueOnce(new Error('unauthorized'))
     await vm.onCourseChange()
     await flushPromises()
@@ -486,6 +514,7 @@ describe('GenerateAIExamModal', () => {
 
     toastAddMock.mockClear()
     vm.form.professor = 'Prof. Lin'
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockResolvedValueOnce({ data: [] })
     await vm.goToArchiveSelection()
     await flushPromises()
@@ -495,6 +524,7 @@ describe('GenerateAIExamModal', () => {
 
     toastAddMock.mockClear()
     vm.form.professor = 'Prof. Lin'
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockResolvedValueOnce({
       data: [
         { id: 'quiz-only', archive_type: 'quiz', professor: 'Prof. Lin', academic_year: '2020' },
@@ -508,6 +538,7 @@ describe('GenerateAIExamModal', () => {
 
     toastAddMock.mockClear()
     vm.form.professor = 'Prof. Lin'
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockResolvedValueOnce({
       data: [
         {
@@ -526,6 +557,7 @@ describe('GenerateAIExamModal', () => {
     toastAddMock.mockClear()
     vm.form.professor = 'Prof. Lin'
     isUnauthorizedErrorMock.mockReturnValueOnce(true)
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockRejectedValueOnce(new Error('unauthorized archive'))
     await vm.goToArchiveSelection()
     await flushPromises()
@@ -533,6 +565,7 @@ describe('GenerateAIExamModal', () => {
 
     toastAddMock.mockClear()
     isUnauthorizedErrorMock.mockReturnValueOnce(false)
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockRejectedValueOnce(new Error('archive failure'))
     await vm.goToArchiveSelection()
     await flushPromises()

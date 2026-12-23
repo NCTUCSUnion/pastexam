@@ -43,6 +43,8 @@ describe('API service wrappers', () => {
   })
 
   it('courseService proxies to API client', () => {
+    courseService.clearCache()
+    getMock.mockResolvedValue({ data: {} })
     courseService.listCourses()
     expect(getMock).toHaveBeenCalledWith('/courses')
 
@@ -256,8 +258,9 @@ describe('API service wrappers', () => {
     globalThis.WebSocket = originalWebSocket
   })
 
-  it('user service proxies and keeps the profile per login', async () => {
-    sessionStorage.setItem('auth-token', 'token-a')
+  it('user service proxies and keeps the profile per user', async () => {
+    const tokenFor = (uid, iat) => `h.${btoa(JSON.stringify({ uid, iat })).replace(/=+$/, '')}.s`
+    sessionStorage.setItem('auth-token', tokenFor(1, 1))
     getMock.mockResolvedValue({ data: { name: 'me' } })
     patchMock.mockResolvedValue({ data: { nickname: 'Nick' } })
 
@@ -266,8 +269,13 @@ describe('API service wrappers', () => {
     await userService.getMe()
     expect(getMock).toHaveBeenCalledTimes(1)
 
-    // Another login asks again
-    sessionStorage.setItem('auth-token', 'token-b')
+    // A refreshed token for the same user keeps it
+    sessionStorage.setItem('auth-token', tokenFor(1, 2))
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(1)
+
+    // Another user asks again
+    sessionStorage.setItem('auth-token', tokenFor(2, 1))
     await userService.getMe()
     expect(getMock).toHaveBeenCalledTimes(2)
 
@@ -278,11 +286,16 @@ describe('API service wrappers', () => {
     expect(getMock).toHaveBeenCalledTimes(3)
 
     // A failed request is not kept
-    sessionStorage.setItem('auth-token', 'token-c')
+    sessionStorage.setItem('auth-token', tokenFor(3, 1))
     getMock.mockRejectedValueOnce(new Error('offline'))
     await expect(userService.getMe()).rejects.toThrow('offline')
     await userService.getMe()
     expect(getMock).toHaveBeenCalledTimes(5)
+
+    // Login and logout drop it
+    userService.forgetMe()
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(6)
     sessionStorage.clear()
   })
 

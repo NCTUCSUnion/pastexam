@@ -14,6 +14,8 @@ const getCurrentUserMock = vi.hoisted(() =>
 )
 const isAuthenticatedMock = vi.hoisted(() => vi.fn(() => true))
 
+// Nothing cached unless a test says otherwise
+const peekCourseArchivesMock = vi.hoisted(() => vi.fn(() => null))
 const listCoursesMock = vi.hoisted(() => vi.fn())
 const getCourseArchivesMock = vi.hoisted(() => vi.fn())
 const getArchiveDownloadUrlMock = vi.hoisted(() => vi.fn())
@@ -78,6 +80,8 @@ vi.mock('@/api', () => ({
   courseService: {
     listCourses: listCoursesMock,
     getCourseArchives: getCourseArchivesMock,
+    peekCourseArchives: peekCourseArchivesMock,
+    forgetCourses: vi.fn(),
   },
   archiveService: {
     getArchiveDownloadUrl: getArchiveDownloadUrlMock,
@@ -172,6 +176,8 @@ describe('ArchiveView', () => {
     isUnauthorizedErrorMock.mockReturnValue(false)
     listCoursesMock.mockResolvedValue({ data: sampleCourses })
     getCourseArchivesMock.mockReset()
+    peekCourseArchivesMock.mockReset()
+    peekCourseArchivesMock.mockReturnValue(null)
     getCourseArchivesMock
       .mockResolvedValueOnce({ data: baseArchives })
       .mockResolvedValueOnce({ data: updatedArchives })
@@ -487,6 +493,56 @@ describe('ArchiveView', () => {
     await flushPromises()
     expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(2)
     expect(vm.selectedArchive.previewUrl).toBe('https://example.com/preview.pdf')
+    clock.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('shows the last list received for a course at once and replaces it when the new one arrives', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+
+    // Received 40 minutes ago
+    const receivedAt = now - 40 * 60 * 1000
+    peekCourseArchivesMock.mockReturnValue({
+      data: [{ ...baseArchives[0], preview_url: 'https://files/cached-a1.pdf' }],
+      receivedAt,
+    })
+    let resolveList
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveList = resolve))
+    )
+    vm.filterBySubject({ id: 'c1', label: 'Calculus I' })
+    await flushPromises()
+
+    expect(peekCourseArchivesMock).toHaveBeenCalledWith('c1')
+    expect(vm.loading).toBe(false)
+    expect(vm.archives.map((item) => item.id)).toEqual([baseArchives[0].id])
+    // Its links age from when the server sent them, not from now
+    expect(vm.archives[0].listPreviewAt).toBe(receivedAt)
+    clock.mockReturnValue(now + 10 * 60 * 1000 + 1)
+    expect(vm.freshListPreviewUrl(vm.archives[0])).toBe('')
+    clock.mockReturnValue(now)
+
+    const answeredAt = now - 1000
+    resolveList({
+      data: baseArchives.map((archive) => ({ ...archive, preview_url: 'https://files/new.pdf' })),
+      receivedAt: answeredAt,
+    })
+    await flushPromises()
+    expect(vm.archives.length).toBe(baseArchives.length)
+    expect(vm.archives[0].listPreviewAt).toBe(answeredAt)
     clock.mockRestore()
     wrapper.unmount()
   })

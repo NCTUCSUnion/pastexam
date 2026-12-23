@@ -309,10 +309,10 @@ defineOptions({
 
 import { ref, computed, onMounted, watch, inject, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { courseService, archiveService } from '../api'
+import { professorsOf } from '../utils/professors'
 import { useMountOnce } from '../utils/useMountOnce'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
 import { notifyError } from '../utils/notifyError'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { setIssueContextProvider } from '../utils/issueContext'
@@ -591,12 +591,16 @@ const groupedArchives = computed(() => {
   return Object.values(groups).sort((a, b) => b.year - a.year)
 })
 
+// Always take the new list: a rename keeps the count the same but must still show
+function showCourseMenu(response) {
+  coursesList.value = response.data
+}
+
 async function fetchCourses() {
   try {
     loading.value = true
-    const response = await courseService.listCourses()
-    // Always take the new list: a rename keeps the count the same but must still show
-    coursesList.value = response.data
+    // An old menu in memory shows at once; a newer one replaces it when it arrives
+    showCourseMenu(await courseService.listCourses({ onRefresh: showCourseMenu }))
   } catch (error) {
     notifyError(toast, error, {
       log: 'Error fetching courses:',
@@ -607,6 +611,12 @@ async function fetchCourses() {
     loading.value = false
   }
 }
+
+// The upload dialog offers the menu's courses: bring an old menu up to date when it opens
+watch(showUploadDialog, (open) => {
+  if (!open) return
+  courseService.listCourses({ onRefresh: showCourseMenu }).catch(() => {})
+})
 
 function filterBySubject(course) {
   trackEvent(EVENTS.SELECT_COURSE, {
@@ -646,7 +656,8 @@ function clearArchives() {
   archiveTypes.value = []
 }
 
-function toListArchive(archive) {
+// `receivedAt`: when the server sent the list, which is when its preview links start to age
+function toListArchive(archive, receivedAt = Date.now()) {
   return {
     id: archive.id,
     year: archive.academic_year,
@@ -659,7 +670,7 @@ function toListArchive(archive) {
     downloadCount: archive.download_count,
     // Signed for at least an hour; used for the preview while still fresh
     listPreviewUrl: archive.preview_url || '',
-    listPreviewAt: Date.now(),
+    listPreviewAt: receivedAt,
   }
 }
 
@@ -678,12 +689,10 @@ function setArchives(list) {
   archives.value = list
 
   const uniqueYears = new Set()
-  const uniqueProfessors = new Set()
   const uniqueTypes = new Set()
 
   list.forEach((archive) => {
     if (archive.year) uniqueYears.add(archive.year.toString())
-    if (archive.professor) uniqueProfessors.add(archive.professor)
     if (archive.type) uniqueTypes.add(archive.type)
   })
 
@@ -694,12 +703,10 @@ function setArchives(list) {
       code: year,
     }))
 
-  professors.value = Array.from(uniqueProfessors)
-    .sort()
-    .map((professor) => ({
-      name: professor,
-      code: professor,
-    }))
+  professors.value = professorsOf(list).map((professor) => ({
+    name: professor,
+    code: professor,
+  }))
 
   archiveTypes.value = Array.from(uniqueTypes)
     .sort()
@@ -714,12 +721,19 @@ async function fetchArchives(pendingRequest = null) {
   const requestId = ++archivesRequestSeq
   archivesInFlight = true
   const courseId = selectedCourse.value
+  // The last list this user received for the course shows at once; the newer one
+  // replaces it when it arrives
+  const cached = courseService.peekCourseArchives(courseId)
+  if (cached) {
+    archivesCourseId = courseId
+    setArchives(cached.data.map((archive) => toListArchive(archive, cached.receivedAt)))
+  }
   try {
-    loading.value = true
+    loading.value = !cached
     const response = await (pendingRequest ?? courseService.getCourseArchives(courseId))
     if (requestId !== archivesRequestSeq) return
     archivesCourseId = courseId
-    setArchives(response.data.map(toListArchive))
+    setArchives(response.data.map((archive) => toListArchive(archive, response.receivedAt)))
   } catch (error) {
     if (requestId !== archivesRequestSeq) return
     // Never leave another course's archives under this course's title
@@ -896,17 +910,12 @@ async function previewArchive(archive, { useListUrl = true } = {}) {
 
     if (useListUrl) trackPreview(archive)
   } catch (error) {
-    console.error('Preview error:', error)
     if (selectedArchive.value?.id !== archive.id) return
     previewError.value = true
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Preview error:',
       summary: '預覽失敗',
       detail: '無法取得預覽連結',
-      life: 3000,
     })
   } finally {
     // An older request finishing must not hide the spinner of the current one
@@ -1037,6 +1046,8 @@ const openEditDialog = (archive) => {
 function addCourseToList(course) {
   const list = coursesList.value[course.category] || []
   if (list.some((item) => item.id === course.id)) return
+  // The menu kept in memory lacks it too
+  courseService.forgetCourses()
   coursesList.value = {
     ...coursesList.value,
     [course.category]: [...list, { id: course.id, name: course.name }],

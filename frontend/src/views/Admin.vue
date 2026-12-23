@@ -857,25 +857,48 @@ const filteredNotifications = computed(() => {
   })
 })
 
-const loadCourses = async () => {
-  coursesLoading.value = true
+// Kept rows are refreshed quietly once they are older than this
+const LIST_MAX_AGE_MS = 60 * 1000
+// Bumped by every change made here, so a list asked for before it does not undo it
+const listGenerations = { courses: 0, notifications: 0 }
+
+// Changes the list from a saved item without loading it again
+const changeCourses = (update) => {
+  listGenerations.courses += 1
+  courses.value = update(courses.value)
+}
+
+const changeNotifications = (update) => {
+  listGenerations.notifications += 1
+  notifications.value = update(notifications.value)
+}
+
+// `quiet`: a refresh of rows already shown, without the loading state or an error toast
+const loadCourses = async ({ quiet = false } = {}) => {
+  const generation = listGenerations.courses
+  if (!quiet) coursesLoading.value = true
   try {
     const response = await getCourses()
+    if (generation !== listGenerations.courses) return false
     courses.value = response.data
+    return true
   } catch (error) {
-    notifyError(toast, error, { log: '載入課程失敗:', summary: '錯誤', detail: '載入課程失敗' })
+    if (quiet) console.error('重新整理課程失敗:', error)
+    else
+      notifyError(toast, error, { log: '載入課程失敗:', summary: '錯誤', detail: '載入課程失敗' })
+    return false
   } finally {
-    coursesLoading.value = false
+    if (!quiet) coursesLoading.value = false
   }
 }
 
 const toUserSortParam = (meta) =>
   (meta || []).map(({ field, order }) => (order === -1 ? `-${field}` : field)).join(',')
 
-const loadUsers = async () => {
+const loadUsers = async ({ quiet = false } = {}) => {
   // Ignore responses that arrive after a newer request was made
   const requestId = ++userRequestSeq
-  usersLoading.value = true
+  if (!quiet) usersLoading.value = true
   try {
     const params = {
       page: Math.floor(userFirst.value / userRows.value) + 1,
@@ -892,8 +915,16 @@ const loadUsers = async () => {
     if (requestId !== userRequestSeq) return
     users.value = response.data.items
     usersTotal.value = response.data.total
+    return true
   } catch (error) {
-    notifyError(toast, error, { log: '載入使用者失敗:', summary: '錯誤', detail: '載入使用者失敗' })
+    if (quiet) console.error('重新整理使用者失敗:', error)
+    else
+      notifyError(toast, error, {
+        log: '載入使用者失敗:',
+        summary: '錯誤',
+        detail: '載入使用者失敗',
+      })
+    return false
   } finally {
     if (requestId === userRequestSeq) usersLoading.value = false
   }
@@ -925,15 +956,21 @@ watch([filterUserType, filterAccountType, filterUserStatus], reloadUsersFromFirs
 
 onBeforeUnmount(() => clearTimeout(userSearchTimer))
 
-const loadNotifications = async () => {
-  notificationsLoading.value = true
+const loadNotifications = async ({ quiet = false } = {}) => {
+  const generation = listGenerations.notifications
+  if (!quiet) notificationsLoading.value = true
   try {
     const { data } = await notificationService.getAllAdmin()
+    if (generation !== listGenerations.notifications) return false
     notifications.value = Array.isArray(data) ? data : []
+    return true
   } catch (error) {
-    notifyError(toast, error, { log: '載入公告失敗:', summary: '錯誤', detail: '載入公告失敗' })
+    if (quiet) console.error('重新整理公告失敗:', error)
+    else
+      notifyError(toast, error, { log: '載入公告失敗:', summary: '錯誤', detail: '載入公告失敗' })
+    return false
   } finally {
-    notificationsLoading.value = false
+    if (!quiet) notificationsLoading.value = false
   }
 }
 
@@ -990,7 +1027,8 @@ const saveCourse = async () => {
   saveLoading.value = true
   try {
     if (editingCourse.value) {
-      await updateCourse(editingCourse.value.id, courseForm.value)
+      const { data } = await updateCourse(editingCourse.value.id, courseForm.value)
+      changeCourses((list) => list.map((course) => (course.id === data.id ? data : course)))
       trackEvent(EVENTS.UPDATE_COURSE, {
         action: 'submit',
         courseName: courseForm.value.name,
@@ -1003,7 +1041,8 @@ const saveCourse = async () => {
         life: 3000,
       })
     } else {
-      await createCourse(courseForm.value)
+      const { data } = await createCourse(courseForm.value)
+      changeCourses((list) => [...list, data])
       trackEvent(EVENTS.CREATE_COURSE, {
         action: 'submit',
         courseName: courseForm.value.name,
@@ -1017,7 +1056,6 @@ const saveCourse = async () => {
       })
     }
     closeCourseDialog()
-    await loadCourses()
   } catch (error) {
     notifyError(toast, error, {
       log: '儲存課程失敗:',
@@ -1059,7 +1097,7 @@ const deleteCourseAction = async (course) => {
           : '課程刪除成功',
       life: 3000,
     })
-    await loadCourses()
+    changeCourses((list) => list.filter((item) => item.id !== course.id))
   } catch (error) {
     notifyError(toast, error, { log: '刪除課程失敗:', summary: '錯誤', detail: '課程刪除失敗' })
   }
@@ -1303,7 +1341,9 @@ const saveNotification = async () => {
 
   try {
     if (editingNotification.value) {
-      await notificationService.update(editingNotification.value.id, payload)
+      const { data } = await notificationService.update(editingNotification.value.id, payload)
+      // Newest change first, as the server lists them
+      changeNotifications((list) => [data, ...list.filter((item) => item.id !== data.id)])
       trackEvent(EVENTS.UPDATE_NOTIFICATION, {
         action: 'submit',
         notificationId: editingNotification.value.id,
@@ -1315,7 +1355,8 @@ const saveNotification = async () => {
         life: 3000,
       })
     } else {
-      await notificationService.create(payload)
+      const { data } = await notificationService.create(payload)
+      changeNotifications((list) => [data, ...list])
       trackEvent(EVENTS.CREATE_NOTIFICATION, { action: 'submit' })
       toast.add({
         severity: 'success',
@@ -1325,7 +1366,6 @@ const saveNotification = async () => {
       })
     }
     closeNotificationDialog()
-    await loadNotifications()
   } catch (error) {
     notifyError(toast, error, {
       log: '儲存公告失敗:',
@@ -1360,7 +1400,7 @@ const deleteNotificationAction = async (notification) => {
       detail: '公告刪除成功',
       life: 3000,
     })
-    await loadNotifications()
+    changeNotifications((list) => list.filter((item) => item.id !== notification.id))
   } catch (error) {
     notifyError(toast, error, { log: '刪除公告失敗:', summary: '錯誤', detail: '公告刪除失敗' })
   }
@@ -1387,22 +1427,18 @@ const saveTabToStorage = (tabValue) => {
   }
 }
 
+// Changes made here update the lists from the server's answers. Switching back to a tab
+// shows its rows at once and refreshes them quietly once they are a minute old.
+const tabLoadedAt = {}
+const tabLoaders = { 0: loadCourses, 1: loadUsers, 2: loadNotifications }
+
 const loadTabData = async (value) => {
   const tab = String(value)
-
-  if (tab === '0') {
-    await loadCourses()
-    return
-  }
-
-  if (tab === '1') {
-    await loadUsers()
-    return
-  }
-
-  if (tab === '2') {
-    await loadNotifications()
-  }
+  const load = tabLoaders[tab]
+  if (!load) return
+  const loadedAt = tabLoadedAt[tab]
+  if (loadedAt !== undefined && Date.now() - loadedAt <= LIST_MAX_AGE_MS) return
+  if (await load({ quiet: loadedAt !== undefined })) tabLoadedAt[tab] = Date.now()
 }
 
 const handleTabChange = (value) => {

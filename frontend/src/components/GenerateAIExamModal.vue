@@ -407,6 +407,8 @@ import { aiExamService, courseService, archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
+import { useToast } from 'primevue/usetoast'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { getCurrentUser } from '../utils/auth'
 import { archiveFileName, saveBytes, startDownload } from '../utils/download'
@@ -420,7 +422,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:visible'])
 
-const toast = inject('toast')
+const toast = useToast()
 const confirm = inject('confirm')
 
 const currentStep = ref('loading')
@@ -532,14 +534,11 @@ const toggleArchiveSelection = (archiveId) => {
   }
 }
 
-// Archives of the chosen course: fetched for the professor list, reused for the next step
-let courseArchivesCache = null
 // Only the answer for the latest course choice may fill the professor list
 let courseRequestSeq = 0
 
 const onCategoryChange = () => {
   courseRequestSeq++
-  courseArchivesCache = null
   form.value.course_name = null
   form.value.professor = null
   selectedCourseId.value = null
@@ -554,7 +553,6 @@ const onCourseChange = async () => {
   availableArchives.value = []
   selectedArchiveIds.value = []
   selectedCourseId.value = null
-  courseArchivesCache = null
 
   if (!form.value.course_name) {
     availableProfessors.value = []
@@ -566,29 +564,16 @@ const onCourseChange = async () => {
     if (!course) return
     selectedCourseId.value = course.id
 
-    const { data } = await courseService.getCourseArchives(course.id)
+    // Reuses the list the archive page received if it is recent
+    const professors = await courseService.getCourseProfessors(course.id)
     if (requestSeq !== courseRequestSeq) return
-    courseArchivesCache = { courseId: course.id, data }
-
-    const professorsSet = new Set()
-    data.forEach((archive) => {
-      if (archive.professor) {
-        professorsSet.add(archive.professor)
-      }
-    })
-
-    availableProfessors.value = Array.from(professorsSet).sort()
+    availableProfessors.value = professors
   } catch (error) {
     if (requestSeq !== courseRequestSeq) return
-    console.error('Error fetching professors:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Error fetching professors:',
       summary: '載入失敗',
       detail: '無法載入教授清單',
-      life: 3000,
     })
   }
 }
@@ -606,10 +591,8 @@ const goToArchiveSelection = async () => {
     if (!course) return
     selectedCourseId.value = course.id
 
-    const data =
-      courseArchivesCache?.courseId === course.id
-        ? courseArchivesCache.data
-        : (await courseService.getCourseArchives(course.id)).data
+    // The professor step usually just received this list
+    const data = await courseService.getRecentCourseArchives(course.id)
 
     availableArchives.value = data
       .filter((archive) => archive.professor === form.value.professor)
@@ -641,15 +624,10 @@ const goToArchiveSelection = async () => {
 
     currentStep.value = 'selectArchives'
   } catch (error) {
-    console.error('Error fetching archives:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Error fetching archives:',
       summary: '載入失敗',
       detail: '服務暫時無法使用，請稍後再試',
-      life: 3000,
     })
   }
 }
@@ -712,16 +690,12 @@ const previewArchive = async (archive) => {
       academicYear: archive.academic_year,
     })
   } catch (error) {
-    console.error('Preview error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    archivePreviewError.value = true
-    toast.add({
-      severity: 'error',
+    // After a 401 the user is being sent to log in; no error state for this preview
+    if (!isUnauthorizedError(error)) archivePreviewError.value = true
+    notifyError(toast, error, {
+      log: 'Preview error:',
       summary: '預覽失敗',
       detail: '無法載入預覽，請稍後再試',
-      life: 3000,
     })
   } finally {
     archivePreviewLoading.value = false
@@ -783,15 +757,11 @@ const downloadArchiveFromPreview = async (done, getPdfBytes) => {
     // The link makes the browser save the file
     startDownload(url)
   } catch (error) {
-    console.error('Download error:', error)
-    if (!isUnauthorizedError(error)) {
-      toast.add({
-        severity: 'error',
-        summary: '下載失敗',
-        detail: '無法下載檔案，請稍後再試',
-        life: 3000,
-      })
-    }
+    notifyError(toast, error, {
+      log: 'Download error:',
+      summary: '下載失敗',
+      detail: '無法下載檔案，請稍後再試',
+    })
   } finally {
     finish()
   }
@@ -1444,15 +1414,10 @@ const saveApiKey = async () => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Failed to save API key:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Failed to save API key:',
       summary: '設定失敗',
       detail: '請確認 API Key 是否正確',
-      life: 3000,
     })
   } finally {
     apiKeyLoading.value = false
@@ -1473,15 +1438,10 @@ const clearApiKey = async () => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Failed to clear API key:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Failed to clear API key:',
       summary: '移除失敗',
       detail: 'API Key 移除失敗，請稍後再試',
-      life: 3000,
     })
   } finally {
     apiKeyLoading.value = false

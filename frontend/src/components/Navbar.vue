@@ -164,7 +164,7 @@ import { formatZhTw } from '../utils/time'
 import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken, removeToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
-import { authService, courseService } from '../api'
+import { authService, courseService, userService } from '../api'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
@@ -279,6 +279,9 @@ export default {
       },
     },
     isAuthenticated(newValue) {
+      // Courses, archive lists and the profile were loaded for the previous login
+      courseService.clearCache()
+      userService.forgetMe()
       if (newValue) {
         void this.initializeNotifications()
       } else {
@@ -493,17 +496,21 @@ export default {
 
     async openAIExamDialog() {
       this.aiExamDialogVisible = true
-      if (!this.coursesList) {
-        try {
-          const { data } = await courseService.listCourses()
-          this.coursesList = data
-        } catch (error) {
-          notifyError(this.toast, error, {
-            log: 'Failed to load courses:',
-            summary: '載入失敗',
-            detail: '無法載入課程列表',
-          })
-        }
+      try {
+        // Shared with the archive page, so usually already loaded; an old copy is
+        // shown at once and replaced when the newer one arrives
+        const { data } = await courseService.listCourses({
+          onRefresh: (response) => {
+            this.coursesList = response.data
+          },
+        })
+        this.coursesList = data
+      } catch (error) {
+        notifyError(this.toast, error, {
+          log: 'Failed to load courses:',
+          summary: '載入失敗',
+          detail: '無法載入課程列表',
+        })
       }
     },
 

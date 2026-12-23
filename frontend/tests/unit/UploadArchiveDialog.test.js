@@ -3,6 +3,11 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const courseServiceMock = vi.hoisted(() => ({
   getCourseArchives: vi.fn(),
+  // Like the real service when nothing is cached: ask for the course's archives
+  getCourseProfessors: vi.fn(async (courseId) => {
+    const { data } = await courseServiceMock.getCourseArchives(courseId)
+    return [...new Set(data.map((archive) => archive.professor).filter(Boolean))].sort()
+  }),
 }))
 
 const archiveServiceMock = vi.hoisted(() => ({
