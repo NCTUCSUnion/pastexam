@@ -3,7 +3,7 @@
     class="h-full flex flex-column align-items-center justify-content-center code-background relative"
     :class="{ 'text-gray-100': isDarkTheme, 'text-gray-900': !isDarkTheme }"
   >
-    <span class="code-background-layer" aria-hidden="true"></span>
+    <CodeBackground />
     <div
       class="text-left px-4 w-full max-w-2xl relative z-1 flex-1 flex align-items-center justify-content-center"
       style="margin-top: -10vh"
@@ -106,6 +106,7 @@ defineOptions({
 
 import { ref, onMounted, computed, onUnmounted, nextTick } from 'vue'
 import { useTheme } from '../utils/useTheme'
+import CodeBackground from '../components/CodeBackground.vue'
 import { memeService, statisticsService } from '../api'
 
 const { isDarkTheme } = useTheme()
