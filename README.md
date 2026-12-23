@@ -26,10 +26,14 @@
 </p>
 
 ## 功能特色
-* **條件搜尋與篩選**：可依課程名稱、授課教師、年度等條件進行查詢。
-* **線上文件預覽**：支援 PDF 與圖片格式，無需下載即可瀏覽。
-* **討論區功能**：針對特定課程或考古題進行集中討論與經驗交流。
+* **搜尋與篩選**：可跨課程搜尋考古題，並依年份、教授、類型與是否附解答篩選。
+* **線上預覽與討論**：無需下載即可瀏覽 PDF，並於同一畫面交流討論。
+* **上傳與附件**：可上傳考古題 PDF 與相關附件，系統會提醒重複的檔案，並自動壓縮、校正頁面方向及辨識文字。
 * **批次下載**：一次勾選多份考古題，下載成一個壓縮檔。
+* **收藏與最近看過**：保留常用的考古題，方便再次開啟。
+* **訂閱與推播通知**：可將網站安裝至裝置，接收系統公告與訂閱課程的新考古題通知。
+* **問題回報**：可回報考古題有誤、考古題缺失與網站問題，並查看處理結果。
+* **管理後台**：管理課程、使用者與公告，處理待處理事項，並檢視操作紀錄與系統狀態。
 
 ## 介面預覽
 ### 搜尋介面
@@ -46,10 +50,11 @@
 
 | 分類 | 技術 |
 | :--- | :--- |
-| **前端** | Vue 3、Vite、TypeScript、PrimeVue、Tailwind CSS |
+| **前端** | Vue 3、Vite、PrimeVue、Tailwind CSS、PDF.js |
 | **後端** | Python、FastAPI、SQLModel、Alembic、ARQ |
 | **資料庫 / 快取** | PostgreSQL、Redis |
 | **物件儲存** | RustFS（S3 相容） |
+| **檔案處理** | OCRmyPDF、ClamAV |
 | **反向代理** | Nginx |
 | **DevOps / CI** | Docker Compose、GitHub Actions |
 
@@ -71,13 +76,22 @@ cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 ```
 
+`backend/.env` 的 `SECRET_KEY` 為必填，可使用 `openssl rand -hex 32` 產生。以下功能未設定時不會啟用，其餘部分仍可正常使用：
+
+| 功能 | 設定（`backend/.env`） |
+| :--- | :--- |
+| NYCU 登入 | `OAUTH_CLIENT_ID`、`OAUTH_CLIENT_SECRET` |
+| Google 登入 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` |
+| 上傳檔案掃毒 | `CLAMAV_HOST` |
+| 推播通知 | `VAPID_PRIVATE_KEY` |
+
 ### 3. 啟動開發環境
 ```bash
 docker compose -f docker/docker-compose.dev.yml build
 docker compose -f docker/docker-compose.dev.yml up -d
 ```
 
-> 開發網站連結：`http://localhost:8080`
+> 開發網站連結：`http://localhost:8080`，預設管理員帳號與密碼皆為 `admin`。
 
 ## 參與貢獻
 我們歡迎任何形式的貢獻與回饋，包含錯誤回報與功能建議：
