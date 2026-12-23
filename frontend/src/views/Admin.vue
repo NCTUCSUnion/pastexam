@@ -862,15 +862,18 @@ const LIST_MAX_AGE_MS = 60 * 1000
 // Bumped by every change made here, so a list asked for before it does not undo it
 const listGenerations = { courses: 0, notifications: 0 }
 
-// Changes the list from a saved item without loading it again
+// Changes the list from a saved item without loading it again, unless the list never
+// arrived: the rows shown would then be only this item
 const changeCourses = (update) => {
   listGenerations.courses += 1
   courses.value = update(courses.value)
+  loadTabUnlessLoaded('0')
 }
 
 const changeNotifications = (update) => {
   listGenerations.notifications += 1
   notifications.value = update(notifications.value)
+  loadTabUnlessLoaded('2')
 }
 
 // `quiet`: a refresh of rows already shown, without the loading state or an error toast
@@ -1439,6 +1442,10 @@ const loadTabData = async (value) => {
   const loadedAt = tabLoadedAt[tab]
   if (loadedAt !== undefined && Date.now() - loadedAt <= LIST_MAX_AGE_MS) return
   if (await load({ quiet: loadedAt !== undefined })) tabLoadedAt[tab] = Date.now()
+}
+
+const loadTabUnlessLoaded = (tab) => {
+  if (tabLoadedAt[tab] === undefined) loadTabData(tab)
 }
 
 const handleTabChange = (value) => {

@@ -421,6 +421,23 @@ describe('AdminView', () => {
     wrapper.unmount()
   })
 
+  it('shows the whole list after an item was added before it first arrived', async () => {
+    let answerFirst
+    getCoursesMock.mockImplementationOnce(() => new Promise((r) => (answerFirst = r)))
+    const wrapper = createWrapper()
+    await flushPromises()
+    const created = { id: 100, name: 'New', category: 'freshman' }
+    getCoursesMock.mockResolvedValueOnce({ data: [...sampleCourses, created] })
+    wrapper.vm.openCreateDialog()
+    wrapper.vm.courseForm = { name: 'New', category: 'freshman' }
+    await wrapper.vm.saveCourse()
+    answerFirst({ data: sampleCourses })
+    await flushPromises()
+    expect(getCoursesMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.courses.map((course) => course.id)).toEqual([1, 2, 100])
+    wrapper.unmount()
+  })
+
   it('loads a tab again when its first load failed', async () => {
     getCoursesMock.mockRejectedValueOnce(new Error('offline'))
     const wrapper = createWrapper()

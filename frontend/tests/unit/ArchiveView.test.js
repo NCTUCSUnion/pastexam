@@ -433,6 +433,20 @@ describe('ArchiveView', () => {
     expect(vm.archives.map((a) => a.id)).toEqual(['a7'])
     expect(vm.loading).toBe(false)
 
+    // After a failed load the upload is not shown as the course's only exam
+    getCourseArchivesMock
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ data: [...baseArchives, { ...baseArchives[0], id: 'a9' }] })
+    vm.filterBySubject({ id: 'c2', label: 'Physics' })
+    await flushPromises()
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a9' },
+      course: { id: 'c2', name: 'Physics', category: 'freshman' },
+      course_created: false,
+    })
+    await flushPromises()
+    expect(vm.archives.length).toBe(baseArchives.length + 1)
+
     // A course missing from the menu is added even when this upload did not create it
     vm.handleUploadSuccess({
       archive: { ...baseArchives[0], id: 'a8' },
