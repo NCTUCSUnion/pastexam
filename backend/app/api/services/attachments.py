@@ -308,6 +308,8 @@ async def _save_attachment(
     if not content:
         raise _bad_request("File is empty")
 
+    # Give the connection back: slow scans holding one each would leave none for others
+    await db.rollback()
     try:
         infected = await is_infected(content)
     except VirusScanUnavailableError:

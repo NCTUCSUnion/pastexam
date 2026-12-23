@@ -114,6 +114,29 @@ async def _added(client, *names):
     return [(await _add(client, name)).json()["id"] for name in names]
 
 
+@pytest.mark.asyncio
+async def test_waiting_for_the_scan_holds_no_database_connection(
+    session_maker, make_user, monkeypatch
+):
+    user = await make_user()
+    held = []
+    async with session_maker() as session:
+
+        async def slow(_content):
+            held.append(session.in_transaction())
+            raise VirusScanUnavailableError
+
+        monkeypatch.setattr(f"{MODULE}.is_infected", slow)
+        await session.execute(select(1))  # checking the login already used it
+        with pytest.raises(HTTPException):
+            await upload_attachment(
+                file=UploadFile(io.BytesIO(b"packet"), filename="a.pka"),
+                current_user=UserRoles(user_id=user.id, is_admin=True),
+                db=session,
+            )
+    assert held == [False]
+
+
 def _save(client, archive, ids):
     return client.patch(archive.path, data={"attachment_ids": json.dumps(ids)})
 

@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -224,7 +225,7 @@ async def test_corrected_pages_are_turned_once(uploaded, session_maker, monkeypa
 
     redis = AsyncMock()
     for _ in range(2):
-        await worker.turn_pages_task({"redis": redis})
+        await worker.process_archive_task({"redis": redis})
 
     turn.assert_awaited_once_with(b"original", {"3": 1})
     archive = await _stored(session_maker, uploaded.id)
@@ -243,14 +244,53 @@ async def test_pages_that_cannot_be_turned_are_reported(
     )
     await _corrected(session_maker, uploaded.id)
 
-    await worker.turn_pages_task({"redis": AsyncMock()})
+    await worker.process_archive_task({"redis": AsyncMock()})
 
     assert (await _stored(session_maker, uploaded.id)).object_name == uploaded.name
-    items = await _items(session_maker, uploaded.id)
-    assert items[1] == (
-        "processing_failed",
-        {"failed": ["rotate"], "kept_original": True},
-    )
+    assert await _items(session_maker, uploaded.id) == [
+        ("orientation", {"pages": [2, 3]}),
+        ("processing_failed", {"failed": ["rotate"], "kept_original": True}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_interrupted_correction_is_tried_again(
+    uploaded, session_maker, monkeypatch
+):
+    # A deploy cancels the running job
+    turn = AsyncMock(side_effect=[asyncio.CancelledError, b"turned"])
+    monkeypatch.setattr(worker, "_turn_pages", turn)
+    await _corrected(session_maker, uploaded.id)
+
+    with pytest.raises(asyncio.CancelledError):
+        await worker.process_archive_task({"redis": AsyncMock()})
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    archive = await _stored(session_maker, uploaded.id)
+    assert uploaded.storage.objects[archive.object_name] == b"turned"
+    assert await _items(session_maker, uploaded.id) == [
+        ("orientation", {"pages": [2, 3]})
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_correction_that_is_always_interrupted_is_reported(
+    uploaded, session_maker, monkeypatch
+):
+    turn = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(worker, "_turn_pages", turn)
+    await _corrected(session_maker, uploaded.id)
+
+    for _ in range(2):
+        with pytest.raises(asyncio.CancelledError):
+            await worker.process_archive_task({"redis": AsyncMock()})
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    assert turn.await_count == 2
+    assert await _items(session_maker, uploaded.id) == [
+        ("orientation", {"pages": [2, 3]}),
+        ("processing_failed", {"failed": ["rotate"], "kept_original": True}),
+    ]
 
 
 @pytest.mark.asyncio

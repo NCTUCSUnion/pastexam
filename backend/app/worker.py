@@ -101,9 +101,10 @@ async def _improve(
 
 
 async def _replace_file(
-    ctx, archive_id: int, old_name: str, content: bytes, **values
+    ctx, archive_id: int, old_name: str, content: bytes, *, finish=None, **values
 ) -> None:
-    """Store a new file for an archive and delete the old one later."""
+    """Store a new file for an archive and delete the old one later. `finish` is run
+    together with that, if the archive still had the old file."""
     # A new name, since browsers keep what they loaded under the old one
     folder, _ = os.path.split(old_name)
     new_name = f"{folder}/{uuid.uuid4()}.pdf"
@@ -117,7 +118,7 @@ async def _replace_file(
         content_type="application/pdf",
     )
     async with AsyncSession(engine) as db:
-        await db.execute(
+        replaced = await db.execute(
             update(Archive)
             .where(Archive.id == archive_id, Archive.object_name == old_name)
             .values(
@@ -126,6 +127,8 @@ async def _replace_file(
                 **values,
             )
         )
+        if finish is not None and replaced.rowcount:
+            await db.execute(finish)
         await db.commit()
     # Pages that are open now still hold links to the old file
     await ctx["redis"].enqueue_job(
@@ -146,58 +149,55 @@ async def _report_failure(archive_id: int, failed: list[str], kept: bool) -> Non
         await db.commit()
 
 
-async def process_archive_task(ctx) -> None:
+async def _process_next_file(ctx) -> bool:
     """Compress and read the newest upload that is still waiting for it."""
-    if _processing.locked():
-        return  # the running job looks for the next file when it is done
-    async with _processing:
+    async with AsyncSession(engine) as db:
+        waiting = (
+            await db.execute(
+                select(Archive.id, Archive.object_name)
+                .where(Archive.processed_at.is_(None), Archive.deleted_at.is_(None))
+                .order_by(Archive.id.desc())
+                .limit(1)
+            )
+        ).first()
+    if waiting is None:
+        return False
+    archive_id, object_name = waiting
+
+    content = improved = None
+    failed, unsure = [], []
+    # Counted first: a file that takes the whole worker down is not tried forever
+    if await count_attempt(archive_id) > _MAX_PROCESSING_ATTEMPTS:
+        logger.error("Leaving archive %s as it was uploaded", archive_id)
+        failed = ["interrupted"]
+    else:
+        storage_client = await asyncio.to_thread(get_storage_client)
+        content = await asyncio.to_thread(_read_object, storage_client, object_name)
+        improved, failed, unsure = await _improve(archive_id, content)
+        if improved != content and await check_pdf(improved) != SAFE:
+            improved = content
+            failed.append("check")
+
+    done = {"processed_at": datetime.now(UTC)}
+    if improved != content:
+        await _replace_file(ctx, archive_id, object_name, improved, **done)
+    else:
         async with AsyncSession(engine) as db:
-            waiting = (
-                await db.execute(
-                    select(Archive.id, Archive.object_name)
-                    .where(Archive.processed_at.is_(None), Archive.deleted_at.is_(None))
-                    .order_by(Archive.id.desc())
-                    .limit(1)
-                )
-            ).first()
-        if waiting is None:
-            return
-        archive_id, object_name = waiting
-
-        content = improved = None
-        failed, unsure = [], []
-        # Counted first: a file that takes the whole worker down is not tried forever
-        if await count_attempt(archive_id) > _MAX_PROCESSING_ATTEMPTS:
-            logger.error("Leaving archive %s as it was uploaded", archive_id)
-            failed = ["interrupted"]
-        else:
-            storage_client = await asyncio.to_thread(get_storage_client)
-            content = await asyncio.to_thread(_read_object, storage_client, object_name)
-            improved, failed, unsure = await _improve(archive_id, content)
-            if improved != content and await check_pdf(improved) != SAFE:
-                improved = content
-                failed.append("check")
-
-        done = {"processed_at": datetime.now(UTC)}
-        if improved != content:
-            await _replace_file(ctx, archive_id, object_name, improved, **done)
-        else:
-            async with AsyncSession(engine) as db:
-                await db.execute(
-                    update(Archive)
-                    .where(Archive.id == archive_id, Archive.object_name == object_name)
-                    .values(**done)
-                )
-                await db.commit()
-        if failed:
-            await _report_failure(archive_id, failed, kept=improved == content)
-        if unsure:
-            async with AsyncSession(engine) as db:
-                await add_archive_item(
-                    db, ReviewItemType.ORIENTATION, archive_id, {"pages": unsure}
-                )
-                await db.commit()
-    await ctx["redis"].enqueue_job("process_archive_task")
+            await db.execute(
+                update(Archive)
+                .where(Archive.id == archive_id, Archive.object_name == object_name)
+                .values(**done)
+            )
+            await db.commit()
+    if failed:
+        await _report_failure(archive_id, failed, kept=improved == content)
+    if unsure:
+        async with AsyncSession(engine) as db:
+            await add_archive_item(
+                db, ReviewItemType.ORIENTATION, archive_id, {"pages": unsure}
+            )
+            await db.commit()
+    return True
 
 
 async def _turn_pages(content: bytes, turns: dict[str, int]) -> bytes:
@@ -215,52 +215,65 @@ async def _turn_pages(content: bytes, turns: dict[str, int]) -> bytes:
         return reread.read_bytes()
 
 
-async def turn_pages_task(ctx) -> None:
-    """Turn the pages of the exams whose direction an admin has corrected."""
-    while await _turn_next_file(ctx):
-        # Uploads that came meanwhile were left to whoever held the lock
-        await ctx["redis"].enqueue_job("process_archive_task")
-
-
 async def _turn_next_file(ctx) -> bool:
-    async with _processing:
-        async with AsyncSession(engine) as db:
-            row = (
-                await db.execute(
-                    select(ReviewItem.id, ReviewItem.details, Archive)
-                    .join(Archive, Archive.id == ReviewItem.archive_id)
-                    .where(
-                        ReviewItem.type == ReviewItemType.ORIENTATION.value,
-                        ReviewItem.details.has_key("turns"),
-                        Archive.deleted_at.is_(None),
-                    )
-                    .order_by(ReviewItem.id)
-                    .limit(1)
-                )
-            ).first()
-            if row is None:
-                return False
-            item_id, details, archive = row
-            # Done before the work: turning the pages twice would be wrong
-            turns = details["turns"]
+    """Turn the pages of an exam whose direction an admin has corrected."""
+    async with AsyncSession(engine) as db:
+        waiting = (
             await db.execute(
-                update(ReviewItem)
-                .where(ReviewItem.id == item_id)
-                .values(details={"pages": details["pages"], "turned": turns})
+                select(
+                    ReviewItem.id, ReviewItem.details, Archive.id, Archive.object_name
+                )
+                .join(Archive, Archive.id == ReviewItem.archive_id)
+                .where(
+                    ReviewItem.type == ReviewItemType.ORIENTATION.value,
+                    ReviewItem.details.has_key("turns"),
+                    Archive.deleted_at.is_(None),
+                )
+                .order_by(ReviewItem.id)
+                .limit(1)
             )
-            archive_id, object_name = archive.id, archive.object_name
+        ).first()
+    if waiting is None:
+        return False
+    item_id, details, archive_id, object_name = waiting
+    finish = (
+        update(ReviewItem)
+        .where(ReviewItem.id == item_id)
+        .values(details={"pages": details["pages"]})
+    )
+    try:
+        if await count_attempt(f"turn-{item_id}") > _MAX_PROCESSING_ATTEMPTS:
+            raise PdfStepError("rotate")
+        storage_client = await asyncio.to_thread(get_storage_client)
+        content = await asyncio.to_thread(_read_object, storage_client, object_name)
+        turned = await _turn_pages(content, details["turns"])
+        if await check_pdf(turned) != SAFE:
+            raise PdfStepError("check")
+    except PdfStepError:
+        logger.exception("Could not turn pages of archive %s", archive_id)
+        async with AsyncSession(engine) as db:
+            await db.execute(finish)
+            await add_archive_item(
+                db,
+                ReviewItemType.PROCESSING_FAILED,
+                archive_id,
+                {"failed": ["rotate"], "kept_original": True},
+            )
             await db.commit()
-        try:
-            storage_client = await asyncio.to_thread(get_storage_client)
-            content = await asyncio.to_thread(_read_object, storage_client, object_name)
-            turned = await _turn_pages(content, turns)
-            if await check_pdf(turned) != SAFE:
-                raise PdfStepError("check")
-            await _replace_file(ctx, archive_id, object_name, turned)
-        except Exception:
-            logger.exception("Could not turn pages of archive %s", archive_id)
-            await _report_failure(archive_id, ["rotate"], kept=True)
         return True
+    # Finished together with the new file, so no page is ever turned twice
+    await _replace_file(ctx, archive_id, object_name, turned, finish=finish)
+    return True
+
+
+async def process_archive_task(ctx) -> None:
+    """Work on the next file: corrected pages first, then new uploads."""
+    if _processing.locked():
+        return  # the running job looks for the next file when it is done
+    async with _processing:
+        if not (await _turn_next_file(ctx) or await _process_next_file(ctx)):
+            return
+    await ctx["redis"].enqueue_job("process_archive_task")
 
 
 async def hash_files_task(_ctx) -> None:
@@ -489,25 +502,17 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(settings.REDIS_URL)
     functions: ClassVar[list] = [
         func(process_archive_task, keep_result=0, timeout=20 * 60),
-        func(turn_pages_task, keep_result=0, timeout=20 * 60),
         remove_object_task,
         func(push_announcements_task, keep_result=0, timeout=10 * 60),
         func(push_exam_task, keep_result=0, timeout=10 * 60),
         func(push_report_result_task, keep_result=0, timeout=10 * 60),
     ]
     cron_jobs: ClassVar[list] = [
-        # Uploads start their job themselves. This picks up what a restart interrupted.
+        # Uploads and corrections start their job themselves. This picks up what a restart interrupted.
         cron(
             process_archive_task,
             minute=set(range(0, 60, 5)),
             run_at_startup=True,
-            keep_result=0,
-            timeout=20 * 60,
-        ),
-        # The same, for corrected pages
-        cron(
-            turn_pages_task,
-            minute=set(range(2, 60, 5)),
             keep_result=0,
             timeout=20 * 60,
         ),

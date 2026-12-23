@@ -89,6 +89,13 @@ def _smaller_image(image) -> tuple[bytes, tuple[int, int]] | None:
         str(name) in ("/JBIG2Decode", "/CCITTFaxDecode", "/JPXDecode") for name in names
     ):
         return None
+    # Pillow does not know about this way to say how the colours are stored
+    parms = image.get("/DecodeParms")
+    if any(
+        isinstance(entry, pikepdf.Dictionary) and "/ColorTransform" in entry
+        for entry in (parms if isinstance(parms, pikepdf.Array) else [parms])
+    ):
+        return None
 
     picture = pikepdf.PdfImage(image).as_pil_image()
     if picture.mode not in ("RGB", "L"):
