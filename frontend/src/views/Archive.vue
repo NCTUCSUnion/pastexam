@@ -1129,6 +1129,12 @@ function setArchives(list) {
 }
 
 // `pendingRequest` lets a request already started for this course be used instead of a new one
+// The latest years of another course open, whichever were open before
+function showListOf(courseId) {
+  if (archivesCourseId !== courseId) shouldResetPanels.value = true
+  archivesCourseId = courseId
+}
+
 async function fetchArchives(pendingRequest = null) {
   const requestId = ++archivesRequestSeq
   archivesInFlight = true
@@ -1137,14 +1143,14 @@ async function fetchArchives(pendingRequest = null) {
   // replaces it when it arrives
   const cached = courseService.peekCourseArchives(courseId)
   if (cached) {
-    archivesCourseId = courseId
+    showListOf(courseId)
     setArchives(cached.data.map((archive) => toListArchive(archive, cached.receivedAt)))
   }
   try {
     loading.value = !cached
     const response = await (pendingRequest ?? courseService.getCourseArchives(courseId))
     if (requestId !== archivesRequestSeq) return
-    archivesCourseId = courseId
+    showListOf(courseId)
     setArchives(response.data.map((archive) => toListArchive(archive, response.receivedAt)))
   } catch (error) {
     if (requestId !== archivesRequestSeq) return
@@ -1450,7 +1456,7 @@ const confirmDelete = (archive) => {
   })
 }
 
-const deleteArchive = async (archive, courseId = selectedCourse.value) => {
+const deleteArchive = async (archive, courseId) => {
   try {
     await archiveService.deleteArchive(courseId, archive.id)
 
@@ -1512,8 +1518,11 @@ function refreshAfterEdit(result) {
   loadMyArchives()
   addCourseToList(result.course)
   if (result.course.id === selectedCourse.value) {
+    // Moved into this course, if it was opened while the exam was edited
     changeArchivesLocally((list) =>
-      list.map((item) => (item.id === result.id ? toListArchive(result) : item))
+      list.some((item) => item.id === result.id)
+        ? list.map((item) => (item.id === result.id ? toListArchive(result) : item))
+        : [toListArchive(result), ...list]
     )
   } else {
     // Moved to another course

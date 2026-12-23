@@ -411,6 +411,15 @@ describe('ArchiveView', () => {
     })
     expect(vm.archives.find((a) => a.id === remaining.id).name).toBe('Renamed')
 
+    // Moved into the course that is shown by now
+    vm.refreshAfterEdit({
+      ...remaining,
+      id: 'a6',
+      course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+      course_created: false,
+    })
+    expect(vm.archives[0].id).toBe('a6')
+
     // Moved to a new course: gone from this list, the course joins the menu
     vm.refreshAfterEdit({
       ...remaining,
@@ -919,6 +928,25 @@ describe('ArchiveView', () => {
       expect(wrapper.vm.showPreview).toBe(true)
       expect(wrapper.vm.selectedArchive.id).toBe('a2')
       expect(sessionStorage.getItem('shared-archive')).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('opens the latest three years of each course', async () => {
+      const inYears = (...years) =>
+        years.map((year) => ({ ...baseArchives[0], id: `a${year}`, academic_year: year }))
+      const wrapper = mountView()
+      await flushPromises()
+      const { vm } = wrapper
+      getCourseArchivesMock.mockReset()
+      const open = async (id, ...years) => {
+        getCourseArchivesMock.mockResolvedValueOnce({ data: inYears(...years) })
+        vm.filterBySubject({ label: id, id })
+        await flushPromises()
+        return vm.expandedPanels
+      }
+      expect(await open('c1', 2023, 2021, 2020, 2019)).toEqual(['2023', '2021', '2020'])
+      expect(await open('c2', 2025, 2024, 2023, 2022)).toEqual(['2025', '2024', '2023'])
+      expect(await open('c3', 2018, 2017)).toEqual(['2018', '2017'])
       wrapper.unmount()
     })
 
