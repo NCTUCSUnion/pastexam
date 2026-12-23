@@ -26,6 +26,8 @@ from app.models.models import (
     LogTarget,
     Notification,
     OperationLog,
+    ReviewItem,
+    ReviewItemType,
     User,
 )
 from app.utils.activity import TAIPEI
@@ -254,4 +256,15 @@ async def delete_old_logs(db: AsyncSession, now: datetime | None = None) -> int:
         await db.commit()
         deleted += result.rowcount
         if result.rowcount < _DELETE_BATCH:
-            return deleted
+            break
+    # These name a user and how much that user downloaded, so they go as well
+    await db.execute(
+        delete(ReviewItem)
+        .where(
+            ReviewItem.type == ReviewItemType.DOWNLOADS.value,
+            ReviewItem.created_at < oldest,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return deleted

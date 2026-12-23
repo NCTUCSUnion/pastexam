@@ -16,12 +16,19 @@ const initialState = () => ({
 const state = reactive(initialState())
 // Bumped on logout, so an answer for the previous user is dropped
 let generation = 0
+// While this browser is being subscribed, the server does not know it yet
+let enabling = null
 
 async function load() {
   const requested = generation
+  await enabling?.catch(() => {})
   const subscription = await getPushSubscription()
   const { data } = await pushService.getState(subscription?.endpoint ?? null)
-  if (requested !== generation) return
+  if (requested !== generation || enabling) return
+  if (subscription && data.public_key && !data.preferences) {
+    // Left by someone whose login expired here: they would go on getting theirs
+    subscription.unsubscribe().catch(() => {})
+  }
   Object.assign(state, {
     loaded: true,
     publicKey: data.public_key,
@@ -42,6 +49,15 @@ function preferencesOrDefault() {
 
 // The permission has to be granted already
 async function enableDevice(preferences = preferencesOrDefault()) {
+  enabling = saveDevice(preferences)
+  try {
+    await enabling
+  } finally {
+    enabling = null
+  }
+}
+
+async function saveDevice(preferences) {
   const subscription = await subscribeBrowser(state.publicKey)
   await pushService.saveDevice(subscription.toJSON(), preferences)
   state.preferences = { ...preferences }

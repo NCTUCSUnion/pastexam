@@ -5,6 +5,7 @@
     :modal="true"
     :draggable="false"
     :closeOnEscape="false"
+    :closable="!editLoading"
     header="編輯考古題"
     :style="{ width: '600px', maxWidth: '90vw' }"
     :autoFocus="false"
@@ -119,7 +120,13 @@
       </div>
     </div>
     <template #footer>
-      <Button label="取消" icon="pi pi-times" severity="secondary" @click="closeDialog" />
+      <Button
+        label="取消"
+        icon="pi pi-times"
+        severity="secondary"
+        :disabled="editLoading"
+        @click="closeDialog"
+      />
       <Button
         :label="editForm.shouldTransfer ? '儲存並轉移' : '儲存'"
         :icon="editForm.shouldTransfer ? 'pi pi-arrow-right-arrow-left' : 'pi pi-check'"
@@ -235,13 +242,15 @@ const hasTransferTarget = computed(
 const handleEdit = async () => {
   try {
     editLoading.value = true
+    // The upload takes a while, and the dialog may show another exam by then
+    const form = editForm.value
     const courseId = props.courseId
 
     // Nothing is saved unless every file is fine
-    editForm.value.attachments = await uploadAttachments(editForm.value.attachments, {
-      archive_id: editForm.value.id,
+    form.attachments = await uploadAttachments(form.attachments, {
+      archive_id: form.id,
     })
-    if (hasProblem(editForm.value.attachments)) {
+    if (hasProblem(form.attachments)) {
       toast.add({
         severity: 'error',
         summary: '更新失敗',
@@ -253,32 +262,32 @@ const handleEdit = async () => {
 
     // Details and an optional move to another course are saved together
     const changes = {
-      name: editForm.value.name,
-      professor: editForm.value.professor,
-      archive_type: editForm.value.type,
-      has_answers: editForm.value.hasAnswers,
-      academic_year: editForm.value.academicYear ? editForm.value.academicYear.getFullYear() : null,
-      attachment_ids: attachmentIds(editForm.value.attachments),
+      name: form.name,
+      professor: form.professor,
+      archive_type: form.type,
+      has_answers: form.hasAnswers,
+      academic_year: form.academicYear ? form.academicYear.getFullYear() : null,
+      attachment_ids: attachmentIds(form.attachments),
     }
     let transferred = false
-    if (editForm.value.shouldTransfer && editForm.value.targetCategory) {
-      if (editForm.value.targetCourseId) {
-        changes.target_course_id = editForm.value.targetCourseId
+    if (form.shouldTransfer && form.targetCategory) {
+      if (form.targetCourseId) {
+        changes.target_course_id = form.targetCourseId
         transferred = true
-      } else if (editForm.value.targetCourse) {
+      } else if (form.targetCourse) {
         // Moved to the course with this name, created if missing
-        changes.target_course_name = editForm.value.targetCourse
-        changes.target_course_category = editForm.value.targetCategory
+        changes.target_course_name = form.targetCourse
+        changes.target_course_category = form.targetCategory
         transferred = true
       }
     }
 
-    const { data: saved } = await archiveService.updateArchive(courseId, editForm.value.id, changes)
+    const { data: saved } = await archiveService.updateArchive(courseId, form.id, changes)
 
     trackEvent(EVENTS.EDIT_ARCHIVE, {
       action: 'submit',
       transferred,
-      targetCategory: transferred ? editForm.value.targetCategory : null,
+      targetCategory: transferred ? form.targetCategory : null,
     })
 
     props.refresh?.(saved)

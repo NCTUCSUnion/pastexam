@@ -3,6 +3,15 @@ import { getCurrentUser, isAuthenticated } from '../utils/auth.js'
 import { restoreSession } from '../utils/session.js'
 import { loadPage } from '../utils/loadPage.js'
 import { keepSharedArchive } from '../utils/sharedArchive.js'
+import {
+  STORAGE_KEYS,
+  getSessionItem,
+  removeSessionItem,
+  setSessionItem,
+} from '../utils/storage.js'
+
+// Opened by the navbar, in the query of the archive page
+const PUSH_TARGETS = ['notifications', 'reports']
 
 const routes = [
   {
@@ -71,7 +80,9 @@ router.beforeEach(async (to) => {
   // Opened by the archive page, which the user may have to log in for first
   const isSharedLink = to.name === 'Archive' && keepSharedArchive(to.query)
 
+  const pushTarget = PUSH_TARGETS.find((name) => to.query[name] === 'open')
   if (to.meta.requiresAuth && !isLoggedIn) {
+    if (pushTarget) setSessionItem(STORAGE_KEYS.session.PUSH_TARGET, pushTarget)
     return { name: 'Home' }
   }
   if (isSharedLink) {
@@ -79,6 +90,11 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.requiresGuest && isLoggedIn) {
     return { name: 'Archive' }
+  }
+  const keptTarget = to.name === 'Archive' && getSessionItem(STORAGE_KEYS.session.PUSH_TARGET)
+  if (keptTarget) {
+    removeSessionItem(STORAGE_KEYS.session.PUSH_TARGET)
+    return { name: 'Archive', query: { [keptTarget]: 'open' }, replace: true }
   }
   if (to.meta.requiresAdmin && (!currentUser || !currentUser.is_admin)) {
     return { name: 'Archive' }

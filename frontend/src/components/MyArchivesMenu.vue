@@ -38,7 +38,7 @@ const emit = defineEmits(['update:expandedKeys', 'select', 'show-favorites'])
 const { state } = useMyArchives()
 
 const describe = (archive) =>
-  `${archive.academic_year} ${getArchiveTypeName(archive.archive_type)} · ${archive.professor}`
+  `${archive.academic_year} ${getArchiveTypeName(archive.archive_type)} · ${archive.professor} · ${archive.name}`
 
 const toItem = (archive) => ({
   label: `${archive.course_name} ${describe(archive)}`,

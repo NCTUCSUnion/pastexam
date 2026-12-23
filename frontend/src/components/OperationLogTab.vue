@@ -61,7 +61,12 @@
       @row-click="openRecord($event.data)"
     >
       <Column header="時間">
-        <template #body="{ data }">{{ formatTimeOfYear(data.created_at) }}</template>
+        <template #body="{ data }">
+          <!-- The whole row opens the details; this is how the keyboard gets there -->
+          <button type="button" class="log-time" @click.stop="openRecord(data)">
+            {{ formatTimeOfYear(data.created_at) }}
+          </button>
+        </template>
       </Column>
       <Column header="使用者">
         <template #body="{ data }">{{ data.user_name ?? '—' }}</template>
@@ -445,6 +450,15 @@ const showOnlyUser = (record) =>
 }
 
 :deep(.p-datatable-tbody > tr) {
+  cursor: pointer;
+}
+
+.log-time {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 

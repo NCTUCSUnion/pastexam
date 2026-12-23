@@ -907,21 +907,27 @@ async function downloadPicked() {
         zipArrived.value = arrived
       },
     })
-    const incomplete = new Set(failed.map((file) => file.archiveId)).size
-    const missing = picked.length - found.length + incomplete
+    const countArchives = (files) => new Set(files.map((file) => file.archiveId)).size
+    const withoutPdf = failed.filter((file) => !file.folder)
+    const missing = picked.length - found.length + countArchives(withoutPdf)
+    const incomplete = countArchives(
+      failed.filter(({ archiveId }) => !withoutPdf.some((file) => file.archiveId === archiveId))
+    )
     const saved = picked.length - missing
+    const problems = [
+      incomplete && `其中 ${incomplete} 份的附件不完整`,
+      missing && `另外 ${missing} 份無法下載`,
+    ].filter(Boolean)
     if (failed.length === files.length) {
       throw new Error('None of the archives could be downloaded')
     }
 
     trackEvent(EVENTS.DOWNLOAD_ARCHIVES_ZIP, { courseName, count: saved })
     toast.add({
-      severity: missing ? 'warn' : 'success',
-      summary: missing ? '部分下載失敗' : '下載成功',
-      detail: missing
-        ? `已下載 ${saved} 份考古題，另外 ${missing} 份${failed.some((file) => file.folder) ? '的附件不完整' : '無法下載'}`
-        : `已下載 ${saved} 份考古題`,
-      life: missing ? 5000 : 3000,
+      severity: problems.length ? 'warn' : 'success',
+      summary: problems.length ? '部分下載失敗' : '下載成功',
+      detail: [`已下載 ${saved} 份考古題`, ...problems].join('，'),
+      life: problems.length ? 5000 : 3000,
     })
     stopPicking()
   } catch (error) {

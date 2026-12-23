@@ -18,8 +18,9 @@ export function saveBytes(bytes, fileName, type = 'application/pdf') {
   link.href = url
   link.download = fileName
   clickLink(link)
-  // Revoke later: some browsers read the blob after click() returns
-  setTimeout(() => window.URL.revokeObjectURL(url), 1000)
+  // Revoke later: some browsers read the blob after click() returns, Safari on phones
+  // only once the user agreed to the download
+  setTimeout(() => window.URL.revokeObjectURL(url), 60_000)
 }
 
 // Hand a download link to the browser. The link answers with

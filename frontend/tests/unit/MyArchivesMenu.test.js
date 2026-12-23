@@ -53,11 +53,11 @@ describe('MyArchivesMenu', () => {
 
     const items = wrapper.findAll('[role="treeitem"]')
     expect(items.map((item) => item.attributes('aria-label'))).toEqual([
-      '課程1 2024 期中考 · 王小明',
-      '課程2 2024 期中考 · 王小明',
-      '課程3 2024 期中考 · 王小明',
+      '課程1 2024 期中考 · 王小明 · midterm',
+      '課程2 2024 期中考 · 王小明 · midterm',
+      '課程3 2024 期中考 · 王小明 · midterm',
     ])
-    expect(items[1].find('small').text()).toBe('2024 期中考 · 王小明')
+    expect(items[1].find('small').text()).toBe('2024 期中考 · 王小明 · midterm')
 
     await items[1].find('.p-panelmenu-item-content').trigger('click')
     expect(wrapper.emitted('select')).toEqual([[exam(2)]])

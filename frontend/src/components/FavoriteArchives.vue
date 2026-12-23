@@ -15,7 +15,7 @@
             <div class="font-semibold truncate">{{ data.course_name }}</div>
             <small style="color: var(--text-secondary)">
               {{ data.academic_year }} {{ getArchiveTypeName(data.archive_type) }} ·
-              {{ data.professor }}
+              {{ data.professor }} · {{ data.name }}
             </small>
           </div>
           <Button
