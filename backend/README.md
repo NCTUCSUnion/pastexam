@@ -13,7 +13,7 @@
    uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
    ```
 
-3. Open [http://localhost:8000/docs](http://localhost:8000/docs) to load Swagger UI and exercise the API endpoints.
+3. The API answers at [http://localhost:8000](http://localhost:8000). The Swagger UI is turned off; the schema is at [/openapi.json](http://localhost:8000/openapi.json).
 
 ## Updating the Database Schema
 
