@@ -34,6 +34,9 @@ vi.mock('@/utils/highlight', () => ({
   highlightCode: vi.fn(() => memeResponse.content),
 }))
 
+// The background keeps asking for the next frame, so running every timer would never end
+vi.mock('@/utils/letterField', () => ({ createLetterField: vi.fn(() => null) }))
+
 describe('HomeView', () => {
   beforeEach(() => {
     vi.useFakeTimers()
