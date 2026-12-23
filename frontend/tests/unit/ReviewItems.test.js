@@ -143,5 +143,12 @@ describe('ReviewItems', () => {
       professors: [{ name: '王小明', code: '王小明' }],
     })
     expect(wrapper.vm.editVisible).toBe(true)
+
+    // Another item was opened before the exam arrived
+    wrapper.vm.editVisible = false
+    const preparing = wrapper.vm.editArchive()
+    wrapper.vm.openItem({ ...item, id: item.id + 1 })
+    await preparing
+    expect(wrapper.vm.editVisible).toBe(false)
   })
 })

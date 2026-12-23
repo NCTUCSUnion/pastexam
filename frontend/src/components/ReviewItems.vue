@@ -381,11 +381,13 @@ async function handle(send, summary = '處理完成') {
 }
 
 async function finish() {
+  const { id } = opened.value
   saving.value = true
-  const handled = await handle(() => reportService.handleReviewItem(opened.value.id, result.value))
+  const handled = await handle(() => reportService.handleReviewItem(id, result.value))
   saving.value = false
   if (!handled) return
-  dialogVisible.value = false
+  // Another item may have been opened meanwhile
+  if (opened.value.id === id) dialogVisible.value = false
   await afterHandling()
 }
 
@@ -435,14 +437,15 @@ const editMounted = useMountOnce(editVisible)
 const editPreparing = ref(false)
 
 async function editArchive() {
-  const { archive_id: archiveId, course_id: courseId } = opened.value
+  const { id, archive_id: archiveId, course_id: courseId } = opened.value
   editPreparing.value = true
   try {
     const [courses, archives] = await Promise.all([
       courseService.listCourses(),
       courseService.getCourseArchives(courseId),
     ])
-    const archive = archives.data.find(({ id }) => id === archiveId)
+    if (!dialogVisible.value || opened.value.id !== id) return
+    const archive = archives.data.find((item) => item.id === archiveId)
     if (!archive) {
       toast.add({
         severity: 'warn',

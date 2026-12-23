@@ -134,7 +134,9 @@
         @click="handleEdit"
         :loading="editLoading"
         :disabled="
-          hasProblem(editForm.attachments) || (editForm.shouldTransfer && !hasTransferTarget)
+          !isComplete ||
+          hasProblem(editForm.attachments) ||
+          (editForm.shouldTransfer && !hasTransferTarget)
         "
       />
     </template>
@@ -230,6 +232,12 @@ const allAvailableCoursesForTransfer = computed(() => {
       label: course.name,
     }))
     .sort((a, b) => a.label.localeCompare(b.label))
+})
+
+// The server keeps the old value of an empty field, which would look saved
+const isComplete = computed(() => {
+  const { name, professor, academicYear } = editForm.value
+  return Boolean(name.trim() && professor?.trim() && academicYear)
 })
 
 // "Transfer" needs a category and a course; otherwise saving would not move anything
