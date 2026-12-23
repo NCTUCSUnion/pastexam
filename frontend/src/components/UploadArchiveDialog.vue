@@ -31,15 +31,7 @@
                 <label>課程類別</label>
                 <Select
                   v-model="form.category"
-                  :options="[
-                    { name: '大一課程', value: 'freshman' },
-                    { name: '大二課程', value: 'sophomore' },
-                    { name: '大三課程', value: 'junior' },
-                    { name: '大四課程', value: 'senior' },
-                    { name: '研究所課程', value: 'graduate' },
-                    { name: '跨領域課程', value: 'interdisciplinary' },
-                    { name: '通識課程', value: 'general' },
-                  ]"
+                  :options="CATEGORY_OPTIONS"
                   optionLabel="name"
                   optionValue="value"
                   placeholder="選擇課程類別"
@@ -128,12 +120,7 @@
                 <label>考試類型</label>
                 <Select
                   v-model="form.type"
-                  :options="[
-                    { name: '期中考', value: 'midterm' },
-                    { name: '期末考', value: 'final' },
-                    { name: '小考', value: 'quiz' },
-                    { name: '其他', value: 'other' },
-                  ]"
+                  :options="ARCHIVE_TYPE_OPTIONS"
                   optionLabel="name"
                   optionValue="value"
                   placeholder="選擇考試類型"
@@ -299,7 +286,7 @@
                 </div>
                 <div>
                   <strong>考試類型：</strong>
-                  {{ getTypeName(form.type) }}
+                  {{ getArchiveTypeName(form.type) }}
                 </div>
                 <div><strong>考試名稱：</strong> {{ form.filename }}</div>
                 <div>
@@ -359,11 +346,17 @@
 </template>
 
 <script setup>
+import {
+  CATEGORY_OPTIONS,
+  ARCHIVE_TYPE_OPTIONS,
+  getCategoryName,
+  getArchiveTypeName,
+} from '../constants/archive'
 import { ref, computed, watch, nextTick, defineAsyncComponent } from 'vue'
 import { useToast } from 'primevue/usetoast'
 import { courseService, archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { useMountOnce } from '../utils/useMountOnce'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
@@ -496,29 +489,6 @@ function validateFilename() {
   isFilenameValid.value = regex.test(form.value.filename)
 }
 
-function getCategoryName(code) {
-  const categories = {
-    freshman: '大一課程',
-    sophomore: '大二課程',
-    junior: '大三課程',
-    senior: '大四課程',
-    graduate: '研究所課程',
-    interdisciplinary: '跨領域課程',
-    general: '通識課程',
-  }
-  return categories[code] || code
-}
-
-function getTypeName(code) {
-  const types = {
-    midterm: '期中考',
-    final: '期末考',
-    quiz: '小考',
-    other: '其他',
-  }
-  return types[code] || code
-}
-
 function formatFileSize(bytes) {
   if (bytes === 0) return '0 Bytes'
 
@@ -593,13 +563,8 @@ const handleUpload = async () => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Upload error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Upload error:',
       summary: '上傳失敗',
       detail: describeUploadError(error),
       life: error instanceof PdfPrepareError ? 8000 : 3000,
@@ -774,18 +739,3 @@ function resetForm() {
   closeUploadPreview()
 }
 </script>
-
-<style scoped>
-.flex-wrap {
-  flex-wrap: wrap;
-}
-
-.ellipsis {
-  display: inline-block;
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-}
-</style>

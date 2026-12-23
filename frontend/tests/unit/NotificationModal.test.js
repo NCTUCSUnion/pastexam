@@ -42,13 +42,11 @@ describe('NotificationModal', () => {
 
     const vm = wrapper.vm
 
-    expect(vm.resolveSeverity('danger')).toBe('danger')
-    expect(vm.resolveSeverity('info')).toBe('info')
-    expect(vm.resolveSeverityLabel('danger')).toBe('重要')
-    expect(vm.resolveSeverityLabel('info')).toBe('一般')
-
-    const formatted = vm.formatTimestamp(notification.created_at)
-    expect(formatted).toContain('01')
+    // The notice itself is shown by NotificationDetail
+    const detail = wrapper.findComponent({ name: 'NotificationDetail' })
+    expect(detail.props('notification')).toEqual(notification)
+    expect(detail.text()).toContain('系統維護')
+    expect(detail.text()).toContain('重要')
 
     vm.handleDismiss()
     expect(wrapper.emitted('dismiss')).toBeTruthy()
@@ -81,14 +79,15 @@ describe('NotificationModal', () => {
       },
     })
 
-    const vm = wrapper.vm
-
-    expect(vm.renderedBody).toBeTruthy()
+    expect(wrapper.find('.markdown-content').html()).toContain(
+      `<p>${markdownNotification.body}</p>`
+    )
     expect(renderMarkdown).toHaveBeenCalledWith(markdownNotification.body)
 
-    // Test computed property with null notification
+    // Without a notification only the empty message is shown
     await wrapper.setProps({ notification: null })
-    expect(vm.renderedBody).toBe('')
+    expect(wrapper.find('.markdown-content').exists()).toBe(false)
+    expect(wrapper.text()).toContain('目前沒有新的公告')
 
     // Test with empty body
     await wrapper.setProps({

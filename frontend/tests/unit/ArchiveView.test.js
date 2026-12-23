@@ -70,6 +70,10 @@ const updatedArchives = baseArchives.map((archive, index) => ({
   download_count: archive.download_count + index + 1,
 }))
 
+vi.mock('primevue/usetoast', () => ({
+  useToast: () => ({ add: toastAddMock }),
+}))
+
 vi.mock('@/api', () => ({
   courseService: {
     listCourses: listCoursesMock,
@@ -115,10 +119,6 @@ vi.mock('@/utils/auth', () => ({
   isAuthenticated: isAuthenticatedMock,
 }))
 
-vi.mock('@/utils/useTheme', () => ({
-  useTheme: () => ({ isDarkTheme: ref(false) }),
-}))
-
 vi.mock('@/utils/analytics', () => ({
   trackEvent: trackEventMock,
   EVENTS: {
@@ -130,7 +130,6 @@ vi.mock('@/utils/analytics', () => ({
     EDIT_ARCHIVE: 'edit-archive',
     DELETE_ARCHIVE: 'delete-archive',
     UPLOAD_ARCHIVE: 'upload-archive',
-    TOGGLE_SIDEBAR: 'toggle-sidebar',
   },
 }))
 
@@ -388,10 +387,6 @@ describe('ArchiveView', () => {
     expect(vm.formatDownloadCount(0)).toBe('0')
     expect(vm.formatDownloadCount(12)).toBe('12')
 
-    const initialSidebar = sidebarInjected.value
-    vm.toggleSidebar()
-    expect(sidebarInjected.value).toBe(!initialSidebar)
-
     wrapper.unmount()
   })
 
@@ -532,6 +527,19 @@ describe('ArchiveView', () => {
   })
 
   describe('mobile course drawer', () => {
+    // The layout follows the desktop media query; answer it from the test's window width
+    const originalMatchMedia = window.matchMedia
+    beforeEach(() => {
+      window.matchMedia = vi.fn((query) => ({
+        matches: query === '(min-width: 768px)' && window.innerWidth >= 768,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }))
+    })
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia
+    })
+
     const mountWithSidebar = (sidebarVisible) =>
       mount(ArchiveView, {
         global: {

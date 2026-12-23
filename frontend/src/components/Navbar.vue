@@ -115,10 +115,10 @@
     <NotificationCenterModal
       v-if="isAuthenticated && notificationCenterMounted"
       :visible="notificationStore.state.centerVisible"
-      :notifications="notificationStore.state.all"
-      :loading="notificationStore.state.loadingAll"
-      :error="Boolean(notificationStore.errors.all)"
-      @retry="notificationStore.refreshAll()"
+      :notifications="notificationStore.state.active"
+      :loading="notificationStore.state.loadingActive && !notificationStore.state.loadedActive"
+      :error="!notificationStore.state.loadedActive && Boolean(notificationStore.errors.active)"
+      @retry="notificationStore.refreshActive({ showPopup: false })"
       @update:visible="handleNotificationCenterVisible"
       @mark-seen="handleNotificationDetailSeen"
     />
@@ -159,6 +159,8 @@
 </template>
 
 <script>
+import { useBreakpoint } from '../utils/useBreakpoint'
+import { formatZhTw } from '../utils/time'
 import { defineAsyncComponent } from 'vue'
 import { getCurrentUser, isAuthenticated, setToken, removeToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
@@ -166,7 +168,7 @@ import { authService, courseService } from '../api'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { useNotifications } from '../utils/useNotifications'
 import { getIssueContext } from '../utils/issueContext'
 import { STORAGE_KEYS, removeLocalItem, getLocalJson, getLocalItem } from '../utils/storage'
@@ -213,8 +215,6 @@ export default {
       aiExamDialogMounted: false,
       notificationCenterMounted: false,
       coursesList: null,
-      // Tracked so the layout follows window resizes and device rotation
-      viewportWidth: typeof window === 'undefined' ? 0 : window.innerWidth,
     }
   },
   setup() {
@@ -222,8 +222,11 @@ export default {
     const router = useRouter()
     const toast = useToast()
     const notificationStore = useNotifications()
+    // Follows window resizes and device rotation
+    const { isDesktop: isDesktopView } = useBreakpoint()
 
     return {
+      isDesktopView,
       isDarkTheme,
       toggleTheme,
       router,
@@ -232,18 +235,9 @@ export default {
     }
   },
   mounted() {
-    if (typeof window !== 'undefined') {
-      window.addEventListener('resize', this.updateViewportWidth)
-    }
     this.checkAuthentication()
     if (this.isAuthenticated) {
       void this.initializeNotifications()
-    }
-  },
-
-  beforeUnmount() {
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('resize', this.updateViewportWidth)
     }
   },
 
@@ -288,11 +282,7 @@ export default {
       if (newValue) {
         void this.initializeNotifications()
       } else {
-        this.notificationStore.state.modalVisible = false
-        this.notificationStore.state.centerVisible = false
-        this.notificationStore.state.active = []
-        this.notificationStore.state.all = []
-        this.notificationStore.state.initialized = false
+        this.notificationStore.resetNotifications()
       }
     },
   },
@@ -310,10 +300,6 @@ export default {
       if (this.$refs.moreActionsMenu?.toggle) {
         this.$refs.moreActionsMenu.toggle(event)
       }
-    },
-
-    updateViewportWidth() {
-      this.viewportWidth = window.innerWidth
     },
 
     invokeMenuAction(action) {
@@ -512,15 +498,10 @@ export default {
           const { data } = await courseService.listCourses()
           this.coursesList = data
         } catch (error) {
-          console.error('Failed to load courses:', error)
-          if (isUnauthorizedError(error)) {
-            return
-          }
-          this.toast.add({
-            severity: 'error',
+          notifyError(this.toast, error, {
+            log: 'Failed to load courses:',
             summary: '載入失敗',
             detail: '無法載入課程列表',
-            life: 3000,
           })
         }
       }
@@ -656,7 +637,6 @@ export default {
     },
 
     formatTimestamp(timestamp) {
-      const date = new Date(timestamp)
       const options = {
         year: 'numeric',
         month: '2-digit',
@@ -667,7 +647,7 @@ export default {
         timeZone: 'Asia/Taipei',
         hour12: false,
       }
-      return date.toLocaleString('zh-TW', options) + ' (UTC+8)'
+      return formatZhTw(timestamp, options) + ' (UTC+8)'
     },
 
     formatIssueBody(description, contact, systemInfo, type) {
@@ -740,10 +720,6 @@ export default {
   },
 
   computed: {
-    isDesktopView() {
-      return this.viewportWidth >= 768
-    },
-
     pendingNotification() {
       return this.notificationStore.latestUnseenNotification?.value || null
     },

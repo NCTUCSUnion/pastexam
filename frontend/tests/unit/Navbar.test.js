@@ -20,14 +20,15 @@ const notificationStoreMock = vi.hoisted(() => ({
   state: {
     modalVisible: false,
     centerVisible: false,
-    all: [],
     active: [],
     initialized: false,
-    loadingAll: false,
+    loadingActive: false,
+    loadedActive: false,
   },
-  errors: { active: null, all: null },
+  errors: { active: null },
   initNotifications: vi.fn(),
-  refreshAll: vi.fn(),
+  refreshActive: vi.fn(),
+  resetNotifications: vi.fn(),
   openCenter: vi.fn(),
   markNotificationAsSeen: vi.fn(),
   dismissNotification: vi.fn(),
@@ -137,10 +138,11 @@ describe('Navbar methods', () => {
     toastAddMock.mockReset()
     notificationStoreMock.state.modalVisible = false
     notificationStoreMock.state.centerVisible = false
-    notificationStoreMock.state.all = []
     notificationStoreMock.state.active = []
     notificationStoreMock.state.initialized = false
-    notificationStoreMock.state.loadingAll = false
+    notificationStoreMock.state.loadingActive = false
+    notificationStoreMock.state.loadedActive = false
+    notificationStoreMock.resetNotifications.mockReset()
     notificationStoreMock.initNotifications.mockReset()
     notificationStoreMock.openCenter.mockReset()
     notificationStoreMock.markNotificationAsSeen.mockReset()
@@ -365,18 +367,6 @@ describe('Navbar methods', () => {
     hideSpy.mockClear()
     Navbar.methods.invokeMenuAction.call(ctx, 'not-a-function')
     expect(hideSpy).toHaveBeenCalled()
-  })
-
-  it('follows the window width instead of the width at first render', () => {
-    expect(Navbar.computed.isDesktopView.call({ viewportWidth: 1280 })).toBe(true)
-    expect(Navbar.computed.isDesktopView.call({ viewportWidth: 744 })).toBe(false)
-
-    const ctx = { viewportWidth: 1280 }
-    const originalWidth = window.innerWidth
-    Object.defineProperty(window, 'innerWidth', { value: 700, configurable: true })
-    Navbar.methods.updateViewportWidth.call(ctx)
-    expect(ctx.viewportWidth).toBe(700)
-    Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true })
   })
 
   it('checks authentication and updates user data', () => {
@@ -744,21 +734,12 @@ describe('Navbar methods', () => {
       initializeNotifications: initSpy,
     }
 
-    notificationStoreMock.state.modalVisible = true
-    notificationStoreMock.state.centerVisible = true
-    notificationStoreMock.state.active = [1]
-    notificationStoreMock.state.all = [1, 2]
-    notificationStoreMock.state.initialized = true
-
     await Navbar.watch.isAuthenticated.call(ctx, true)
     expect(initSpy).toHaveBeenCalled()
+    expect(notificationStoreMock.resetNotifications).not.toHaveBeenCalled()
 
     await Navbar.watch.isAuthenticated.call(ctx, false)
-    expect(notificationStoreMock.state.modalVisible).toBe(false)
-    expect(notificationStoreMock.state.centerVisible).toBe(false)
-    expect(notificationStoreMock.state.active).toEqual([])
-    expect(notificationStoreMock.state.all).toEqual([])
-    expect(notificationStoreMock.state.initialized).toBe(false)
+    expect(notificationStoreMock.resetNotifications).toHaveBeenCalledTimes(1)
   })
 
   it('renders template states for authentication transitions', async () => {

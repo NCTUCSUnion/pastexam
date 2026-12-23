@@ -11,7 +11,8 @@
   --code-text: #212529;
   --title-gradient-start: #495057;
   --title-gradient-end: #6c757d;
-  --code-bg-svg-fill: rgba(60, 60, 60, 0.16);
+  /* Tile of the drifting code background */
+  --code-bg-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300' viewBox='0 0 300 300'><text x='20' y='30' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>{}</text><text x='170' y='80' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>for()</text><text x='60' y='150' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>if()</text><text x='200' y='200' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>while</text><text x='120' y='240' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>;</text><text x='40' y='100' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>==</text></svg>");
 
   /* Code highlighting - Light theme */
   --code-keyword: #d73a49;
@@ -39,7 +40,7 @@
   --code-text: #f8f8f2;
   --title-gradient-start: #a2a9b0;
   --title-gradient-end: #d5d9e0;
-  --code-bg-svg-fill: rgba(255, 255, 255, 0.12);
+  --code-bg-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300' viewBox='0 0 300 300'><text x='20' y='30' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>{}</text><text x='170' y='80' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>for()</text><text x='60' y='150' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>if()</text><text x='200' y='200' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>while</text><text x='120' y='240' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>;</text><text x='40' y='100' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>==</text></svg>");
 
   /* Code highlighting - Dark theme (brighter) */
   --code-keyword: #ff92df;

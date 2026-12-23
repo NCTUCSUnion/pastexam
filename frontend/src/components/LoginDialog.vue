@@ -9,7 +9,7 @@
     :style="{ width: '350px', maxWidth: '85vw' }"
     :autoFocus="false"
   >
-    <div class="p-fluid w-full">
+    <div class="w-full">
       <div class="field mt-2 w-full">
         <FloatLabel variant="on" class="w-full">
           <InputText
@@ -39,7 +39,7 @@
         <Button
           label="登入"
           type="submit"
-          class="p-button-primary w-full"
+          class="w-full"
           @click="$emit('local-login')"
           :loading="loading"
         />

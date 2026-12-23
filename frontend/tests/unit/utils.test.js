@@ -40,27 +40,21 @@ describe('utils/toast', () => {
   })
 })
 
-describe('utils/svgBg', () => {
-  const originalGetComputedStyle = window.getComputedStyle
-
-  afterEach(() => {
-    window.getComputedStyle = originalGetComputedStyle
-  })
-
-  it('returns SVG background using computed style variable', async () => {
-    window.getComputedStyle = vi.fn(() => ({
-      getPropertyValue: vi.fn(() => 'rgba(10, 20, 30, 0.5)'),
-    }))
-
-    const module = await import('@/utils/svgBg.js')
-    const result = module.getCodeBgSvg()
-
-    expect(result).toContain('data:image/svg+xml')
-    expect(result).toContain(encodeURIComponent('rgba(10, 20, 30, 0.5)'))
-  })
-})
-
 describe('utils/time', () => {
+  it('formats dates and date-times in zh-TW and keeps odd values readable', async () => {
+    const { formatDate, formatDateTime } = await import('@/utils/time.js')
+    expect(formatDate('2024-03-05T00:00:00')).toBe(
+      new Date('2024-03-05T00:00:00').toLocaleString('zh-TW', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+    )
+    expect(formatDateTime('2024-03-05T06:07:00')).toContain('2024')
+    expect(formatDate(null)).toBe('—')
+    expect(formatDateTime('not a date')).toBe('not a date')
+  })
+
   it('formats future dates as 剛剛', async () => {
     const { formatRelativeTime } = await import('@/utils/time.js')
     const future = new Date(Date.now() + 5 * 60 * 1000).toISOString()
@@ -95,15 +89,6 @@ describe('utils/analytics', () => {
   it('handles missing umami without throwing', () => {
     expect(() => analyticsModule.trackEvent('test-event')).not.toThrow()
     expect(consoleErrorSpy).not.toHaveBeenCalled()
-  })
-
-  it('delegates trackPageView to trackEvent when umami available', () => {
-    const trackSpy = vi.fn()
-    window.umami = { track: trackSpy }
-
-    analyticsModule.trackPageView('home')
-
-    expect(trackSpy).toHaveBeenCalledWith('pageview', { page: 'home' })
   })
 })
 

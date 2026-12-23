@@ -15,7 +15,7 @@
         <div class="text-xl leading-tight font-semibold">問題回報</div>
       </div>
     </template>
-    <div class="p-fluid w-full">
+    <div class="w-full">
       <div class="field">
         <label for="issue-type" class="font-semibold">問題類型</label>
         <Select

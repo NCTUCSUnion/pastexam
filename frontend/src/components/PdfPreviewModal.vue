@@ -176,7 +176,9 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useBreakpoint } from '../utils/useBreakpoint'
+import { ARCHIVE_TYPES } from '../constants/archive'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { GlobalWorkerOptions } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 // No '@tato30/vue-pdf/style.css': it only styles the text and annotation layers,
@@ -258,16 +260,11 @@ const localVisible = computed({
   set: (value) => emit('update:visible', value),
 })
 
-const matchesMobile = () =>
-  typeof window !== 'undefined' && window.matchMedia
-    ? window.matchMedia('(max-width: 768px)').matches
-    : false
-
 const defaultDiscussionOpen = (mobile) =>
   mobile ? false : getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
 
 const isMaximized = ref(false)
-const isMobile = ref(matchesMobile())
+const { isMobile } = useBreakpoint()
 const discussionOpen = ref(defaultDiscussionOpen(isMobile.value))
 // The side panel opens a WebSocket and loads the history, so it is only created once
 // it is shown, and kept while it is collapsed so the close animation still has content
@@ -283,13 +280,7 @@ const discussionEnabled = computed(
 
 const archiveTypeLabel = computed(() => {
   const archiveTypeKey = (props.archiveType || '').trim().toLowerCase()
-  const map = {
-    midterm: '期中考',
-    final: '期末考',
-    quiz: '小考',
-    other: '其他',
-  }
-  return map[archiveTypeKey] || (props.archiveType || '').trim()
+  return ARCHIVE_TYPES[archiveTypeKey] || (props.archiveType || '').trim()
 })
 
 const metaTextItems = computed(() => {
@@ -479,30 +470,13 @@ function handleDesktopDefaultOpenChange(isOpen) {
   discussionOpen.value = Boolean(isOpen)
 }
 
-function updateIsMobile() {
-  const prev = isMobile.value
-  const next = matchesMobile()
-
-  isMobile.value = next
-  if (next) {
+watch(isMobile, (mobile) => {
+  if (mobile) {
     discussionOpen.value = false
-  } else if (prev && !next) {
+  } else {
+    // Back on a wide screen: follow the desktop preference and drop the phone modal
     discussionOpen.value = getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
-  }
-  if (prev && !next) {
     discussionModalVisible.value = false
-  }
-}
-
-onMounted(() => {
-  if (typeof window !== 'undefined') {
-    window.addEventListener('resize', updateIsMobile, { passive: true })
-  }
-})
-
-onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('resize', updateIsMobile)
   }
 })
 

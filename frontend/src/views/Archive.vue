@@ -1,5 +1,5 @@
 <template>
-  <div class="h-full" ref="archiveView" @toggle-sidebar="toggleSidebar">
+  <div class="h-full">
     <div class="flex h-full relative">
       <!-- Desktop/Tablet Sidebar -->
       <div class="sidebar hidden md:block" :class="{ collapsed: !sidebarVisible }">
@@ -14,27 +14,11 @@
 
           <!-- Scrollable content section -->
           <div class="flex-1 overflow-auto p-3 pt-0">
-            <div v-if="searchQuery" class="search-results">
-              <div v-if="filteredCategories.length === 0" class="p-3 text-center text-500">
-                <i class="pi pi-search text-2xl mb-2"></i>
-                <div>查無搜尋結果</div>
-              </div>
-              <div v-for="category in filteredCategories" :key="category.label" class="mb-2">
-                <div class="text-sm mb-1" style="color: var(--text-secondary)">
-                  {{ category.label }}
-                </div>
-                <div class="flex flex-col gap-1">
-                  <Button
-                    v-for="course in category.items"
-                    :key="course.label"
-                    class="p-button-text search-result-btn text-color"
-                    @click="filterBySubject({ label: course.label, id: course.id })"
-                  >
-                    <span class="ellipsis">{{ course.label }}</span>
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <CourseSearchResults
+              v-if="searchQuery"
+              :categories="filteredCategories"
+              @select="filterBySubject"
+            />
             <PanelMenu
               v-else
               :model="menuItems"
@@ -84,32 +68,16 @@
 
           <!-- Scrollable course selection section -->
           <div class="flex-1 overflow-auto">
-            <div v-if="searchQuery" class="search-results">
-              <div v-if="filteredCategories.length === 0" class="p-3 text-center text-500">
-                <i class="pi pi-search text-2xl mb-2"></i>
-                <div>查無搜尋結果</div>
-              </div>
-              <div v-for="category in filteredCategories" :key="category.label" class="mb-2">
-                <div class="text-sm mb-1" style="color: var(--text-secondary)">
-                  {{ category.label }}
-                </div>
-                <div class="flex flex-col gap-1">
-                  <Button
-                    v-for="course in category.items"
-                    :key="course.label"
-                    class="p-button-text search-result-btn text-color"
-                    @click="
-                      () => {
-                        filterBySubject({ label: course.label, id: course.id })
-                        sidebarVisible = false
-                      }
-                    "
-                  >
-                    <span class="ellipsis">{{ course.label }}</span>
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <CourseSearchResults
+              v-if="searchQuery"
+              :categories="filteredCategories"
+              @select="
+                (course) => {
+                  filterBySubject(course)
+                  sidebarVisible = false
+                }
+              "
+            />
             <PanelMenu v-else :model="mobileMenuItems" multiple class="w-full" />
           </div>
         </div>
@@ -326,6 +294,15 @@
 </template>
 
 <script setup>
+import { useToast } from 'primevue/usetoast'
+import CourseSearchResults from '../components/CourseSearchResults.vue'
+import { useBreakpoint } from '../utils/useBreakpoint'
+import {
+  COURSE_CATEGORIES,
+  CATEGORY_OPTIONS,
+  ARCHIVE_TYPES,
+  getCategoryName,
+} from '../constants/archive'
 defineOptions({
   name: 'ArchiveView',
 })
@@ -334,9 +311,9 @@ import { ref, computed, onMounted, watch, inject, onBeforeUnmount, defineAsyncCo
 import { courseService, archiveService } from '../api'
 import { useMountOnce } from '../utils/useMountOnce'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
-import { useTheme } from '../utils/useTheme'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { setIssueContextProvider } from '../utils/issueContext'
 import { archiveFileName, saveBytes, startDownload } from '../utils/download'
@@ -347,26 +324,14 @@ const UploadArchiveDialog = defineAsyncComponent(
 )
 const EditArchiveDialog = defineAsyncComponent(() => import('../components/EditArchiveDialog.vue'))
 
-const toast = inject('toast')
+const toast = useToast()
 const confirm = inject('confirm')
 
-const { isDarkTheme } = useTheme()
 const sidebarVisible = inject('sidebarVisible')
 
-// Check if we're on mobile
-const isMobile = ref(false)
-
-const checkDevice = () => {
-  isMobile.value = window.innerWidth < 768
-}
-
-onMounted(() => {
-  checkDevice()
-  window.addEventListener('resize', checkDevice)
-})
+const { isMobile } = useBreakpoint()
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', checkDevice)
   if (searchDebounceTimer) {
     clearTimeout(searchDebounceTimer)
   }
@@ -431,24 +396,6 @@ const expandedPanels = ref([])
 const expandedMenuItems = ref({})
 const shouldResetPanels = ref(true)
 
-const CATEGORIES = {
-  freshman: { name: '大一課程', icon: 'pi pi-fw pi-book', tag: '大一' },
-  sophomore: { name: '大二課程', icon: 'pi pi-fw pi-book', tag: '大二' },
-  junior: { name: '大三課程', icon: 'pi pi-fw pi-book', tag: '大三' },
-  senior: { name: '大四課程', icon: 'pi pi-fw pi-book', tag: '大四' },
-  graduate: {
-    name: '研究所課程',
-    icon: 'pi pi-fw pi-graduation-cap',
-    tag: '研究所',
-  },
-  interdisciplinary: {
-    name: '跨領域課程',
-    icon: 'pi pi-fw pi-globe',
-    tag: '跨領域',
-  },
-  general: { name: '通識課程', icon: 'pi pi-fw pi-lightbulb', tag: '通識' },
-}
-
 const coursesList = ref({
   freshman: [],
   sophomore: [],
@@ -469,24 +416,10 @@ const ARCHIVE_COLUMNS = [
   { label: '操作', width: '35%' },
 ]
 
-const archiveTypeConfig = {
-  midterm: {
-    name: '期中考',
-    severity: 'secondary',
-  },
-  final: {
-    name: '期末考',
-    severity: 'secondary',
-  },
-  quiz: {
-    name: '小考',
-    severity: 'secondary',
-  },
-  other: {
-    name: '其他',
-    severity: 'secondary',
-  },
-}
+// Every exam type shows as a grey tag
+const archiveTypeConfig = Object.fromEntries(
+  Object.entries(ARCHIVE_TYPES).map(([type, name]) => [type, { name, severity: 'secondary' }])
+)
 
 const years = ref([])
 const professors = ref([])
@@ -547,7 +480,7 @@ onBeforeUnmount(unregisterIssueContext)
 const menuItems = computed(() => {
   if (!coursesList.value) return []
 
-  return Object.entries(CATEGORIES).map(([key, category]) => ({
+  return Object.entries(COURSE_CATEGORIES).map(([key, category]) => ({
     key: key,
     label: category.name,
     icon: category.icon,
@@ -597,7 +530,10 @@ const filteredCategories = computed(() => {
 })
 
 function getCategoryKey(categoryLabel) {
-  return Object.keys(CATEGORIES).find((key) => CATEGORIES[key].name === categoryLabel) || ''
+  return (
+    Object.keys(COURSE_CATEGORIES).find((key) => COURSE_CATEGORIES[key].name === categoryLabel) ||
+    ''
+  )
 }
 
 function getCategoryKeyForCourse(courseId) {
@@ -662,15 +598,10 @@ async function fetchCourses() {
     // Always take the new list: a rename keeps the count the same but must still show
     coursesList.value = response.data
   } catch (error) {
-    console.error('Error fetching courses:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Error fetching courses:',
       summary: '載入失敗',
       detail: '無法載入課程資料',
-      life: 3000,
     })
   } finally {
     loading.value = false
@@ -791,20 +722,15 @@ async function fetchArchives(pendingRequest = null) {
     setArchives(response.data.map(toListArchive))
   } catch (error) {
     if (requestId !== archivesRequestSeq) return
-    console.error('Error fetching archives:', error)
     // Never leave another course's archives under this course's title
     if (archivesCourseId !== courseId) {
       archivesCourseId = null
       clearArchives()
     }
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Error fetching archives:',
       summary: '載入失敗',
       detail: '無法載入考古題資料',
-      life: 3000,
     })
   } finally {
     if (requestId === archivesRequestSeq) {
@@ -907,15 +833,10 @@ async function saveArchiveFromPreview(archive, getPdfBytes) {
 }
 
 function showDownloadError(error) {
-  console.error('Download error:', error)
-  if (isUnauthorizedError(error)) {
-    return
-  }
-  toast.add({
-    severity: 'error',
+  notifyError(toast, error, {
+    log: 'Download error:',
     summary: '下載失敗',
     detail: '無法取得下載連結',
-    life: 3000,
   })
 }
 
@@ -1013,14 +934,7 @@ function closePreview() {
   previewError.value = false
 }
 
-function getCategoryName(code) {
-  return CATEGORIES[code]?.name || code
-}
-
-const categoryOptions = Object.entries(CATEGORIES).map(([value, category]) => ({
-  name: category.name,
-  value: value,
-}))
+const categoryOptions = CATEGORY_OPTIONS
 
 watch(
   () => groupedArchives.value,
@@ -1098,15 +1012,10 @@ const deleteArchive = async (archive) => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Delete error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Delete error:',
       summary: '刪除失敗',
       detail: '發生錯誤，請稍後再試',
-      life: 3000,
     })
   }
 }
@@ -1198,8 +1107,6 @@ onMounted(async () => {
   }
 })
 
-watch(isDarkTheme, () => {})
-
 // `result` holds the new archive and its course, so nothing has to be reloaded
 function handleUploadSuccess(result) {
   trackEvent(EVENTS.UPLOAD_ARCHIVE, {
@@ -1213,7 +1120,7 @@ function handleUploadSuccess(result) {
 }
 
 function getCategoryTag(categoryLabel) {
-  const category = Object.values(CATEGORIES).find((cat) => cat.name === categoryLabel)
+  const category = Object.values(COURSE_CATEGORIES).find((cat) => cat.name === categoryLabel)
   return category?.tag || categoryLabel
 }
 
@@ -1222,11 +1129,6 @@ function formatDownloadCount(count) {
     return '0'
   }
   return count.toString()
-}
-
-function toggleSidebar() {
-  trackEvent(EVENTS.TOGGLE_SIDEBAR, { visible: !sidebarVisible.value })
-  sidebarVisible.value = !sidebarVisible.value
 }
 
 async function handlePreviewDownload(onComplete, getPdfBytes) {
@@ -1294,24 +1196,6 @@ const mobileMenuItems = computed(() => {
   background-color: var(--bg-primary);
 }
 
-:deep(.p-sidebar) {
-  padding: 0;
-  background-color: var(--bg-primary);
-  z-index: 2;
-  border-right: 1px solid var(--border-color);
-}
-
-:deep(.p-sidebar-header) {
-  padding: 1rem;
-  border-bottom: 1px solid var(--border-color);
-  background-color: var(--bg-primary);
-}
-
-:deep(.p-sidebar-content) {
-  padding: 1rem;
-  background-color: var(--bg-primary);
-}
-
 :deep(.p-accordioncontent),
 :deep(.p-accordioncontent-wrapper),
 :deep(.p-accordioncontent-content) {
@@ -1319,26 +1203,6 @@ const mobileMenuItems = computed(() => {
   max-width: 100%;
   min-width: 0;
   overflow-x: hidden;
-}
-
-:deep(.p-input-icon-left) {
-  width: 100%;
-}
-
-:deep(.p-input-icon-left i) {
-  left: 0.75rem;
-}
-
-:deep(.p-input-icon-left input) {
-  padding-left: 2.5rem;
-  background: var(--bg-primary);
-  border-color: var(--border-color);
-  color: var(--text-color);
-}
-
-:deep(.p-input-icon-left input:focus) {
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 1px var(--primary-color);
 }
 
 .sidebar {
@@ -1407,27 +1271,6 @@ const mobileMenuItems = computed(() => {
   z-index: 1;
 }
 
-.ellipsis {
-  display: inline-block;
-  max-width: 90%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-}
-
-.search-result-btn {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: left;
-  padding: 0.5rem;
-  border-radius: 4px;
-}
-
-.search-results .text-sm {
-  font-size: 0.875rem;
-}
-
 /* Mobile sidebar specific styles */
 .mobile-drawer {
   display: none;
@@ -1437,46 +1280,6 @@ const mobileMenuItems = computed(() => {
   .mobile-drawer {
     display: block;
   }
-}
-
-:deep(.mobile-drawer .p-sidebar) {
-  z-index: 1000;
-}
-
-:deep(.mobile-drawer .p-sidebar-content) {
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-:deep(.mobile-drawer .p-sidebar-header) {
-  padding: 1rem;
-  border-bottom: 1px solid var(--border-color);
-  background-color: var(--bg-primary);
-  position: relative;
-}
-
-:deep(.mobile-drawer .p-sidebar-close) {
-  position: absolute;
-  top: 50%;
-  right: 1rem;
-  transform: translateY(-50%);
-  width: 2rem;
-  height: 2rem;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: 1px solid var(--border-color);
-  color: var(--text-color);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-:deep(.mobile-drawer .p-sidebar-close:hover) {
-  background: var(--highlight-bg);
 }
 
 /* Per-year archive tables, styled like the PrimeVue DataTable they replace */
@@ -1685,17 +1488,12 @@ const mobileMenuItems = computed(() => {
 }
 
 /* Scrollable content styles */
-.sidebar .search-results,
-.mobile-drawer .search-results {
-  padding: 0.5rem;
-}
-
-.sidebar .search-results {
+.sidebar :deep(.search-results) {
   white-space: nowrap;
   overflow: hidden;
 }
 
-.sidebar .search-results .p-button {
+.sidebar :deep(.search-results .p-button) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

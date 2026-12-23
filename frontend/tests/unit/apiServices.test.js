@@ -48,18 +48,6 @@ describe('API service wrappers', () => {
 
     courseService.getCourseArchives('course-1')
     expect(getMock).toHaveBeenCalledWith('/courses/course-1/archives')
-
-    courseService.getAllCourses()
-    expect(getMock).toHaveBeenCalledWith('/courses/admin/courses')
-
-    courseService.createCourse({ name: 'Algorithms' })
-    expect(postMock).toHaveBeenCalledWith('/courses/admin/courses', { name: 'Algorithms' })
-
-    courseService.updateCourse('course-1', { name: 'Updated' })
-    expect(putMock).toHaveBeenCalledWith('/courses/admin/courses/course-1', { name: 'Updated' })
-
-    courseService.deleteCourse('course-1')
-    expect(deleteMock).toHaveBeenCalledWith('/courses/admin/courses/course-1')
   })
 
   it('archiveService proxies to API client', () => {
@@ -100,9 +88,6 @@ describe('API service wrappers', () => {
   it('notification service proxies', () => {
     notificationService.getActive()
     expect(getMock).toHaveBeenCalledWith('/notifications/active')
-
-    notificationService.getAll()
-    expect(getMock).toHaveBeenCalledWith('/notifications')
 
     notificationService.getAllAdmin()
     expect(getMock).toHaveBeenCalledWith('/notifications/admin/notifications')

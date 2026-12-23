@@ -104,9 +104,8 @@ defineOptions({
   name: 'HomeView',
 })
 
-import { ref, onMounted, computed, watch, onUnmounted, nextTick } from 'vue'
+import { ref, onMounted, computed, onUnmounted, nextTick } from 'vue'
 import { useTheme } from '../utils/useTheme'
-import { getCodeBgSvg } from '../utils/svgBg'
 import { memeService, statisticsService } from '../api'
 
 const { isDarkTheme } = useTheme()
@@ -176,7 +175,6 @@ const statistics = computed(() => [
 ])
 
 let typingInterval
-let statsInterval = null
 let animationIntervals = {}
 
 // highlight.js is most of this page's code; fetch it alongside the API calls
@@ -189,20 +187,13 @@ const loadHighlighter = () =>
     })
 
 onMounted(async () => {
-  setBg()
   const highlighter = loadHighlighter()
   await Promise.all([fetchRandomMeme(highlighter), fetchStatistics()])
-  // startStatsUpdates()
 })
 
 onUnmounted(() => {
   clearInterval(typingInterval)
-  clearInterval(statsInterval)
   Object.values(animationIntervals).forEach(clearInterval)
-})
-
-watch(isDarkTheme, () => {
-  setBg()
 })
 
 async function fetchRandomMeme(highlighter) {
@@ -337,19 +328,6 @@ function formatNumber(num) {
     return 'NaN'
   }
   return num.toString()
-}
-
-// function startStatsUpdates() {
-//   statsInterval = setInterval(async () => {
-//     await fetchStatistics()
-//   }, 30000)
-// }
-
-function setBg() {
-  const el = document.querySelector('.code-background')
-  if (el) {
-    el.style.setProperty('--code-bg-image', getCodeBgSvg())
-  }
 }
 </script>
 

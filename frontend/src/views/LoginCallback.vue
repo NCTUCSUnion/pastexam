@@ -29,8 +29,6 @@
 </template>
 
 <script>
-import { useTheme } from '../utils/useTheme'
-import { getCodeBgSvg } from '../utils/svgBg'
 import { setToken } from '../utils/auth'
 import { authService } from '../api'
 
@@ -51,25 +49,12 @@ export default {
       errorMessage: '',
     }
   },
-  setup() {
-    const { isDarkTheme } = useTheme()
-    return {
-      isDarkTheme,
-    }
-  },
   methods: {
     goToHome() {
       this.$router.push('/')
     },
-    setBg() {
-      const el = document.querySelector('.code-background')
-      if (el) {
-        el.style.setProperty('--code-bg-image', getCodeBgSvg())
-      }
-    },
   },
   async mounted() {
-    this.setBg()
     const urlParams = new URLSearchParams(window.location.search)
     const error = urlParams.get('error')
     const code = urlParams.get('code')
@@ -85,11 +70,6 @@ export default {
       console.error('Login callback error:', err)
       this.errorMessage = '登入連結已失效，請重新登入。'
     }
-  },
-  watch: {
-    isDarkTheme() {
-      this.setBg()
-    },
   },
 }
 </script>
