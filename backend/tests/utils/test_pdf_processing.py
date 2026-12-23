@@ -1,4 +1,5 @@
 import io
+import json
 from pathlib import Path
 
 import pikepdf
@@ -6,7 +7,8 @@ import pypdfium2
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from app.utils.pdf_processing import run_step
+from app.utils import pdf_processing
+from app.utils.pdf_processing import PdfStepError, run_step, unsure_pages_file
 
 
 def _photo_pdf(path: Path, size=(3000, 4000), quality=98) -> Path:
@@ -106,4 +108,46 @@ async def test_a_broken_file_is_left_alone(tmp_path):
     source = tmp_path / "in.pdf"
     source.write_bytes(io.BytesIO(b"%PDF-1.4 broken").getvalue())
 
-    assert await run_step("compress", source, tmp_path / "out.pdf") is False
+    with pytest.raises(PdfStepError):
+        await run_step("compress", source, tmp_path / "out.pdf")
+    assert not (tmp_path / "out.pdf").exists()
+
+
+@pytest.mark.asyncio
+async def test_rotate_turns_the_pages_it_is_told_to(tmp_path):
+    source = _exam_pdf(tmp_path / "in.pdf", [0, 270, 180])
+    target = tmp_path / "out.pdf"
+
+    assert await run_step("rotate", source, target, '{"2": 1, "3": 2}') is True
+
+    with pikepdf.open(target) as pdf:
+        assert [int(page.get("/Rotate", 0)) for page in pdf.pages] == [0, 90, 180]
+
+
+def test_a_page_in_doubt_is_listed_and_not_turned(tmp_path, monkeypatch):
+    source = _exam_pdf(tmp_path / "in.pdf", [0, 90, 180])
+    target = tmp_path / "out.pdf"
+    answers = iter([0, 3, None])
+    monkeypatch.setattr(
+        pdf_processing, "_turns_needed", lambda page, model: next(answers)
+    )
+
+    pdf_processing.turn(source, target)
+
+    assert json.loads(unsure_pages_file(target).read_text()) == [3]
+    with pikepdf.open(target) as pdf:
+        assert [int(page.get("/Rotate", 0)) for page in pdf.pages] == [0, 270, 0]
+
+
+@pytest.mark.asyncio
+async def test_a_turned_page_is_read_again(tmp_path):
+    sideways = _exam_pdf(tmp_path / "in.pdf", [270])
+    first, turned, target = (tmp_path / f"{name}.pdf" for name in "abc")
+    await run_step("ocr", sideways, first)
+    await run_step("rotate", first, turned, '{"1": 1}')
+
+    assert await run_step("reread", turned, target, "1") is True
+
+    assert "complexity of merge sort" in _text(target)
+    # Not twice: the text from before is gone
+    assert _text(target).count("24.") <= 1

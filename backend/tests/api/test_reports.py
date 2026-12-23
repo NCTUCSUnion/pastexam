@@ -2,8 +2,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
+from app.api.services import reports
 from app.core.config import settings
 from app.main import app
 from app.models.models import (
@@ -12,9 +13,11 @@ from app.models.models import (
     Course,
     CourseCategory,
     ReviewItem,
+    ReviewItemType,
     UserRoles,
 )
 from app.utils.auth import get_current_user
+from app.utils.review_items import add_archive_item
 
 SITE_ISSUE = {
     "type": "site_issue",
@@ -208,3 +211,101 @@ async def test_only_admins_see_and_handle_reports(client, people):
     assert (await client.get("/reports/admin/pending-count")).status_code == 403
     response = await client.post("/reports/admin/items/1/handle", json={"result": "x"})
     assert response.status_code == 403
+
+
+@pytest_asyncio.fixture
+async def noticed(session_maker, archive, monkeypatch):
+    """Adds what the site notices about an archive, and collects the jobs started."""
+    jobs = []
+
+    async def start_job(name):
+        jobs.append(name)
+
+    monkeypatch.setattr(reports, "start_job", start_job)
+
+    async def _add(item_type, details):
+        async with session_maker() as session:
+            await add_archive_item(session, item_type, archive[0], details)
+            await session.commit()
+            return await session.scalar(
+                select(ReviewItem.id).where(ReviewItem.type == item_type.value)
+            )
+
+    _add.jobs = jobs
+    return _add
+
+
+@pytest.mark.asyncio
+async def test_an_admin_corrects_the_direction_of_pages(
+    client, people, noticed, session_maker
+):
+    item_id = await noticed(ReviewItemType.ORIENTATION, {"pages": [2, 5]})
+    _login(people[2])
+    path = f"/reports/admin/items/{item_id}/turn"
+    for turns in ({"2": 1}, {"2": 1, "5": 4}, {"2": 1, "5": 0, "6": 1}):
+        assert (await client.post(path, json={"turns": turns})).status_code == 422
+    # Not an item of this kind
+    wrong = await client.post(f"/reports/admin/items/{item_id}/reprocess")
+    assert wrong.status_code == 404
+
+    response = await client.post(path, json={"turns": {"2": 1, "5": 0}})
+    assert response.status_code == 200
+    assert noticed.jobs == ["turn_pages_task"]
+    async with session_maker() as session:
+        item = await session.get(ReviewItem, item_id)
+        assert item.details == {"pages": [2, 5], "turns": {"2": 1}}
+        assert item.handled_by_id == people[2].id
+    assert (
+        await client.post(path, json={"turns": {"2": 1, "5": 0}})
+    ).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_pages_that_are_right_need_no_job(client, people, noticed):
+    item_id = await noticed(ReviewItemType.ORIENTATION, {"pages": [2]})
+    _login(people[2])
+    response = await client.post(
+        f"/reports/admin/items/{item_id}/turn", json={"turns": {"2": 0}}
+    )
+    assert response.json()["result"] == "確認無誤"
+    assert noticed.jobs == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_file_is_processed_again(
+    client, people, noticed, archive, session_maker
+):
+    item_id = await noticed(ReviewItemType.PROCESSING_FAILED, {"failed": ["ocr"]})
+    async with session_maker() as session:
+        (await session.get(Archive, archive[0])).processed_at = datetime.now(UTC)
+        await session.commit()
+    _login(people[2])
+    response = await client.post(f"/reports/admin/items/{item_id}/reprocess")
+    assert response.status_code == 200
+    assert noticed.jobs == ["process_archive_task"]
+    async with session_maker() as session:
+        assert (await session.get(Archive, archive[0])).processed_at is None
+
+
+@pytest.mark.asyncio
+async def test_problems_of_a_deleted_archive_are_not_shown(
+    client, people, noticed, archive, session_maker
+):
+    await noticed(ReviewItemType.ORIENTATION, {"pages": [2]})
+    _login(people[2])
+    assert (await client.get("/reports/admin/items")).json()["total"] == 1
+    async with session_maker() as session:
+        (await session.get(Archive, archive[0])).deleted_at = datetime.now(UTC)
+        await session.commit()
+    assert (await client.get("/reports/admin/items")).json()["total"] == 0
+    assert (await client.get("/reports/admin/pending-count")).json() == {"count": 0}
+
+
+@pytest.mark.asyncio
+async def test_only_admins_change_files(client, people, noticed):
+    item_id = await noticed(ReviewItemType.ORIENTATION, {"pages": [2]})
+    _login(people[0])
+    path = f"/reports/admin/items/{item_id}"
+    response = await client.post(f"{path}/turn", json={"turns": {"2": 1}})
+    assert response.status_code == 403
+    assert (await client.post(f"{path}/reprocess")).status_code == 403

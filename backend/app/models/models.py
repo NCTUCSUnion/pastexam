@@ -35,6 +35,15 @@ class ArchiveType(str, PyEnum):
     OTHER = "other"
 
 
+# As the website names them, so people can search for what they see
+ARCHIVE_TYPE_LABELS = {
+    ArchiveType.MIDTERM: "期中考",
+    ArchiveType.FINAL: "期末考",
+    ArchiveType.QUIZ: "小考",
+    ArchiveType.OTHER: "其他",
+}
+
+
 class NotificationSeverity(str, PyEnum):
     INFO = "info"
     DANGER = "danger"
@@ -312,6 +321,9 @@ class ReviewItemType(str, PyEnum):
     WRONG_ARCHIVE = "wrong_archive"
     MISSING_ARCHIVE = "missing_archive"
     SITE_ISSUE = "site_issue"
+    # Noticed by the site while it processed an upload
+    ORIENTATION = "orientation"
+    PROCESSING_FAILED = "processing_failed"
 
 
 class ReviewItem(SQLModel, table=True):
@@ -439,6 +451,11 @@ class ReviewItemPage(BaseModel):
 
 class ReviewItemResult(BaseModel):
     result: ReportText
+
+
+class PageTurns(BaseModel):
+    # Quarter turns clockwise by page number
+    turns: dict[int, Annotated[int, PydanticField(ge=0, le=3)]]
 
 
 class UserRead(BaseModel):

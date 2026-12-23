@@ -9,7 +9,13 @@ from minio.error import S3Error
 from sqlalchemy import delete, select, update
 
 from app import worker
-from app.models.models import Archive, ArchiveAttachment, ArchiveType, Course
+from app.models.models import (
+    Archive,
+    ArchiveAttachment,
+    ArchiveType,
+    Course,
+    ReviewItem,
+)
 
 
 @pytest.mark.asyncio
@@ -91,9 +97,20 @@ async def uploaded(session_maker, make_user, monkeypatch):
         ids = archive.id, course.id
     yield SimpleNamespace(id=ids[0], name=name, storage=storage)
     async with session_maker() as session:
+        await session.execute(delete(ReviewItem).where(ReviewItem.archive_id == ids[0]))
         await session.execute(delete(Archive).where(Archive.id == ids[0]))
         await session.execute(delete(Course).where(Course.id == ids[1]))
         await session.commit()
+
+
+async def _items(session_maker, archive_id):
+    async with session_maker() as session:
+        rows = await session.execute(
+            select(ReviewItem.type, ReviewItem.details)
+            .where(ReviewItem.archive_id == archive_id)
+            .order_by(ReviewItem.id)
+        )
+        return [tuple(row) for row in rows]
 
 
 async def _stored(session_maker, archive_id):
@@ -103,7 +120,9 @@ async def _stored(session_maker, archive_id):
 
 @pytest.mark.asyncio
 async def test_processing_replaces_the_file(uploaded, session_maker, monkeypatch):
-    monkeypatch.setattr(worker, "_improve", AsyncMock(return_value=b"smaller"))
+    monkeypatch.setattr(
+        worker, "_improve", AsyncMock(return_value=(b"smaller", [], []))
+    )
     redis = AsyncMock()
 
     await worker.process_archive_task({"redis": redis})
@@ -127,7 +146,7 @@ async def test_processing_replaces_the_file(uploaded, session_maker, monkeypatch
 async def test_a_worse_result_is_not_used(
     uploaded, session_maker, monkeypatch, verdict
 ):
-    monkeypatch.setattr(worker, "_improve", AsyncMock(return_value=b"broken"))
+    monkeypatch.setattr(worker, "_improve", AsyncMock(return_value=(b"broken", [], [])))
     monkeypatch.setattr(worker, "check_pdf", AsyncMock(return_value=verdict))
 
     await worker.process_archive_task({"redis": AsyncMock()})
@@ -136,6 +155,9 @@ async def test_a_worse_result_is_not_used(
     assert archive.processed_at is not None
     assert archive.object_name == uploaded.name
     assert uploaded.storage.objects == {uploaded.name: b"original"}
+    ((item_type, details),) = await _items(session_maker, uploaded.id)
+    assert item_type == "processing_failed"
+    assert details == {"failed": ["check"], "kept_original": True}
 
 
 @pytest.mark.asyncio
@@ -155,6 +177,78 @@ async def test_a_file_that_keeps_failing_is_left_alone(
     assert improve.await_count == 2
     assert archive.processed_at is not None
     assert archive.object_name == uploaded.name
+    ((item_type, details),) = await _items(session_maker, uploaded.id)
+    assert item_type == "processing_failed"
+    assert details["failed"] == ["interrupted"]
+
+
+@pytest.mark.asyncio
+async def test_problems_are_left_to_an_admin_once(uploaded, session_maker, monkeypatch):
+    improve = AsyncMock(return_value=(b"smaller", ["ocr"], [2, 3]))
+    monkeypatch.setattr(worker, "_improve", improve)
+    for pages in ([2, 3], [3]):
+        improve.return_value = (b"smaller", ["ocr"], pages)
+        async with session_maker() as session:
+            (await session.get(Archive, uploaded.id)).processed_at = None
+            await session.commit()
+        await worker.process_archive_task({"redis": AsyncMock()})
+
+    assert await _items(session_maker, uploaded.id) == [
+        ("processing_failed", {"failed": ["ocr"], "kept_original": True}),
+        ("orientation", {"pages": [3]}),
+    ]
+
+
+async def _corrected(session_maker, archive_id):
+    async with session_maker() as session:
+        session.add(
+            ReviewItem(
+                type="orientation",
+                title="Exam",
+                archive_id=archive_id,
+                details={"pages": [2, 3], "turns": {"3": 1}},
+                handled_at=datetime.now(UTC),
+            )
+        )
+        (await session.get(Archive, archive_id)).processed_at = datetime.now(UTC)
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_corrected_pages_are_turned_once(uploaded, session_maker, monkeypatch):
+    turn = AsyncMock(return_value=b"turned")
+    monkeypatch.setattr(worker, "_turn_pages", turn)
+    await _corrected(session_maker, uploaded.id)
+
+    redis = AsyncMock()
+    for _ in range(2):
+        await worker.turn_pages_task({"redis": redis})
+
+    turn.assert_awaited_once_with(b"original", {"3": 1})
+    archive = await _stored(session_maker, uploaded.id)
+    assert uploaded.storage.objects[archive.object_name] == b"turned"
+    assert archive.file_sha256 == hashlib.sha256(b"turned").hexdigest()
+    jobs = [call.args[0] for call in redis.enqueue_job.await_args_list]
+    assert jobs == ["remove_object_task", "process_archive_task"]
+
+
+@pytest.mark.asyncio
+async def test_pages_that_cannot_be_turned_are_reported(
+    uploaded, session_maker, monkeypatch
+):
+    monkeypatch.setattr(
+        worker, "_turn_pages", AsyncMock(side_effect=worker.PdfStepError("rotate"))
+    )
+    await _corrected(session_maker, uploaded.id)
+
+    await worker.turn_pages_task({"redis": AsyncMock()})
+
+    assert (await _stored(session_maker, uploaded.id)).object_name == uploaded.name
+    items = await _items(session_maker, uploaded.id)
+    assert items[1] == (
+        "processing_failed",
+        {"failed": ["rotate"], "kept_original": True},
+    )
 
 
 @pytest.mark.asyncio
