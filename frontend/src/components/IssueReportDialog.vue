@@ -156,10 +156,8 @@ import MyReports from './MyReports.vue'
 
 const visible = defineModel('visible', { type: Boolean, default: false })
 
-const props = defineProps({
-  // 'new' or 'mine'
-  initialTab: { type: String, default: 'new' },
-})
+// 'new' or 'mine'
+const tab = defineModel('tab', { type: String, default: 'new' })
 
 const ISSUE_TYPES = [{ label: '考古題缺失', value: MISSING_ARCHIVE }, ...SITE_ISSUE_KINDS]
 
@@ -177,7 +175,6 @@ const emptyForm = () => ({
   examType: null,
 })
 
-const tab = ref('new')
 const form = ref(emptyForm())
 const sending = ref(false)
 // The page the user is on, taken when the dialog opens
@@ -195,7 +192,6 @@ watch(
   visible,
   (open) => {
     if (!open) return
-    tab.value = props.initialTab
     form.value = emptyForm()
     page = describePage()
   },

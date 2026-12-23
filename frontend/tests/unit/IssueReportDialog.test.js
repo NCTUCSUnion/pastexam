@@ -48,6 +48,13 @@ beforeEach(() => {
 })
 
 describe('IssueReportDialog', () => {
+  it('goes to the reports when a notification about one is clicked while it is open', async () => {
+    const wrapper = mountIt(IssueReportDialog, { tab: 'new' })
+    expect(getMyReports).not.toHaveBeenCalled()
+    await wrapper.setProps({ tab: 'mine' })
+    expect(getMyReports).toHaveBeenCalledTimes(1)
+  })
+
   it('sends a site issue with the page it is about, then shows the reports', async () => {
     const unregister = setIssueContextProvider(() => ({
       course: { id: 7, name: '作業系統' },

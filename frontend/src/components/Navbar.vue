@@ -138,7 +138,7 @@
     <IssueReportDialog
       v-if="issueReportMounted"
       v-model:visible="issueReportVisible"
-      :initialTab="issueReportTab"
+      v-model:tab="issueReportTab"
     />
   </div>
 </template>
