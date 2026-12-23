@@ -60,7 +60,8 @@ services:
     container_name: pastexam-worker
     logging: *logging
     restart: always
-    command: arq app.worker.WorkerSettings
+    # Waits for the migrations that the backend may be running, or runs them itself
+    command: sh -c "python -m app.db.init_db && exec arq app.worker.WorkerSettings"
     # Lets a running job finish (job_completion_wait in app/worker.py) before a kill
     stop_grace_period: 75s
     depends_on:
