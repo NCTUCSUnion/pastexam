@@ -41,7 +41,6 @@ export const EVENTS = {
   SHARE_ARCHIVE: 'share-archive',
   SEARCH_COURSE: 'search-course',
   SELECT_COURSE: 'select-course',
-  FILTER_ARCHIVES: 'filter-archives',
 
   // Admin events
   CREATE_COURSE: 'create-course',

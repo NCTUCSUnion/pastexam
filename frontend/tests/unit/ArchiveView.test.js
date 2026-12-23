@@ -167,7 +167,6 @@ vi.mock('@/utils/auth', () => ({
 vi.mock('@/utils/analytics', () => ({
   trackEvent: trackEventMock,
   EVENTS: {
-    FILTER_ARCHIVES: 'filter-archives',
     SEARCH_COURSE: 'search-course',
     SELECT_COURSE: 'select-course',
     DOWNLOAD_ARCHIVE: 'download-archive',
@@ -920,6 +919,39 @@ describe('ArchiveView', () => {
       expect(wrapper.vm.showPreview).toBe(true)
       expect(wrapper.vm.selectedArchive.id).toBe('a2')
       expect(sessionStorage.getItem('shared-archive')).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('closes the open exam when the notification of another one is clicked', async () => {
+      listCoursesMock.mockResolvedValue({
+        data: { ...sampleCourses, junior: [{ id: 7, name: 'Physics' }] },
+      })
+      const wrapper = mountView()
+      await flushPromises()
+      const { vm } = wrapper
+      vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+      await vm.previewArchive(vm.archives[0])
+      vm.confirmDelete(vm.archives[0])
+      let answer
+      getCourseArchivesMock.mockReset()
+      getCourseArchivesMock.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+
+      keepSharedArchive({ course: '7', archive: '70' })
+      await flushPromises()
+      // The course is open already, and the exam of the previous one must not be in it
+      expect(vm.selectedCourse).toBe(7)
+      expect(vm.selectedArchive).toBeNull()
+      expect(vm.showPreview).toBe(false)
+
+      // A question that was still open is about the exam it was asked for
+      await confirmRequireMock.mock.calls.at(-1)[0].accept()
+      expect(deleteArchiveMock).toHaveBeenLastCalledWith('c1', baseArchives[0].id)
+
+      answer({ data: [{ ...baseArchives[0], id: 70 }] })
+      await flushPromises()
+      expect(vm.selectedArchive.id).toBe(70)
+      expect(vm.showPreview).toBe(true)
       wrapper.unmount()
     })
 

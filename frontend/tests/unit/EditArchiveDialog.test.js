@@ -287,4 +287,13 @@ describe('EditArchiveDialog', () => {
     expect(wrapper.emitted('update:visible')?.at(-1)).toEqual([false])
     expect(vm.editForm.id).toBeNull()
   })
+
+  it('saves to the course it was opened in, also after the page went to another one', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.setProps({ courseId: 'c2' })
+    await wrapper.vm.handleEdit()
+    expect(updateArchiveMock.mock.calls.at(-1)[0]).toBe('c1')
+    wrapper.unmount()
+  })
 })
