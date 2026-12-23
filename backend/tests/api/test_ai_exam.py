@@ -4,6 +4,7 @@ import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import ClassVar
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -458,7 +459,7 @@ async def test_get_task_status_returns_result(
     user = await make_user()
 
     async def fake_ws_payload(websocket, purpose):
-        return {"uid": user.id, "exp": 4102444800}
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     task_id = "task-123"
     created_at = datetime.now(UTC).isoformat()
@@ -520,7 +521,7 @@ async def test_get_task_status_reports_not_found_when_job_missing(
     fake_redis.job_statuses[task_id] = None
 
     async def fake_ws_payload(websocket, purpose):
-        return {"uid": user.id, "exp": 4102444800}
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     try:
         monkeypatch.setattr(
@@ -546,7 +547,7 @@ async def test_task_status_stream_emits_in_progress_transition(
     user = await make_user()
 
     async def fake_ws_payload(websocket, purpose):
-        return {"uid": user.id, "exp": 4102444800}
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     monkeypatch.setattr(
         "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
@@ -610,7 +611,7 @@ async def test_get_task_status_handles_result_error(
     fake_redis.results[task_id] = None
 
     async def fake_ws_payload(websocket, purpose):
-        return {"uid": user.id, "exp": 4102444800}
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     try:
         monkeypatch.setattr(
@@ -800,7 +801,7 @@ async def test_get_task_status_not_found(
     try:
 
         async def fake_ws_payload(websocket, purpose):
-            return {"uid": user.id, "exp": 4102444800}
+            return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
         monkeypatch.setattr(
             "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
@@ -833,7 +834,7 @@ async def test_get_task_status_forbidden(
     try:
 
         async def fake_ws_payload(websocket, purpose):
-            return {"uid": user.id, "exp": 4102444800}
+            return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
         monkeypatch.setattr(
             "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
@@ -863,7 +864,7 @@ async def test_get_task_status_handles_exception(
     try:
 
         async def fake_ws_payload(websocket, purpose):
-            return {"uid": user.id, "exp": 4102444800}
+            return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
         monkeypatch.setattr(
             "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
@@ -1049,7 +1050,7 @@ async def test_task_status_reports_why_a_finished_job_failed(
     )
 
     async def fake_ws_payload(websocket, purpose):
-        return {"uid": user.id, "exp": 4102444800}
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     monkeypatch.setattr(
         "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
@@ -1080,7 +1081,7 @@ async def test_task_status_passes_on_the_failed_event_error(
     )
 
     async def fake_ws_payload(websocket, purpose):
-        return {"uid": user.id, "exp": 4102444800}
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     monkeypatch.setattr(
         "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
@@ -1142,10 +1143,13 @@ async def test_task_status_stream_stops_when_the_client_leaves(
     fake_redis.job_statuses[task_id] = JobStatus.queued
 
     async def fake_ws_payload(websocket, purpose):
-        return {"uid": user.id, "exp": 4102444800}
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     monkeypatch.setattr(
         "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
+    )
+    monkeypatch.setattr(
+        "app.utils.auth_ws.is_token_blacklisted", AsyncMock(return_value=False)
     )
     sent = await _run_task_socket(task_id, [{"type": "websocket.connect"}])
     # Release the fake's blocked stream read

@@ -8,6 +8,9 @@ export const STORAGE_KEYS = {
     AI_EXAM_CURRENT_TASK: 'ai-exam-current-task',
     // Older versions kept a copy of the token here. It is never read, only cleared.
     LEGACY_AUTH_TOKEN: 'auth-token',
+    // Id of the user the refresh cookie belongs to. Scripts cannot see the cookie, so
+    // this tells a new tab whether there is a login to restore.
+    SESSION_USER: 'session-user',
     DISCUSSION_DESKTOP_DEFAULT_OPEN: 'discussion-desktop-default-open',
   },
   session: {

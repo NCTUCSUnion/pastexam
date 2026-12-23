@@ -29,7 +29,6 @@ vi.mock('@/api/services/client', () => ({
     put: putMock,
     interceptors,
   },
-  bindUnauthorizedWebSocket: (ws) => ws,
   buildWebSocketUrl: (path, { queryParams } = {}) =>
     `ws://localhost${path}${queryParams?.ticket ? `?ticket=${queryParams.ticket}` : ''}`,
 }))
@@ -126,8 +125,32 @@ describe('API service wrappers', () => {
     expect(postMock).toHaveBeenCalledWith('/auth/login', expect.any(FormData))
     expect(data).toEqual({ token: 'abc' })
 
-    authService.logout()
-    expect(postMock).toHaveBeenCalledWith('/auth/logout')
+    postMock.mockClear()
+    postMock.mockResolvedValueOnce({})
+    await authService.logout()
+    expect(postMock).toHaveBeenCalledTimes(1)
+    expect(postMock.mock.calls[0][0]).toBe('/auth/logout')
+  })
+
+  it('tries to log out twice before giving up', async () => {
+    const offline = new Error('Network Error')
+    const down = Object.assign(new Error('Bad Gateway'), { response: { status: 502 } })
+    postMock.mockRejectedValueOnce(offline).mockResolvedValueOnce({})
+    await authService.logout()
+    expect(postMock).toHaveBeenCalledTimes(2)
+
+    postMock.mockReset()
+    postMock.mockRejectedValueOnce(offline).mockRejectedValueOnce(down)
+    await expect(authService.logout()).rejects.toBe(down)
+    expect(postMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts a session that is already over as logged out', async () => {
+    postMock.mockRejectedValueOnce(
+      Object.assign(new Error('Unauthorized'), { response: { status: 401 } })
+    )
+    await expect(authService.logout()).resolves.toBeUndefined()
+    expect(postMock).toHaveBeenCalledTimes(1)
   })
 
   it('ai exam service proxies', async () => {

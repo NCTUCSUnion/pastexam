@@ -1,4 +1,4 @@
-import { api, bindUnauthorizedWebSocket, buildWebSocketUrl } from './client'
+import { api, buildWebSocketUrl } from './client'
 
 // Sockets authenticate with a one-time ticket instead of the access token in the
 // URL. Responses the page waits for anyway (the preview link, a submitted AI
@@ -19,7 +19,8 @@ function takeWsTicket(purpose) {
 
 // Opens the socket at `path` with the kept ticket, else with one asked for now
 // (reconnects, a task resumed after a reload). Resolves to null when no socket
-// can be opened.
+// can be opened. The server closes a socket with 4401 when its access token expires;
+// asking for the next ticket then renews the token, or logs the user out.
 export async function openTicketedWebSocket(path, purpose) {
   let ticket = takeWsTicket(purpose)
   if (!ticket) {
@@ -28,5 +29,5 @@ export async function openTicketedWebSocket(path, purpose) {
   }
   const url = buildWebSocketUrl(path, { queryParams: { ticket } })
   if (!url) return null
-  return bindUnauthorizedWebSocket(new WebSocket(url))
+  return new WebSocket(url)
 }

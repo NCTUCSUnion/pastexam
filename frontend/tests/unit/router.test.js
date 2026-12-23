@@ -6,9 +6,11 @@ const authMocks = vi.hoisted(() => ({
   isAuthenticated: vi.fn(),
   setToken: vi.fn(),
 }))
+const restoreSessionMock = vi.hoisted(() => vi.fn())
 const removeSessionItemMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/utils/auth.js', () => authMocks)
+vi.mock('@/utils/session.js', () => ({ restoreSession: restoreSessionMock }))
 vi.mock('@/utils/storage', async (importOriginal) => ({
   ...(await importOriginal()),
   removeSessionItem: removeSessionItemMock,
@@ -57,6 +59,22 @@ describe('router guard', () => {
 
     login({ admin: true })
     expect(await visit('/admin')).toBe('Admin')
+  })
+
+  it('restores the login session before deciding where a new tab may go', async () => {
+    restoreSessionMock.mockImplementationOnce(async () => login())
+    expect(await visit('/archive')).toBe('Archive')
+
+    // Already logged in: nothing to restore
+    restoreSessionMock.mockClear()
+    await visit('/nowhere')
+    expect(restoreSessionMock).not.toHaveBeenCalled()
+  })
+
+  it('does not restore an old session while a new login finishes', async () => {
+    restoreSessionMock.mockClear()
+    expect(await visit('/login/callback?code=abc')).toBe('LoginCallback')
+    expect(restoreSessionMock).not.toHaveBeenCalled()
   })
 
   it('lets everyone reach unknown routes', async () => {

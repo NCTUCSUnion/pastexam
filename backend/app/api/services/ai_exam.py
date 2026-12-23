@@ -22,7 +22,11 @@ from app.models.models import (
     UserRoles,
 )
 from app.utils.auth import get_active_user, get_current_token, get_current_user
-from app.utils.auth_ws import get_ws_ticket_payload, issue_ws_ticket
+from app.utils.auth_ws import (
+    get_ws_ticket_payload,
+    is_ws_login_over,
+    issue_ws_ticket,
+)
 from app.utils.crypto import decrypt_secret, encrypt_secret
 
 logger = logging.getLogger(__name__)
@@ -101,14 +105,10 @@ async def stream_task_status(websocket: WebSocket, task_id: str):
         if not await get_active_user(db, user_id):
             await websocket.close(code=4401)
             return
-    exp = payload.get("exp")
-    exp_ts = float(exp) if exp is not None else None
 
     # Stop following the task as soon as the client leaves, instead of reading
     # its event stream until the task ends
-    stream = asyncio.create_task(
-        _stream_task_status(websocket, task_id, user_id, exp_ts)
-    )
+    stream = asyncio.create_task(_stream_task_status(websocket, task_id, payload))
     client_gone = asyncio.create_task(_wait_for_disconnect(websocket))
     try:
         await asyncio.wait({stream, client_gone}, return_when=asyncio.FIRST_COMPLETED)
@@ -125,9 +125,7 @@ async def stream_task_status(websocket: WebSocket, task_id: str):
         await _close_quietly(websocket, 1011)
 
 
-async def _stream_task_status(
-    websocket: WebSocket, task_id: str, user_id: int, exp_ts: float | None
-) -> None:
+async def _stream_task_status(websocket: WebSocket, task_id: str, login: dict) -> None:
     from app.worker import get_redis_pool
 
     redis = await get_redis_pool()
@@ -145,7 +143,7 @@ async def _stream_task_status(
         return
 
     metadata = json.loads(metadata_str.decode("utf-8"))
-    if metadata.get("user_id") != user_id:
+    if metadata.get("user_id") != login["uid"]:
         await websocket.close(code=1008)
         return
 
@@ -247,7 +245,7 @@ async def _stream_task_status(
     last_sent_status = job_status
 
     while True:
-        if exp_ts is not None and exp_ts < datetime.now(UTC).timestamp():
+        if await is_ws_login_over(login):
             await websocket.close(code=4401)
             return
 

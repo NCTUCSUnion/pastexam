@@ -2,12 +2,11 @@ import axios from 'axios'
 import router from '../../router'
 import { getGlobalToast } from '../../utils/toast'
 import { getToken, removeToken } from '../../utils/auth'
+import { refreshSession } from '../../utils/session'
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL
 let unauthorizedToastActive = false
 let unauthorizedToastTimer = null
-
-export const WS_UNAUTHORIZED_CLOSE_CODE = 4401
 
 export const handleUnauthorized = ({ redirect = true } = {}) => {
   try {
@@ -54,21 +53,6 @@ export const handleUnauthorized = ({ redirect = true } = {}) => {
   } catch {
     // ignore
   }
-}
-
-export const bindUnauthorizedWebSocket = (ws) => {
-  if (!ws) return ws
-  if (ws.__pastexamUnauthorizedBound) return ws
-  ws.__pastexamUnauthorizedBound = true
-
-  if (typeof ws.addEventListener === 'function') {
-    ws.addEventListener('close', (event) => {
-      if (event?.code === WS_UNAUTHORIZED_CLOSE_CODE) {
-        handleUnauthorized()
-      }
-    })
-  }
-  return ws
 }
 
 export const api = axios.create({
@@ -129,7 +113,7 @@ api.interceptors.request.use(
 
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     const status = error.response?.status
     const requestUrl = error.config?.url || ''
     const method = (error.config?.method || '').toLowerCase()
@@ -141,6 +125,17 @@ api.interceptors.response.use(
     }
 
     if (status === 401) {
+      // The access token ran out: get a new one and send the request again, once
+      if (!error.config?.retriedAfterRefresh) {
+        const token = getToken()
+        const sent = error.config?.headers?.Authorization
+        const renewedMeanwhile = token && sent && sent !== `Bearer ${token}`
+        // Rejects with its own error if the server could not be asked; the user
+        // stays logged in then
+        if (renewedMeanwhile || (await refreshSession())) {
+          return api({ ...error.config, retriedAfterRefresh: true })
+        }
+      }
       error.isUnauthorized = true
       handleUnauthorized()
     }
