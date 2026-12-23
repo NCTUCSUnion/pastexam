@@ -651,6 +651,32 @@ describe('ArchiveView', () => {
       wrapper.unmount()
     })
 
+    it('offers editing and deleting in the menu of a card, by what the user may do', async () => {
+      window.innerWidth = 390
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const toggle = vi.fn()
+      const Menu = { props: ['model'], methods: { toggle }, template: '<div />' }
+      const wrapper = mountWithSidebar(ref(true), { Menu })
+      await flushPromises()
+
+      const offered = async (isAdmin, archive) => {
+        wrapper.vm.isAdmin = isAdmin
+        wrapper.vm.openCardMenu({}, archive)
+        await wrapper.vm.$nextTick()
+        const { model } = wrapper.findComponent(Menu).props()
+        return model.filter((item) => item.visible)
+      }
+      const own = { id: 'a1', name: 'Final', isMine: true }
+      expect((await offered(true, own)).map((item) => item.label)).toEqual(['編輯', '刪除'])
+      const items = await offered(false, own)
+      expect(items.map((item) => item.label)).toEqual(['刪除'])
+      expect(toggle).toHaveBeenCalledTimes(2)
+
+      items[0].command()
+      expect(confirmRequireMock).toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
     it('stays closed on a phone when a saved course is shown', async () => {
       window.innerWidth = 390
       localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))

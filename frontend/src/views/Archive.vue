@@ -241,28 +241,17 @@
                               :loading="downloadingId === data.id"
                               @click="downloadArchive(data)"
                             />
+                            <Button
+                              v-if="canEditArchive(data) || canDeleteArchive(data)"
+                              icon="pi pi-ellipsis-v"
+                              severity="secondary"
+                              text
+                              class="archive-card-more"
+                              aria-label="更多操作"
+                              aria-haspopup="menu"
+                              @click="openCardMenu($event, data)"
+                            />
                           </template>
-                        </div>
-                        <div
-                          v-if="!picking && (canEditArchive(data) || canDeleteArchive(data))"
-                          class="flex justify-content-end gap-2 mt-2"
-                        >
-                          <Button
-                            v-if="canEditArchive(data)"
-                            icon="pi pi-pencil"
-                            @click="openEditDialog(data)"
-                            size="small"
-                            severity="warning"
-                            label="編輯"
-                          />
-                          <Button
-                            v-if="canDeleteArchive(data)"
-                            icon="pi pi-trash"
-                            @click="confirmDelete(data)"
-                            size="small"
-                            severity="danger"
-                            label="刪除"
-                          />
                         </div>
                       </div>
                     </div>
@@ -355,6 +344,7 @@
                   </AccordionContent>
                 </AccordionPanel>
               </Accordion>
+              <Menu v-if="isMobile" ref="cardMenu" :model="cardMenuItems" popup />
             </div>
             <div
               v-else
@@ -1244,6 +1234,34 @@ const canEditArchive = () => {
   return isAdmin.value
 }
 
+// Editing and deleting on a phone: one menu, opened from the card it is for
+const cardMenu = ref(null)
+const cardMenuArchive = ref(null)
+const cardMenuItems = computed(() => {
+  const archive = cardMenuArchive.value
+  if (!archive) return []
+  return [
+    {
+      label: '編輯',
+      icon: 'pi pi-pencil',
+      visible: canEditArchive(archive),
+      command: () => openEditDialog(archive),
+    },
+    {
+      label: '刪除',
+      icon: 'pi pi-trash',
+      class: 'card-menu-delete',
+      visible: canDeleteArchive(archive),
+      command: () => confirmDelete(archive),
+    },
+  ]
+})
+
+const openCardMenu = (event, archive) => {
+  cardMenuArchive.value = archive
+  cardMenu.value.toggle(event)
+}
+
 const confirmDelete = (archive) => {
   confirm.require({
     message: '確定要刪除此考古題嗎？',
@@ -1608,6 +1626,11 @@ const mobileMenuItems = computed(() => {
 .archive-card.picked {
   border-color: var(--p-primary-color);
   background: color-mix(in srgb, var(--p-primary-color) 10%, transparent);
+}
+
+.archive-card-more.p-button {
+  width: 2rem;
+  margin-right: -0.5rem;
 }
 
 .archive-card-details {
