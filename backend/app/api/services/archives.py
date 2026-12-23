@@ -5,14 +5,22 @@ import os
 import uuid
 
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_session
-from app.models.models import Archive, ArchiveType, Course, CourseCategory, User
-from app.utils.auth import get_current_user
+from app.models.models import (
+    Archive,
+    ArchiveRead,
+    ArchiveType,
+    Course,
+    CourseCategory,
+    CourseSummary,
+    UserRoles,
+)
+from app.utils.auth import get_active_user, get_current_user
 from app.utils.names import find_course, require_name
+from app.utils.pdf_safety import UNREADABLE, UNSAFE, PdfCheckBusyError, check_pdf
 from app.utils.rate_limit import hit
 from app.utils.storage import get_storage_client
 
@@ -33,19 +41,13 @@ async def upload_archive(
     has_answers: bool = Form(False),
     filename: str = Form(...),
     academic_year: int = Form(...),
-    current_user: User = Depends(get_current_user),
+    current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Upload a new archive and create course if not exists
     """
-    user_query = select(User).where(
-        User.id == current_user.user_id, User.deleted_at.is_(None)
-    )
-    user_result = await db.execute(user_query)
-    user = user_result.scalar_one_or_none()
-
-    if not user:
+    if not await get_active_user(db, current_user.user_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
@@ -72,26 +74,51 @@ async def upload_archive(
     professor = require_name(professor, "Professor")
     filename = require_name(filename, "Archive name")
 
-    file_content = await file.read()
+    too_large = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="File size exceeds 10MB limit",
+    )
+    # Reject before loading the file into memory, and never read past the limit
+    if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+        raise too_large
+    file_content = await file.read(MAX_UPLOAD_BYTES + 1)
     file_size = len(file_content)
 
     if file_size > MAX_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File size exceeds 10MB limit",
-        )
+        raise too_large
     # The PDF header may follow some junk bytes, but must be near the start
     if b"%PDF-" not in file_content[:1024]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="File is not a valid PDF"
         )
+    # Give the connection back: slow checks holding one each would leave none for others
+    await db.rollback()
+    try:
+        verdict = await check_pdf(file_content)
+    except PdfCheckBusyError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Too many uploads are being checked, please try again later",
+            headers={"Retry-After": "30"},
+        )
+    if verdict == UNREADABLE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="File is not a valid PDF"
+        )
+    if verdict == UNSAFE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="PDF contains scripts or attachments",
+        )
 
     course = await find_course(db, subject, category)
-    if not course:
+    course_created = course is None
+    if course_created:
         # Flush only to get an id; the course is committed together with the archive
         course = Course(name=subject, category=category)
         db.add(course)
         await db.flush()
+    course_summary = CourseSummary.model_validate(course)
 
     _, file_extension = os.path.splitext(file.filename)
     unique_filename = f"{uuid.uuid4()}{file_extension}"
@@ -127,18 +154,18 @@ async def upload_archive(
         await db.commit()
         await db.refresh(archive)
 
+        # Everything the page needs to show the new archive (and course) without
+        # reloading the lists
         return {
             "success": True,
             "message": "File uploaded successfully",
             "archive": {
-                "id": archive.id,
-                "name": archive.name,
-                "professor": archive.professor,
-                "archive_type": archive.archive_type,
-                "has_answers": archive.has_answers,
-                "created_at": archive.created_at,
+                **ArchiveRead.model_validate(archive).model_dump(),
+                "is_mine": True,
                 "file_size": file_size,
             },
+            "course": course_summary,
+            "course_created": course_created,
         }
 
     except HTTPException:

@@ -22,14 +22,6 @@ export const trackEvent = (eventName, eventData = {}) => {
   }
 }
 
-/**
- * Track page view
- * @param {string} pageName - Name of the page
- */
-export const trackPageView = (pageName) => {
-  trackEvent('pageview', { page: pageName })
-}
-
 // Pre-defined event names for consistency
 export const EVENTS = {
   // Theme events
@@ -42,13 +34,10 @@ export const EVENTS = {
   LOGIN_LOCAL: 'login-local',
 
   // Navigation events
-  TOGGLE_SIDEBAR: 'toggle-sidebar',
-  NAVIGATE_HOME: 'navigate-home',
   NAVIGATE_ARCHIVE: 'navigate-archive',
   NAVIGATE_ADMIN: 'navigate-admin',
 
   // Archive events
-  VIEW_ARCHIVE: 'view-archive',
   DOWNLOAD_ARCHIVE: 'download-archive',
   PREVIEW_ARCHIVE: 'preview-archive',
   UPLOAD_ARCHIVE: 'upload-archive',

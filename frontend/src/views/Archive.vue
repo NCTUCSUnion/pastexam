@@ -1,5 +1,5 @@
 <template>
-  <div class="h-full" ref="archiveView" @toggle-sidebar="toggleSidebar">
+  <div class="h-full">
     <div class="flex h-full relative">
       <!-- Desktop/Tablet Sidebar -->
       <div class="sidebar hidden md:block" :class="{ collapsed: !sidebarVisible }">
@@ -14,27 +14,11 @@
 
           <!-- Scrollable content section -->
           <div class="flex-1 overflow-auto p-3 pt-0">
-            <div v-if="searchQuery" class="search-results">
-              <div v-if="filteredCategories.length === 0" class="p-3 text-center text-500">
-                <i class="pi pi-search text-2xl mb-2"></i>
-                <div>查無搜尋結果</div>
-              </div>
-              <div v-for="category in filteredCategories" :key="category.label" class="mb-2">
-                <div class="text-sm mb-1" style="color: var(--text-secondary)">
-                  {{ category.label }}
-                </div>
-                <div class="flex flex-col gap-1">
-                  <Button
-                    v-for="course in category.items"
-                    :key="course.label"
-                    class="p-button-text search-result-btn text-color"
-                    @click="filterBySubject({ label: course.label, id: course.id })"
-                  >
-                    <span class="ellipsis">{{ course.label }}</span>
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <CourseSearchResults
+              v-if="searchQuery"
+              :categories="filteredCategories"
+              @select="filterBySubject"
+            />
             <PanelMenu
               v-else
               :model="menuItems"
@@ -84,32 +68,16 @@
 
           <!-- Scrollable course selection section -->
           <div class="flex-1 overflow-auto">
-            <div v-if="searchQuery" class="search-results">
-              <div v-if="filteredCategories.length === 0" class="p-3 text-center text-500">
-                <i class="pi pi-search text-2xl mb-2"></i>
-                <div>查無搜尋結果</div>
-              </div>
-              <div v-for="category in filteredCategories" :key="category.label" class="mb-2">
-                <div class="text-sm mb-1" style="color: var(--text-secondary)">
-                  {{ category.label }}
-                </div>
-                <div class="flex flex-col gap-1">
-                  <Button
-                    v-for="course in category.items"
-                    :key="course.label"
-                    class="p-button-text search-result-btn text-color"
-                    @click="
-                      () => {
-                        filterBySubject({ label: course.label, id: course.id })
-                        sidebarVisible = false
-                      }
-                    "
-                  >
-                    <span class="ellipsis">{{ course.label }}</span>
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <CourseSearchResults
+              v-if="searchQuery"
+              :categories="filteredCategories"
+              @select="
+                (course) => {
+                  filterBySubject(course)
+                  sidebarVisible = false
+                }
+              "
+            />
             <PanelMenu v-else :model="mobileMenuItems" multiple class="w-full" />
           </div>
         </div>
@@ -158,8 +126,12 @@
                   showClear
                 />
                 <div class="flex align-items-center">
-                  <Checkbox v-model="filters.hasAnswers" :binary="true" />
-                  <label class="ml-2">附解答</label>
+                  <Checkbox
+                    v-model="filters.hasAnswers"
+                    :binary="true"
+                    inputId="archive-filter-has-answers"
+                  />
+                  <label for="archive-filter-has-answers" class="ml-2">附解答</label>
                 </div>
               </div>
             </template>
@@ -185,66 +157,81 @@
                 >
                   <AccordionHeader>{{ group.year }} 年</AccordionHeader>
                   <AccordionContent>
-                    <DataTable :value="group.list">
-                      <Column header="教授" field="professor" style="width: 10%"></Column>
-                      <Column header="類型" style="width: 10%">
-                        <template #body="{ data }">
-                          <Tag :severity="archiveTypeConfig[data.type]?.severity || 'secondary'">
-                            {{ archiveTypeConfig[data.type]?.name || data.type }}
-                          </Tag>
-                        </template>
-                      </Column>
-                      <Column header="考試名稱" field="name" style="width: 15%"></Column>
-                      <Column header="解答" style="width: 10%">
-                        <template #body="{ data }">
-                          <Tag :severity="data.hasAnswers ? 'info' : 'secondary'">
-                            {{ data.hasAnswers ? '附解答' : '僅題目' }}
-                          </Tag>
-                        </template>
-                      </Column>
-                      <Column header="下載次數" style="width: 10%">
-                        <template #body="{ data }">
-                          <span>{{ formatDownloadCount(data.downloadCount) }}</span>
-                        </template>
-                      </Column>
-                      <Column header="操作" style="width: 35%">
-                        <template #body="{ data }">
-                          <div class="flex gap-2.5">
-                            <Button
-                              icon="pi pi-eye"
-                              @click="previewArchive(data)"
-                              size="small"
-                              severity="secondary"
-                              label="預覽"
-                            />
-                            <Button
-                              icon="pi pi-download"
-                              @click="downloadArchive(data)"
-                              size="small"
-                              severity="success"
-                              label="下載"
-                              :loading="downloadingId === data.id"
-                            />
-                            <Button
-                              v-if="canEditArchive(data)"
-                              icon="pi pi-pencil"
-                              @click="openEditDialog(data)"
-                              size="small"
-                              severity="warning"
-                              label="編輯"
-                            />
-                            <Button
-                              v-if="canDeleteArchive(data)"
-                              icon="pi pi-trash"
-                              @click="confirmDelete(data)"
-                              size="small"
-                              severity="danger"
-                              label="刪除"
-                            />
-                          </div>
-                        </template>
-                      </Column>
-                    </DataTable>
+                    <div class="archive-table">
+                      <div class="archive-table-container">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th
+                                v-for="column in ARCHIVE_COLUMNS"
+                                :key="column.label"
+                                :style="{ width: column.width }"
+                              >
+                                <div class="archive-table-header-content">
+                                  <span class="archive-table-column-title">{{ column.label }}</span>
+                                </div>
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr v-for="data in group.list" :key="data.id">
+                              <td style="width: 10%">{{ data.professor }}</td>
+                              <td style="width: 10%">
+                                <Tag
+                                  :severity="archiveTypeConfig[data.type]?.severity || 'secondary'"
+                                >
+                                  {{ archiveTypeConfig[data.type]?.name || data.type }}
+                                </Tag>
+                              </td>
+                              <td style="width: 15%">{{ data.name }}</td>
+                              <td style="width: 10%">
+                                <Tag :severity="data.hasAnswers ? 'info' : 'secondary'">
+                                  {{ data.hasAnswers ? '附解答' : '僅題目' }}
+                                </Tag>
+                              </td>
+                              <td style="width: 10%">
+                                <span>{{ formatDownloadCount(data.downloadCount) }}</span>
+                              </td>
+                              <td style="width: 35%">
+                                <div class="flex gap-2.5">
+                                  <Button
+                                    icon="pi pi-eye"
+                                    @click="previewArchive(data)"
+                                    size="small"
+                                    severity="secondary"
+                                    label="預覽"
+                                  />
+                                  <Button
+                                    icon="pi pi-download"
+                                    @click="downloadArchive(data)"
+                                    size="small"
+                                    severity="success"
+                                    label="下載"
+                                    :loading="downloadingId === data.id"
+                                  />
+                                  <Button
+                                    v-if="canEditArchive(data)"
+                                    icon="pi pi-pencil"
+                                    @click="openEditDialog(data)"
+                                    size="small"
+                                    severity="warning"
+                                    label="編輯"
+                                  />
+                                  <Button
+                                    v-if="canDeleteArchive(data)"
+                                    icon="pi pi-trash"
+                                    @click="confirmDelete(data)"
+                                    size="small"
+                                    severity="danger"
+                                    label="刪除"
+                                  />
+                                </div>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   </AccordionContent>
                 </AccordionPanel>
               </Accordion>
@@ -290,145 +277,16 @@
             @upload-success="handleUploadSuccess"
           />
 
-          <Dialog
-            :visible="showEditDialog"
-            @update:visible="showEditDialog = $event"
-            :modal="true"
-            :draggable="false"
-            :closeOnEscape="false"
-            header="編輯考古題"
-            :style="{ width: '600px', maxWidth: '90vw' }"
-            :autoFocus="false"
-          >
-            <div class="flex flex-column">
-              <div class="flex flex-column gap-2">
-                <label>考試名稱</label>
-                <InputText v-model="editForm.name" placeholder="輸入考試名稱" class="w-full" />
-              </div>
-
-              <div class="flex flex-column gap-2 mt-3">
-                <label>授課教授</label>
-                <AutoComplete
-                  :modelValue="editForm.professor"
-                  @update:modelValue="(val) => (editForm.professor = val)"
-                  :suggestions="availableEditProfessors"
-                  @complete="searchEditProfessor"
-                  @option-select="onEditProfessorSelect"
-                  @focus="() => searchEditProfessor({ query: '' })"
-                  @click="() => searchEditProfessor({ query: '' })"
-                  optionLabel="name"
-                  placeholder="選擇授課教授"
-                  class="w-full"
-                  dropdown
-                  completeOnFocus
-                  :minLength="0"
-                  autoHighlight="true"
-                >
-                  <template #item="{ item }">
-                    <div>{{ item.name }}</div>
-                  </template>
-                </AutoComplete>
-              </div>
-
-              <div class="flex flex-column gap-2 mt-3">
-                <label>考試年份</label>
-                <DatePicker
-                  v-model="editForm.academicYear"
-                  @update:modelValue="(val) => (editForm.academicYear = val)"
-                  view="year"
-                  dateFormat="yy"
-                  :showIcon="true"
-                  placeholder="選擇考試年份"
-                  class="w-full"
-                  :maxDate="new Date()"
-                  :minDate="new Date(2000, 0, 1)"
-                />
-              </div>
-
-              <div class="flex flex-column gap-2 mt-3">
-                <label>考試類型</label>
-                <Select
-                  v-model="editForm.type"
-                  :options="[
-                    { name: '期中考', value: 'midterm' },
-                    { name: '期末考', value: 'final' },
-                    { name: '小考', value: 'quiz' },
-                    { name: '其他', value: 'other' },
-                  ]"
-                  optionLabel="name"
-                  optionValue="value"
-                  placeholder="選擇考試類型"
-                  class="w-full"
-                />
-              </div>
-
-              <div class="flex align-items-center gap-2 mt-3">
-                <Checkbox v-model="editForm.hasAnswers" :binary="true" />
-                <label>附解答</label>
-              </div>
-
-              <Divider class="mt-3" />
-
-              <div class="flex align-items-center gap-2">
-                <Checkbox v-model="editForm.shouldTransfer" :binary="true" />
-                <label class="font-semibold">轉移到其他課程</label>
-              </div>
-
-              <div v-if="editForm.shouldTransfer" class="flex flex-column pl-4 mt-3">
-                <div class="flex flex-column gap-2">
-                  <label>目標課程類別</label>
-                  <Select
-                    v-model="editForm.targetCategory"
-                    :options="categoryOptions"
-                    optionLabel="name"
-                    optionValue="value"
-                    placeholder="選擇課程類別"
-                    class="w-full"
-                  />
-                </div>
-
-                <div class="flex flex-column gap-2 mt-3">
-                  <label>目標課程名稱</label>
-                  <AutoComplete
-                    v-model="editForm.targetCourse"
-                    :suggestions="availableCoursesForTransfer"
-                    @complete="searchTargetCourse"
-                    @option-select="onTargetCourseSelect"
-                    @focus="() => searchTargetCourse({ query: '' })"
-                    @click="() => searchTargetCourse({ query: '' })"
-                    optionLabel="label"
-                    placeholder="搜尋或輸入目標課程名稱"
-                    class="w-full"
-                    :disabled="!editForm.targetCategory"
-                    dropdown
-                    completeOnFocus
-                    :minLength="0"
-                    autoHighlight="true"
-                  >
-                    <template #item="{ item }">
-                      <div>{{ item.label }}</div>
-                    </template>
-                  </AutoComplete>
-                </div>
-              </div>
-            </div>
-            <div class="flex pt-6 justify-end gap-2.5">
-              <Button
-                label="取消"
-                icon="pi pi-times"
-                severity="secondary"
-                @click="closeEditDialog"
-              />
-              <Button
-                :label="editForm.shouldTransfer ? '儲存並轉移' : '儲存'"
-                :icon="editForm.shouldTransfer ? 'pi pi-arrow-right-arrow-left' : 'pi pi-check'"
-                severity="success"
-                @click="handleEdit"
-                :loading="editLoading"
-                :disabled="editForm.shouldTransfer && !hasTransferTarget"
-              />
-            </div>
-          </Dialog>
+          <EditArchiveDialog
+            v-if="editDialogMounted"
+            v-model:visible="showEditDialog"
+            :archive="editingArchive"
+            :courseId="selectedCourse"
+            :coursesList="coursesList"
+            :categoryOptions="categoryOptions"
+            :professors="professors"
+            :refresh="refreshAfterEdit"
+          />
         </div>
       </div>
     </div>
@@ -436,50 +294,44 @@
 </template>
 
 <script setup>
+import { useToast } from 'primevue/usetoast'
+import CourseSearchResults from '../components/CourseSearchResults.vue'
+import { useBreakpoint } from '../utils/useBreakpoint'
+import {
+  COURSE_CATEGORIES,
+  CATEGORY_OPTIONS,
+  ARCHIVE_TYPES,
+  getCategoryName,
+} from '../constants/archive'
 defineOptions({
   name: 'ArchiveView',
 })
 
 import { ref, computed, onMounted, watch, inject, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { courseService, archiveService } from '../api'
+import { professorsOf } from '../utils/professors'
 import { useMountOnce } from '../utils/useMountOnce'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
-import { useTheme } from '../utils/useTheme'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
-import {
-  STORAGE_KEYS,
-  getLocalJson,
-  setLocalJson,
-  removeLocalItem,
-  setSessionJson,
-} from '../utils/storage'
+import { notifyError } from '../utils/notifyError'
+import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
+import { setIssueContextProvider } from '../utils/issueContext'
+import { archiveFileName, saveBytes, startDownload } from '../utils/download'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('../components/PdfPreviewModal.vue'))
 const UploadArchiveDialog = defineAsyncComponent(
   () => import('../components/UploadArchiveDialog.vue')
 )
+const EditArchiveDialog = defineAsyncComponent(() => import('../components/EditArchiveDialog.vue'))
 
-const toast = inject('toast')
+const toast = useToast()
 const confirm = inject('confirm')
 
-const { isDarkTheme } = useTheme()
 const sidebarVisible = inject('sidebarVisible')
 
-// Check if we're on mobile
-const isMobile = ref(false)
-
-const checkDevice = () => {
-  isMobile.value = window.innerWidth < 768
-}
-
-onMounted(() => {
-  checkDevice()
-  window.addEventListener('resize', checkDevice)
-})
+const { isMobile } = useBreakpoint()
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', checkDevice)
   if (searchDebounceTimer) {
     clearTimeout(searchDebounceTimer)
   }
@@ -540,28 +392,9 @@ const selectedSubject = ref(null)
 const selectedCourse = ref(null)
 const showUploadDialog = ref(false)
 const uploadDialogMounted = useMountOnce(showUploadDialog)
-const uploadFormProfessors = ref([])
 const expandedPanels = ref([])
 const expandedMenuItems = ref({})
 const shouldResetPanels = ref(true)
-
-const CATEGORIES = {
-  freshman: { name: '大一課程', icon: 'pi pi-fw pi-book', tag: '大一' },
-  sophomore: { name: '大二課程', icon: 'pi pi-fw pi-book', tag: '大二' },
-  junior: { name: '大三課程', icon: 'pi pi-fw pi-book', tag: '大三' },
-  senior: { name: '大四課程', icon: 'pi pi-fw pi-book', tag: '大四' },
-  graduate: {
-    name: '研究所課程',
-    icon: 'pi pi-fw pi-graduation-cap',
-    tag: '研究所',
-  },
-  interdisciplinary: {
-    name: '跨領域課程',
-    icon: 'pi pi-fw pi-globe',
-    tag: '跨領域',
-  },
-  general: { name: '通識課程', icon: 'pi pi-fw pi-lightbulb', tag: '通識' },
-}
 
 const coursesList = ref({
   freshman: [],
@@ -573,24 +406,20 @@ const coursesList = ref({
   general: [],
 })
 
-const archiveTypeConfig = {
-  midterm: {
-    name: '期中考',
-    severity: 'secondary',
-  },
-  final: {
-    name: '期末考',
-    severity: 'secondary',
-  },
-  quiz: {
-    name: '小考',
-    severity: 'secondary',
-  },
-  other: {
-    name: '其他',
-    severity: 'secondary',
-  },
-}
+// Columns of the per-year archive tables
+const ARCHIVE_COLUMNS = [
+  { label: '教授', width: '10%' },
+  { label: '類型', width: '10%' },
+  { label: '考試名稱', width: '15%' },
+  { label: '解答', width: '10%' },
+  { label: '下載次數', width: '10%' },
+  { label: '操作', width: '35%' },
+]
+
+// Every exam type shows as a grey tag
+const archiveTypeConfig = Object.fromEntries(
+  Object.entries(ARCHIVE_TYPES).map(([type, name]) => [type, { name, severity: 'secondary' }])
+)
 
 const years = ref([])
 const professors = ref([])
@@ -615,65 +444,43 @@ watch(searchQuery, (newValue) => {
   }
 })
 
-const ISSUE_CONTEXT_STORAGE_KEY = STORAGE_KEYS.session.ISSUE_CONTEXT
+// Describes this page for issue reports; the report dialog asks for it when it opens
+function buildIssueContext() {
+  const selectedSubjectStored = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
 
-function persistIssueContext() {
-  try {
-    if (typeof window === 'undefined') return
-
-    const selectedSubjectStored = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
-
-    const payload = {
-      page: 'archive',
-      timestamp: new Date().toISOString(),
-      course: {
-        id: selectedCourse.value ?? selectedSubjectStored?.id ?? null,
-        name: selectedSubject.value ?? selectedSubjectStored?.label ?? null,
-      },
-      filters: {
-        year: filters.value?.year || null,
-        professor: filters.value?.professor || null,
-        type: filters.value?.type || null,
-        hasAnswers: Boolean(filters.value?.hasAnswers),
-        searchQuery: searchQuery.value || null,
-      },
-      preview: {
-        open: Boolean(showPreview.value),
-        archiveId: selectedArchive.value?.id ?? null,
-        name: selectedArchive.value?.name ?? null,
-        year: selectedArchive.value?.year ?? null,
-        professor: selectedArchive.value?.professor ?? null,
-        type: selectedArchive.value?.type ?? null,
-        hasAnswers: selectedArchive.value?.hasAnswers ?? null,
-      },
-    }
-
-    setSessionJson(ISSUE_CONTEXT_STORAGE_KEY, payload)
-  } catch {
-    // ignore
+  return {
+    page: 'archive',
+    timestamp: new Date().toISOString(),
+    course: {
+      id: selectedCourse.value ?? selectedSubjectStored?.id ?? null,
+      name: selectedSubject.value ?? selectedSubjectStored?.label ?? null,
+    },
+    filters: {
+      year: filters.value?.year || null,
+      professor: filters.value?.professor || null,
+      type: filters.value?.type || null,
+      hasAnswers: Boolean(filters.value?.hasAnswers),
+      searchQuery: searchQuery.value || null,
+    },
+    preview: {
+      open: Boolean(showPreview.value),
+      archiveId: selectedArchive.value?.id ?? null,
+      name: selectedArchive.value?.name ?? null,
+      year: selectedArchive.value?.year ?? null,
+      professor: selectedArchive.value?.professor ?? null,
+      type: selectedArchive.value?.type ?? null,
+      hasAnswers: selectedArchive.value?.hasAnswers ?? null,
+    },
   }
 }
 
-watch(
-  () => [
-    selectedCourse.value,
-    selectedSubject.value,
-    showPreview.value,
-    selectedArchive.value?.id,
-    filters.value?.year,
-    filters.value?.professor,
-    filters.value?.type,
-    filters.value?.hasAnswers,
-    searchQuery.value,
-  ],
-  () => persistIssueContext(),
-  { immediate: true }
-)
+const unregisterIssueContext = setIssueContextProvider(buildIssueContext)
+onBeforeUnmount(unregisterIssueContext)
 
 const menuItems = computed(() => {
   if (!coursesList.value) return []
 
-  return Object.entries(CATEGORIES).map(([key, category]) => ({
+  return Object.entries(COURSE_CATEGORIES).map(([key, category]) => ({
     key: key,
     label: category.name,
     icon: category.icon,
@@ -723,7 +530,10 @@ const filteredCategories = computed(() => {
 })
 
 function getCategoryKey(categoryLabel) {
-  return Object.keys(CATEGORIES).find((key) => CATEGORIES[key].name === categoryLabel) || ''
+  return (
+    Object.keys(COURSE_CATEGORIES).find((key) => COURSE_CATEGORIES[key].name === categoryLabel) ||
+    ''
+  )
 }
 
 function getCategoryKeyForCourse(courseId) {
@@ -781,46 +591,32 @@ const groupedArchives = computed(() => {
   return Object.values(groups).sort((a, b) => b.year - a.year)
 })
 
+// Always take the new list: a rename keeps the count the same but must still show
+function showCourseMenu(response) {
+  coursesList.value = response.data
+}
+
 async function fetchCourses() {
   try {
     loading.value = true
-    const response = await courseService.listCourses()
-
-    // Only update coursesList if the data has actually changed to prevent unnecessary re-renders
-    const newData = response.data
-    const currentData = coursesList.value
-
-    // Simple comparison - if structure looks the same, don't update
-    let hasChanged = false
-    if (!currentData || Object.keys(currentData).length === 0) {
-      hasChanged = true
-    } else {
-      for (const category of Object.keys(newData)) {
-        if (!currentData[category] || currentData[category].length !== newData[category].length) {
-          hasChanged = true
-          break
-        }
-      }
-    }
-
-    if (hasChanged) {
-      coursesList.value = newData
-    }
+    // An old menu in memory shows at once; a newer one replaces it when it arrives
+    showCourseMenu(await courseService.listCourses({ onRefresh: showCourseMenu }))
   } catch (error) {
-    console.error('Error fetching courses:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Error fetching courses:',
       summary: '載入失敗',
       detail: '無法載入課程資料',
-      life: 3000,
     })
   } finally {
     loading.value = false
   }
 }
+
+// The upload dialog offers the menu's courses: bring an old menu up to date when it opens
+watch(showUploadDialog, (open) => {
+  if (!open) return
+  courseService.listCourses({ onRefresh: showCourseMenu }).catch(() => {})
+})
 
 function filterBySubject(course) {
   trackEvent(EVENTS.SELECT_COURSE, {
@@ -850,6 +646,8 @@ function filterBySubject(course) {
 // Switching courses quickly must not let a slower, older response replace the list
 let archivesRequestSeq = 0
 let archivesCourseId = null
+// True while the newest list request is unanswered
+let archivesInFlight = false
 
 function clearArchives() {
   archives.value = []
@@ -858,157 +656,135 @@ function clearArchives() {
   archiveTypes.value = []
 }
 
-async function fetchArchives() {
-  const requestId = ++archivesRequestSeq
-  const courseId = selectedCourse.value
-  try {
-    loading.value = true
-    const response = await courseService.getCourseArchives(courseId)
-    if (requestId !== archivesRequestSeq) return
-    archivesCourseId = courseId
-    archives.value = response.data.map((archive) => ({
-      id: archive.id,
-      year: archive.academic_year,
-      name: archive.name,
-      type: archive.archive_type,
-      professor: archive.professor,
-      hasAnswers: archive.has_answers,
-      subject: selectedSubject.value,
-      isMine: archive.is_mine,
-      downloadCount: archive.download_count,
+// `receivedAt`: when the server sent the list, which is when its preview links start to age
+function toListArchive(archive, receivedAt = Date.now()) {
+  return {
+    id: archive.id,
+    year: archive.academic_year,
+    name: archive.name,
+    type: archive.archive_type,
+    professor: archive.professor,
+    hasAnswers: archive.has_answers,
+    subject: selectedSubject.value,
+    isMine: archive.is_mine,
+    downloadCount: archive.download_count,
+    // Signed for at least an hour; used for the preview while still fresh
+    listPreviewUrl: archive.preview_url || '',
+    listPreviewAt: receivedAt,
+  }
+}
+
+// List links stay valid for at least an hour after the list loaded
+const LIST_PREVIEW_URL_MAX_AGE_MS = 50 * 60 * 1000
+
+function freshListPreviewUrl(archive) {
+  if (!archive.listPreviewUrl) return ''
+  return Date.now() - archive.listPreviewAt < LIST_PREVIEW_URL_MAX_AGE_MS
+    ? archive.listPreviewUrl
+    : ''
+}
+
+// Shows `list` and rebuilds the filter options from it
+function setArchives(list) {
+  archives.value = list
+
+  const uniqueYears = new Set()
+  const uniqueTypes = new Set()
+
+  list.forEach((archive) => {
+    if (archive.year) uniqueYears.add(archive.year.toString())
+    if (archive.type) uniqueTypes.add(archive.type)
+  })
+
+  years.value = Array.from(uniqueYears)
+    .sort((a, b) => b - a)
+    .map((year) => ({
+      name: year,
+      code: year,
     }))
 
-    const uniqueYears = new Set()
-    const uniqueProfessors = new Set()
-    const uniqueTypes = new Set()
+  professors.value = professorsOf(list).map((professor) => ({
+    name: professor,
+    code: professor,
+  }))
 
-    archives.value.forEach((archive) => {
-      if (archive.year) uniqueYears.add(archive.year.toString())
-      if (archive.professor) uniqueProfessors.add(archive.professor)
-      if (archive.type) uniqueTypes.add(archive.type)
-    })
+  archiveTypes.value = Array.from(uniqueTypes)
+    .sort()
+    .map((type) => ({
+      name: archiveTypeConfig[type]?.name || type,
+      code: type,
+    }))
+}
 
-    years.value = Array.from(uniqueYears)
-      .sort((a, b) => b - a)
-      .map((year) => ({
-        name: year,
-        code: year,
-      }))
-
-    professors.value = Array.from(uniqueProfessors)
-      .sort()
-      .map((professor) => ({
-        name: professor,
-        code: professor,
-      }))
-
-    archiveTypes.value = Array.from(uniqueTypes)
-      .sort()
-      .map((type) => ({
-        name: archiveTypeConfig[type]?.name || type,
-        code: type,
-      }))
+// `pendingRequest` lets a request already started for this course be used instead of a new one
+async function fetchArchives(pendingRequest = null) {
+  const requestId = ++archivesRequestSeq
+  archivesInFlight = true
+  const courseId = selectedCourse.value
+  // The last list this user received for the course shows at once; the newer one
+  // replaces it when it arrives
+  const cached = courseService.peekCourseArchives(courseId)
+  if (cached) {
+    archivesCourseId = courseId
+    setArchives(cached.data.map((archive) => toListArchive(archive, cached.receivedAt)))
+  }
+  try {
+    loading.value = !cached
+    const response = await (pendingRequest ?? courseService.getCourseArchives(courseId))
+    if (requestId !== archivesRequestSeq) return
+    archivesCourseId = courseId
+    setArchives(response.data.map((archive) => toListArchive(archive, response.receivedAt)))
   } catch (error) {
     if (requestId !== archivesRequestSeq) return
-    console.error('Error fetching archives:', error)
     // Never leave another course's archives under this course's title
     if (archivesCourseId !== courseId) {
       archivesCourseId = null
       clearArchives()
     }
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Error fetching archives:',
       summary: '載入失敗',
       detail: '無法載入考古題資料',
-      life: 3000,
     })
   } finally {
     if (requestId === archivesRequestSeq) {
       loading.value = false
+      archivesInFlight = false
     }
   }
+}
+
+// Applies an upload, edit or delete to the list shown, without reloading it. A list
+// request still unanswered may have been served before the change and would
+// overwrite it, so then the list is asked for again instead. The same goes for a course
+// whose list failed to load: there is nothing to apply the change to.
+function changeArchivesLocally(update) {
+  shouldResetPanels.value = true
+  if (archivesInFlight || archivesCourseId !== selectedCourse.value) {
+    fetchArchives()
+    return
+  }
+  setArchives(update(archives.value))
 }
 
 const downloadingId = ref(null)
 
-async function syncArchiveDownloadCount(archiveId) {
-  if (!selectedCourse.value) return
-
-  const previousExpandedPanels = [...expandedPanels.value]
-  const resetRequested = shouldResetPanels.value
-
-  try {
-    const response = await courseService.getCourseArchives(selectedCourse.value)
-    const serverMap = new Map(response.data.map((item) => [item.id, item]))
-
-    archives.value = archives.value.map((archive) => {
-      const serverArchive = serverMap.get(archive.id)
-      if (!serverArchive || serverArchive.download_count === archive.downloadCount) {
-        return archive
-      }
-      return {
-        ...archive,
-        downloadCount: serverArchive.download_count,
-      }
-    })
-
-    const serverArchive = serverMap.get(archiveId)
-    if (serverArchive && selectedArchive.value?.id === archiveId) {
-      selectedArchive.value = {
-        ...selectedArchive.value,
-        downloadCount: serverArchive.download_count,
-      }
+// The download link request is what counts a download, so count it here instead of
+// reloading the whole list
+function incrementDownloadCount(archiveId) {
+  const archive = archives.value.find((item) => item.id === archiveId)
+  if (archive) {
+    archive.downloadCount = (archive.downloadCount ?? 0) + 1
+  }
+  if (selectedArchive.value?.id === archiveId) {
+    selectedArchive.value = {
+      ...selectedArchive.value,
+      downloadCount: (selectedArchive.value.downloadCount ?? 0) + 1,
     }
-
-    if (!resetRequested) {
-      const availableYears = Array.from(
-        new Set(
-          archives.value
-            .map((item) =>
-              item.year !== undefined && item.year !== null ? item.year.toString() : null
-            )
-            .filter((year) => year !== null)
-        )
-      )
-
-      const preservedPanels = previousExpandedPanels.filter((year) => availableYears.includes(year))
-      expandedPanels.value = preservedPanels
-    }
-  } catch (error) {
-    console.error('Sync download count error:', error)
   }
 }
 
-// Downloads take seconds, during which the user may close the preview or switch
-// courses, so everything is read once up front instead of from live state.
-async function downloadArchiveFile(archive, source) {
-  const courseId = selectedCourse.value
-  const courseName = selectedSubject.value
-  const { data } = await archiveService.getArchiveDownloadUrl(courseId, archive.id)
-
-  const response = await fetch(data.url)
-  if (!response.ok) {
-    throw new Error(`Download failed with status ${response.status}`)
-  }
-  const blob = await response.blob()
-  const url = window.URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-
-  const fileName = `${archive.year}_${courseName}_${archive.professor}_${archive.name}.pdf`
-  link.download = fileName
-  link.style.display = 'none'
-
-  document.body.appendChild(link)
-  link.click()
-  setTimeout(() => {
-    window.URL.revokeObjectURL(url)
-    link.remove()
-  }, 100)
-
+function trackArchiveDownload(archive, courseName, source) {
   trackEvent(EVENTS.DOWNLOAD_ARCHIVE, {
     archiveName: archive.name,
     year: archive.year,
@@ -1017,7 +793,43 @@ async function downloadArchiveFile(archive, source) {
     courseName,
     source,
   })
+}
 
+// The user may close the preview or switch courses meanwhile, so everything is
+// read once up front instead of from live state.
+async function downloadArchiveFile(archive, source) {
+  const courseId = selectedCourse.value
+  const courseName = selectedSubject.value
+  const fileName = archiveFileName({ ...archive, courseName })
+  // The link counts the download and makes the browser save the file itself, with
+  // its own progress, instead of the page holding the whole PDF first
+  const { data } = await archiveService.getArchiveDownloadUrl(courseId, archive.id)
+  startDownload(data.url)
+
+  trackArchiveDownload(archive, courseName, source)
+  toast.add({
+    severity: 'success',
+    summary: '開始下載',
+    detail: `正在下載 ${fileName}`,
+    life: 3000,
+  })
+
+  if (selectedCourse.value === courseId) {
+    incrementDownloadCount(archive.id)
+  }
+}
+
+// The preview already holds the PDF: save those bytes instead of downloading it again
+async function saveArchiveFromPreview(archive, getPdfBytes) {
+  const courseId = selectedCourse.value
+  const courseName = selectedSubject.value
+  const bytes = await getPdfBytes().catch(() => null)
+  if (!bytes) return false
+
+  const fileName = archiveFileName({ ...archive, courseName })
+  saveBytes(bytes, fileName)
+
+  trackArchiveDownload(archive, courseName, 'preview-modal')
   toast.add({
     severity: 'success',
     summary: '下載成功',
@@ -1025,21 +837,21 @@ async function downloadArchiveFile(archive, source) {
     life: 3000,
   })
 
-  if (selectedCourse.value === courseId) {
-    await syncArchiveDownloadCount(archive.id)
-  }
+  // Asking for the link is what counts a download; the link itself is not needed
+  archiveService
+    .getArchiveDownloadUrl(courseId, archive.id)
+    .then(() => {
+      if (selectedCourse.value === courseId) incrementDownloadCount(archive.id)
+    })
+    .catch((error) => console.error('Failed to count the download:', error))
+  return true
 }
 
 function showDownloadError(error) {
-  console.error('Download error:', error)
-  if (isUnauthorizedError(error)) {
-    return
-  }
-  toast.add({
-    severity: 'error',
+  notifyError(toast, error, {
+    log: 'Download error:',
     summary: '下載失敗',
     detail: '無法取得下載連結',
-    life: 3000,
   })
 }
 
@@ -1059,13 +871,34 @@ async function downloadArchive(archive) {
 const previewLoading = ref(false)
 const previewError = ref(false)
 
-async function previewArchive(archive) {
+function trackPreview(archive) {
+  trackEvent(EVENTS.PREVIEW_ARCHIVE, {
+    archiveName: archive.name,
+    year: archive.year,
+    professor: archive.professor,
+    type: archive.type,
+    courseName: selectedSubject.value,
+  })
+}
+
+// `useListUrl: false` asks for a new link, e.g. when the list's link failed to load
+async function previewArchive(archive, { useListUrl = true } = {}) {
+  previewError.value = false
+  showPreview.value = true
+
+  // The list already holds a signed link: open the PDF without another request
+  const listUrl = useListUrl ? freshListPreviewUrl(archive) : ''
+  if (listUrl) {
+    previewLoading.value = false
+    selectedArchive.value = { ...archive, previewUrl: listUrl, previewFromList: true }
+    trackPreview(archive)
+    return
+  }
+
   try {
     previewLoading.value = true
-    previewError.value = false
-    showPreview.value = true
     // Set before the request so "下載" still works when the preview link fails
-    selectedArchive.value = { ...archive, previewUrl: '' }
+    selectedArchive.value = { ...archive, previewUrl: '', previewFromList: false }
 
     const { data } = await archiveService.getArchivePreviewUrl(selectedCourse.value, archive.id)
 
@@ -1076,25 +909,14 @@ async function previewArchive(archive) {
       previewUrl: data.url,
     }
 
-    trackEvent(EVENTS.PREVIEW_ARCHIVE, {
-      archiveName: archive.name,
-      year: archive.year,
-      professor: archive.professor,
-      type: archive.type,
-      courseName: selectedSubject.value,
-    })
+    if (useListUrl) trackPreview(archive)
   } catch (error) {
-    console.error('Preview error:', error)
     if (selectedArchive.value?.id !== archive.id) return
     previewError.value = true
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Preview error:',
       summary: '預覽失敗',
       detail: '無法取得預覽連結',
-      life: 3000,
     })
   } finally {
     // An older request finishing must not hide the spinner of the current one
@@ -1105,6 +927,14 @@ async function previewArchive(archive) {
 }
 
 function handlePreviewError() {
+  // pdf.js may report one failure twice; a new link is already on its way
+  if (previewLoading.value) return
+  const archive = selectedArchive.value
+  // The list's link may have expired (e.g. the computer slept): get a new one once
+  if (archive?.previewFromList) {
+    previewArchive(archive, { useListUrl: false })
+    return
+  }
   previewError.value = true
 }
 
@@ -1114,16 +944,7 @@ function closePreview() {
   previewError.value = false
 }
 
-function getCategoryName(code) {
-  return CATEGORIES[code]?.name || code
-}
-
-const availableEditProfessors = ref([])
-
-const categoryOptions = Object.entries(CATEGORIES).map(([value, category]) => ({
-  name: category.name,
-  value: value,
-}))
+const categoryOptions = CATEGORY_OPTIONS
 
 watch(
   () => groupedArchives.value,
@@ -1152,41 +973,8 @@ watch(
 
 const isAdmin = ref(false)
 const showEditDialog = ref(false)
-const editForm = ref({
-  id: null,
-  name: '',
-  professor: '',
-  type: '',
-  hasAnswers: false,
-  academicYear: null,
-  shouldTransfer: false,
-  targetCategory: null,
-  targetCourse: null,
-  targetCourseId: null,
-})
-
-const editLoading = ref(false)
-
-const allAvailableCoursesForTransfer = computed(() => {
-  if (!editForm.value.targetCategory || !coursesList.value) {
-    return []
-  }
-
-  const categoryData = coursesList.value[editForm.value.targetCategory]
-  if (!categoryData) {
-    return []
-  }
-
-  return categoryData
-    .filter((course) => course.id !== selectedCourse.value)
-    .map((course) => ({
-      id: course.id,
-      label: course.name,
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label))
-})
-
-const availableCoursesForTransfer = ref([])
+const editDialogMounted = useMountOnce(showEditDialog)
+const editingArchive = ref(null)
 
 const canDeleteArchive = (archive) => {
   const currentUser = getCurrentUser()
@@ -1211,8 +999,9 @@ const confirmDelete = (archive) => {
 }
 
 const deleteArchive = async (archive) => {
+  const courseId = selectedCourse.value
   try {
-    await archiveService.deleteArchive(selectedCourse.value, archive.id)
+    await archiveService.deleteArchive(courseId, archive.id)
 
     trackEvent(EVENTS.DELETE_ARCHIVE, {
       archiveName: archive.name,
@@ -1222,8 +1011,10 @@ const deleteArchive = async (archive) => {
       courseName: selectedSubject.value,
     })
 
-    shouldResetPanels.value = true
-    await fetchArchives()
+    // The archive is gone; no need to reload the whole list
+    if (selectedCourse.value === courseId) {
+      changeArchivesLocally((list) => list.filter((item) => item.id !== archive.id))
+    }
     toast.add({
       severity: 'success',
       summary: '刪除成功',
@@ -1231,150 +1022,49 @@ const deleteArchive = async (archive) => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Delete error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Delete error:',
       summary: '刪除失敗',
       detail: '發生錯誤，請稍後再試',
-      life: 3000,
     })
   }
 }
 
-const openEditDialog = async (archive) => {
-  try {
-    const response = await courseService.getCourseArchives(selectedCourse.value)
-    const archiveData = response.data
+const openEditDialog = (archive) => {
+  editingArchive.value = archive
 
-    const uniqueProfessors = new Set()
-    archiveData.forEach((item) => {
-      if (item.professor) uniqueProfessors.add(item.professor)
-    })
+  trackEvent(EVENTS.EDIT_ARCHIVE, {
+    action: 'open-dialog',
+    archiveName: archive.name,
+    year: archive.year,
+  })
 
-    uploadFormProfessors.value = Array.from(uniqueProfessors)
-      .sort()
-      .map((professor) => ({
-        name: professor,
-        code: professor,
-      }))
+  showEditDialog.value = true
+}
 
-    editForm.value = {
-      id: archive.id,
-      name: archive.name,
-      professor: archive.professor,
-      type: archive.type,
-      hasAnswers: archive.hasAnswers,
-      academicYear: archive.year ? new Date(parseInt(archive.year), 0, 1) : null,
-      shouldTransfer: false,
-      targetCategory: null,
-      targetCourse: null,
-      targetCourseId: null,
-    }
-
-    availableEditProfessors.value = uploadFormProfessors.value
-
-    trackEvent(EVENTS.EDIT_ARCHIVE, {
-      action: 'open-dialog',
-      archiveName: archive.name,
-      year: archive.year,
-    })
-
-    showEditDialog.value = true
-  } catch (error) {
-    console.error('Error fetching professors:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '載入失敗',
-      detail: '無法載入教授清單',
-      life: 3000,
-    })
+// The course of an upload or an edit joins the menu if it is not there yet (it may
+// be new, also when someone else created it since the menu loaded)
+function addCourseToList(course) {
+  const list = coursesList.value[course.category] || []
+  if (list.some((item) => item.id === course.id)) return
+  // The menu kept in memory lacks it too
+  courseService.forgetCourses()
+  coursesList.value = {
+    ...coursesList.value,
+    [course.category]: [...list, { id: course.id, name: course.name }],
   }
 }
 
-// "Transfer" needs a category and a course; otherwise saving would not move anything
-const hasTransferTarget = computed(
-  () =>
-    Boolean(editForm.value.targetCategory) &&
-    Boolean(editForm.value.targetCourseId || String(editForm.value.targetCourse ?? '').trim())
-)
-
-const handleEdit = async () => {
-  try {
-    editLoading.value = true
-
-    await archiveService.updateArchive(selectedCourse.value, editForm.value.id, {
-      name: editForm.value.name,
-      professor: editForm.value.professor,
-      archive_type: editForm.value.type,
-      has_answers: editForm.value.hasAnswers,
-      academic_year: editForm.value.academicYear ? editForm.value.academicYear.getFullYear() : null,
-    })
-
-    let transferred = false
-    if (editForm.value.shouldTransfer && editForm.value.targetCategory) {
-      if (editForm.value.targetCourseId) {
-        // Transfer to existing course
-        await archiveService.updateArchiveCourse(
-          selectedCourse.value,
-          editForm.value.id,
-          editForm.value.targetCourseId
-        )
-        transferred = true
-      } else if (editForm.value.targetCourse) {
-        // Transfer to new course (create if not exists)
-        await archiveService.updateArchiveCourseByCategoryAndName(
-          selectedCourse.value,
-          editForm.value.id,
-          editForm.value.targetCourse,
-          editForm.value.targetCategory
-        )
-        transferred = true
-      }
-    }
-
-    trackEvent(EVENTS.EDIT_ARCHIVE, {
-      action: 'submit',
-      transferred,
-      targetCategory: transferred ? editForm.value.targetCategory : null,
-    })
-
-    shouldResetPanels.value = true
-    await fetchArchives()
-
-    // If transfer was performed, refresh the course list to show the new course
-    if (transferred) {
-      await fetchCourses()
-    }
-
-    closeEditDialog()
-
-    const successMessage = transferred ? '考古題已更新並轉移到新課程' : '考古題資訊已更新'
-
-    toast.add({
-      severity: 'success',
-      summary: '更新成功',
-      detail: successMessage,
-      life: 3000,
-    })
-  } catch (error) {
-    console.error('Update error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '更新失敗',
-      detail: '發生錯誤，請稍後再試',
-      life: 3000,
-    })
-  } finally {
-    editLoading.value = false
+// `result` is the saved archive with the course it is now in
+function refreshAfterEdit(result) {
+  addCourseToList(result.course)
+  if (result.course.id === selectedCourse.value) {
+    changeArchivesLocally((list) =>
+      list.map((item) => (item.id === result.id ? toListArchive(result) : item))
+    )
+  } else {
+    // Moved to another course
+    changeArchivesLocally((list) => list.filter((item) => item.id !== result.id))
   }
 }
 
@@ -1382,9 +1072,24 @@ onMounted(async () => {
   const user = getCurrentUser()
   isAdmin.value = user?.is_admin || false
   checkAuthentication()
-  await fetchCourses()
 
   const subjectData = getLocalJson(STORAGE_KEYS.local.SELECTED_SUBJECT)
+  // Ask for the saved course's archives together with the course list; they are only
+  // used once the list confirms the course still exists
+  const savedArchivesRequest = subjectData?.id
+    ? courseService.getCourseArchives(subjectData.id)
+    : null
+  savedArchivesRequest?.catch(() => {})
+
+  // On a phone the course drawer covers the page, so keep it closed when a saved course
+  // is about to be shown; it opens again if that course turns out to be gone
+  const closedDrawerForSavedCourse = isMobile.value && Boolean(subjectData?.id)
+  if (closedDrawerForSavedCourse) {
+    sidebarVisible.value = false
+  }
+
+  await fetchCourses()
+
   if (subjectData) {
     try {
       // Verify the course still exists in the current course list
@@ -1401,33 +1106,33 @@ onMounted(async () => {
           expandedMenuItems.value = { [categoryKey]: true }
         }
 
-        await fetchArchives()
+        await fetchArchives(savedArchivesRequest)
       } else {
         removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
+        if (closedDrawerForSavedCourse) sidebarVisible.value = true
       }
     } catch (error) {
       console.error('Error parsing saved subject:', error)
       removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
+      if (closedDrawerForSavedCourse) sidebarVisible.value = true
     }
   }
 })
 
-watch(isDarkTheme, () => {})
-
-async function handleUploadSuccess() {
+// `result` holds the new archive and its course, so nothing has to be reloaded
+function handleUploadSuccess(result) {
   trackEvent(EVENTS.UPLOAD_ARCHIVE, {
     courseName: selectedSubject.value,
   })
 
-  await fetchCourses()
-  shouldResetPanels.value = true
-  if (selectedCourse.value) {
-    await fetchArchives()
+  addCourseToList(result.course)
+  if (result.course.id === selectedCourse.value) {
+    changeArchivesLocally((list) => [toListArchive(result.archive), ...list])
   }
 }
 
 function getCategoryTag(categoryLabel) {
-  const category = Object.values(CATEGORIES).find((cat) => cat.name === categoryLabel)
+  const category = Object.values(COURSE_CATEGORIES).find((cat) => cat.name === categoryLabel)
   return category?.tag || categoryLabel
 }
 
@@ -1438,12 +1143,7 @@ function formatDownloadCount(count) {
   return count.toString()
 }
 
-function toggleSidebar() {
-  trackEvent(EVENTS.TOGGLE_SIDEBAR, { visible: !sidebarVisible.value })
-  sidebarVisible.value = !sidebarVisible.value
-}
-
-async function handlePreviewDownload(onComplete) {
+async function handlePreviewDownload(onComplete, getPdfBytes) {
   const archive = selectedArchive.value
   if (!archive) {
     onComplete()
@@ -1451,7 +1151,9 @@ async function handlePreviewDownload(onComplete) {
   }
 
   try {
-    await downloadArchiveFile({ ...archive }, 'preview-modal')
+    const saved = getPdfBytes ? await saveArchiveFromPreview({ ...archive }, getPdfBytes) : false
+    // Without a loaded PDF (e.g. the preview failed) let the browser download it
+    if (!saved) await downloadArchiveFile({ ...archive }, 'preview-modal')
   } catch (error) {
     showDownloadError(error)
   } finally {
@@ -1468,84 +1170,6 @@ const getCurrentCategory = computed(() => {
   }
   return ''
 })
-
-const searchEditProfessor = (event) => {
-  const query = event?.query?.toLowerCase() || ''
-  const filteredProfessors = uploadFormProfessors.value
-    .filter((professor) => professor.name.toLowerCase().includes(query))
-    .sort((a, b) => a.name.localeCompare(b.name))
-
-  availableEditProfessors.value = filteredProfessors
-}
-
-const onEditProfessorSelect = (event) => {
-  if (event.value && typeof event.value === 'object') {
-    editForm.value.professor = event.value.name
-  }
-}
-
-const closeEditDialog = () => {
-  showEditDialog.value = false
-  editForm.value = {
-    id: null,
-    name: '',
-    professor: '',
-    type: '',
-    hasAnswers: false,
-    academicYear: null,
-    shouldTransfer: false,
-    targetCategory: null,
-    targetCourse: null,
-    targetCourseId: null,
-  }
-}
-
-const searchTargetCourse = (event) => {
-  const query = event?.query?.toLowerCase() || ''
-  const filteredCourses = allAvailableCoursesForTransfer.value
-    .filter((course) => course.label.toLowerCase().includes(query))
-    .sort((a, b) => a.label.localeCompare(b.label))
-
-  availableCoursesForTransfer.value = filteredCourses
-}
-
-const onTargetCourseSelect = (event) => {
-  if (event.value && typeof event.value === 'object') {
-    editForm.value.targetCourse = event.value.label
-    editForm.value.targetCourseId = event.value.id
-  } else if (typeof event.value === 'string') {
-    // User typed a new course name
-    editForm.value.targetCourse = event.value
-    editForm.value.targetCourseId = null
-  }
-}
-
-// Handle direct input of course name
-watch(
-  () => editForm.value.targetCourse,
-  (newValue) => {
-    if (typeof newValue === 'string' && newValue) {
-      // Check if it's an existing course
-      const existingCourse = allAvailableCoursesForTransfer.value.find(
-        (course) => course.label === newValue
-      )
-      if (existingCourse) {
-        editForm.value.targetCourseId = existingCourse.id
-      } else {
-        editForm.value.targetCourseId = null
-      }
-    }
-  }
-)
-
-watch(
-  () => editForm.value.targetCategory,
-  () => {
-    editForm.value.targetCourseId = null
-    editForm.value.targetCourse = null
-    availableCoursesForTransfer.value = allAvailableCoursesForTransfer.value
-  }
-)
 
 const checkAuthentication = () => {
   isAuthenticatedRef.value = isAuthenticated()
@@ -1584,24 +1208,6 @@ const mobileMenuItems = computed(() => {
   background-color: var(--bg-primary);
 }
 
-:deep(.p-sidebar) {
-  padding: 0;
-  background-color: var(--bg-primary);
-  z-index: 2;
-  border-right: 1px solid var(--border-color);
-}
-
-:deep(.p-sidebar-header) {
-  padding: 1rem;
-  border-bottom: 1px solid var(--border-color);
-  background-color: var(--bg-primary);
-}
-
-:deep(.p-sidebar-content) {
-  padding: 1rem;
-  background-color: var(--bg-primary);
-}
-
 :deep(.p-accordioncontent),
 :deep(.p-accordioncontent-wrapper),
 :deep(.p-accordioncontent-content) {
@@ -1609,26 +1215,6 @@ const mobileMenuItems = computed(() => {
   max-width: 100%;
   min-width: 0;
   overflow-x: hidden;
-}
-
-:deep(.p-input-icon-left) {
-  width: 100%;
-}
-
-:deep(.p-input-icon-left i) {
-  left: 0.75rem;
-}
-
-:deep(.p-input-icon-left input) {
-  padding-left: 2.5rem;
-  background: var(--bg-primary);
-  border-color: var(--border-color);
-  color: var(--text-color);
-}
-
-:deep(.p-input-icon-left input:focus) {
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 1px var(--primary-color);
 }
 
 .sidebar {
@@ -1697,27 +1283,6 @@ const mobileMenuItems = computed(() => {
   z-index: 1;
 }
 
-.ellipsis {
-  display: inline-block;
-  max-width: 90%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-}
-
-.search-result-btn {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: left;
-  padding: 0.5rem;
-  border-radius: 4px;
-}
-
-.search-results .text-sm {
-  font-size: 0.875rem;
-}
-
 /* Mobile sidebar specific styles */
 .mobile-drawer {
   display: none;
@@ -1729,44 +1294,58 @@ const mobileMenuItems = computed(() => {
   }
 }
 
-:deep(.mobile-drawer .p-sidebar) {
-  z-index: 1000;
-}
-
-:deep(.mobile-drawer .p-sidebar-content) {
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-:deep(.mobile-drawer .p-sidebar-header) {
-  padding: 1rem;
-  border-bottom: 1px solid var(--border-color);
-  background-color: var(--bg-primary);
+/* Per-year archive tables, styled like the PrimeVue DataTable they replace */
+.archive-table {
   position: relative;
+  display: block;
+  line-height: var(--p-typography-line-height);
 }
 
-:deep(.mobile-drawer .p-sidebar-close) {
-  position: absolute;
-  top: 50%;
-  right: 1rem;
-  transform: translateY(-50%);
-  width: 2rem;
-  height: 2rem;
-  border-radius: 50%;
+.archive-table-container {
+  overflow: auto;
+}
+
+.archive-table table {
+  border-spacing: 0;
+  border-collapse: separate;
+  width: 100%;
+}
+
+.archive-table th {
+  padding: 0.5rem 0.875rem;
+  background: var(--p-content-background);
+  border-color: light-dark(var(--p-content-border-color), var(--p-surface-800));
+  border-style: solid;
+  border-width: 0 0 1px 0;
+  color: var(--p-content-color);
+  font-weight: normal;
+  text-align: start;
+}
+
+.archive-table-header-content {
   display: flex;
   align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: 1px solid var(--border-color);
-  color: var(--text-color);
-  cursor: pointer;
-  transition: all 0.2s;
+  gap: 0.5rem;
 }
 
-:deep(.mobile-drawer .p-sidebar-close:hover) {
-  background: var(--highlight-bg);
+.archive-table-column-title {
+  font-weight: 600;
+  font-size: var(--p-typography-font-size);
+  vertical-align: middle;
+}
+
+.archive-table tbody > tr {
+  background: var(--p-content-background);
+  color: var(--p-content-color);
+}
+
+.archive-table td {
+  text-align: start;
+  border-color: light-dark(var(--p-content-border-color), var(--p-surface-800));
+  border-style: solid;
+  border-width: 0 0 1px 0;
+  padding: 0.5rem 0.875rem;
+  font-size: var(--p-typography-font-size);
 }
 
 /* Ensure proper mobile responsiveness */
@@ -1808,37 +1387,37 @@ const mobileMenuItems = computed(() => {
   }
 
   /* Table responsive design for mobile */
-  :deep(.p-accordioncontent-content .p-datatable) {
+  .archive-table {
     font-size: 0.75rem;
     width: 100%;
     max-width: 100%;
   }
 
-  :deep(.p-accordioncontent-content .p-datatable-table-container) {
+  .archive-table-container {
     width: 100%;
     max-width: 100%;
     overflow-x: auto;
   }
 
-  :deep(.p-datatable-table) {
+  .archive-table table {
     font-size: 0.75rem;
     min-width: 600px;
     width: 100%;
   }
 
-  :deep(.p-datatable .p-datatable-thead > tr > th) {
+  .archive-table th {
     font-size: 0.75rem;
     padding: 0.5rem 0.25rem;
     white-space: nowrap;
   }
 
-  :deep(.p-datatable .p-datatable-tbody > tr > td) {
+  .archive-table td {
     font-size: 0.75rem;
     padding: 0.5rem 0.25rem;
     white-space: nowrap;
   }
 
-  :deep(.p-datatable .p-button) {
+  .archive-table .p-button {
     font-size: 0.75rem;
     padding: 0.25rem 0.5rem;
     white-space: nowrap;
@@ -1856,13 +1435,8 @@ const mobileMenuItems = computed(() => {
     overflow-x: auto;
   }
 
-  /* Adjust button groups for mobile */
-  :deep(.p-datatable .p-column-header-content) {
-    justify-content: center;
-  }
-
   /* Ensure buttons don't wrap */
-  :deep(.p-datatable .flex.gap-2\.5) {
+  .archive-table .flex.gap-2\.5 {
     flex-wrap: nowrap;
     gap: 0.25rem;
   }
@@ -1879,28 +1453,28 @@ const mobileMenuItems = computed(() => {
 
 /* Desktop table overflow handling */
 @media (min-width: 769px) {
-  :deep(.p-accordioncontent-content .p-datatable) {
+  .archive-table {
     width: 100%;
     max-width: 100%;
   }
 
-  :deep(.p-accordioncontent-content .p-datatable-table-container) {
+  .archive-table-container {
     width: 100%;
     max-width: 100%;
     overflow-x: auto;
   }
 
-  :deep(.p-datatable-table) {
+  .archive-table table {
     min-width: 800px;
     width: 100%;
   }
 
-  :deep(.p-datatable .p-datatable-thead > tr > th),
-  :deep(.p-datatable .p-datatable-tbody > tr > td) {
+  .archive-table th,
+  .archive-table td {
     white-space: nowrap;
   }
 
-  :deep(.p-datatable .p-button) {
+  .archive-table .p-button {
     white-space: nowrap;
   }
 
@@ -1914,7 +1488,7 @@ const mobileMenuItems = computed(() => {
   }
 
   /* Ensure buttons don't wrap on desktop */
-  :deep(.p-datatable .flex.gap-2\.5) {
+  .archive-table .flex.gap-2\.5 {
     flex-wrap: nowrap;
     gap: 0.5rem;
   }
@@ -1926,17 +1500,12 @@ const mobileMenuItems = computed(() => {
 }
 
 /* Scrollable content styles */
-.sidebar .search-results,
-.mobile-drawer .search-results {
-  padding: 0.5rem;
-}
-
-.sidebar .search-results {
+.sidebar :deep(.search-results) {
   white-space: nowrap;
   overflow: hidden;
 }
 
-.sidebar .search-results .p-button {
+.sidebar :deep(.search-results .p-button) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -112,7 +112,7 @@ services:
       - app_network
 
   nginx:
-    image: nginx:1.29.2
+    image: nginx:1.30.9
     container_name: pastexam-dev-nginx
     ports:
       - "8080:8080"
@@ -132,8 +132,8 @@ networks:
 
 volumes:
   pg_data:
-    name: pastexam-postgres-data
+    name: pastexam-dev-postgres-data
   rustfs_data:
-    name: pastexam-rustfs-data
+    name: pastexam-dev-rustfs-data
   redis_data:
-    name: pastexam-redis-data
+    name: pastexam-dev-redis-data

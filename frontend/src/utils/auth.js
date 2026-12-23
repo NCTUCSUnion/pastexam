@@ -1,4 +1,12 @@
-import { STORAGE_KEYS, getSessionItem, setSessionItem, removeSessionItem } from './storage'
+import {
+  STORAGE_KEYS,
+  getLocalItem,
+  getSessionItem,
+  setLocalItem,
+  setSessionItem,
+  removeSessionItem,
+  removeLocalItem,
+} from './storage'
 
 const TOKEN_KEY = STORAGE_KEYS.session.AUTH_TOKEN
 
@@ -49,11 +57,19 @@ export function isAuthenticated() {
   const currentTime = Math.floor(Date.now() / 1000)
   const bufferTime = 60
 
-  return decoded.exp > currentTime - bufferTime
+  return decoded.exp - bufferTime > currentTime
 }
 
+// The user whose login session the browser's refresh cookie holds, as a string
+export function getSessionUser() {
+  return getLocalItem(STORAGE_KEYS.local.SESSION_USER)
+}
+
+// Every login and refresh sets the cookie along with the token
 export function setToken(token) {
   setSessionItem(TOKEN_KEY, token)
+  const userId = decodeToken(token)?.uid
+  if (userId) setLocalItem(STORAGE_KEYS.local.SESSION_USER, String(userId))
 }
 
 export function getToken() {
@@ -61,5 +77,11 @@ export function getToken() {
 }
 
 export function removeToken() {
+  // Another tab may be logged in as someone else; that session goes on
+  const user = getCurrentUser()
+  if (!user || String(user.id) === getSessionUser()) {
+    removeLocalItem(STORAGE_KEYS.local.SESSION_USER)
+  }
   removeSessionItem(TOKEN_KEY)
+  removeLocalItem(STORAGE_KEYS.local.LEGACY_AUTH_TOKEN)
 }

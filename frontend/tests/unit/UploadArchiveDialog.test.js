@@ -3,6 +3,11 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const courseServiceMock = vi.hoisted(() => ({
   getCourseArchives: vi.fn(),
+  // Like the real service when nothing is cached: ask for the course's archives
+  getCourseProfessors: vi.fn(async (courseId) => {
+    const { data } = await courseServiceMock.getCourseArchives(courseId)
+    return [...new Set(data.map((archive) => archive.professor).filter(Boolean))].sort()
+  }),
 }))
 
 const archiveServiceMock = vi.hoisted(() => ({
@@ -134,6 +139,13 @@ function mountDialog() {
   })
 }
 
+const uploadResult = {
+  success: true,
+  archive: { id: 'a9', name: 'Final', is_mine: true, download_count: 0 },
+  course: { id: 'c1', name: 'Calculus', category: 'freshman' },
+  course_created: false,
+}
+
 describe('UploadArchiveDialog', () => {
   beforeAll(async () => {
     ensureDomMatrix()
@@ -143,7 +155,7 @@ describe('UploadArchiveDialog', () => {
   beforeEach(() => {
     trackEventMock.mockReset()
     toastAddMock.mockReset()
-    archiveServiceMock.uploadArchive.mockResolvedValue()
+    archiveServiceMock.uploadArchive.mockResolvedValue({ data: uploadResult })
     courseServiceMock.getCourseArchives.mockResolvedValue({
       data: [{ professor: 'Prof. Lin' }, { professor: 'Prof. Chen' }, { professor: 'Prof. Lin' }],
     })
@@ -213,7 +225,8 @@ describe('UploadArchiveDialog', () => {
     expect(toastAddMock).toHaveBeenCalledWith(
       expect.objectContaining({ severity: 'success', summary: '上傳成功' })
     )
-    expect(wrapper.emitted('upload-success')).toBeTruthy()
+    // The page adds the new archive from the response instead of reloading
+    expect(wrapper.emitted('upload-success')).toEqual([[uploadResult]])
 
     wrapper.unmount()
   })
@@ -224,7 +237,7 @@ describe('UploadArchiveDialog', () => {
 
     expect(vm.getCategoryName('freshman')).toBe('大一課程')
     expect(vm.getCategoryName('unknown')).toBe('unknown')
-    expect(vm.getTypeName('final')).toBe('期末考')
+    expect(vm.getArchiveTypeName('final')).toBe('期末考')
     expect(vm.formatFileSize(0)).toBe('0 Bytes')
     expect(vm.formatFileSize(2048)).toContain('KB')
 
@@ -377,6 +390,52 @@ describe('UploadArchiveDialog', () => {
     wrapper.unmount()
   })
 
+  describe('professor suggestions', () => {
+    it('loads professors only when a course is picked and drops them once the name is edited', async () => {
+      const wrapper = mountDialog()
+      const vm = wrapper.vm
+      vm.form.category = 'freshman'
+      await flushPromises()
+
+      vm.onSubjectSelect({ value: { name: 'Calculus I', code: 'c1' } })
+      await flushPromises()
+      expect(courseServiceMock.getCourseArchives).toHaveBeenCalledTimes(1)
+      expect(courseServiceMock.getCourseArchives).toHaveBeenCalledWith('c1')
+      expect(vm.uploadFormProfessors.map((p) => p.name)).toEqual(['Prof. Chen', 'Prof. Lin'])
+
+      vm.form.subject = 'Calculus II (new)'
+      await flushPromises()
+      expect(courseServiceMock.getCourseArchives).toHaveBeenCalledTimes(1)
+      expect(vm.form.subjectId).toBeNull()
+      expect(vm.uploadFormProfessors).toEqual([])
+
+      wrapper.unmount()
+    })
+
+    it('keeps the professors of the course picked last when answers arrive out of order', async () => {
+      const wrapper = mountDialog()
+      const vm = wrapper.vm
+      vm.form.category = 'freshman'
+      await flushPromises()
+
+      let resolveFirst
+      courseServiceMock.getCourseArchives
+        .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
+        .mockResolvedValueOnce({ data: [{ professor: 'Prof. Second' }] })
+
+      vm.onSubjectSelect({ value: { name: 'Calculus I', code: 'c1' } })
+      vm.onSubjectSelect({ value: { name: 'Physics', code: 'p1' } })
+      await flushPromises()
+      resolveFirst({ data: [{ professor: 'Prof. First' }] })
+      await flushPromises()
+
+      expect(vm.form.subjectId).toBe('p1')
+      expect(vm.uploadFormProfessors.map((p) => p.name)).toEqual(['Prof. Second'])
+
+      wrapper.unmount()
+    })
+  })
+
   describe('file checks and upload errors', () => {
     const fillForm = async (vm, overrides = {}) => {
       // Changing the category clears the subject and changing the subject clears the
@@ -459,20 +518,23 @@ describe('UploadArchiveDialog', () => {
       wrapper.unmount()
     })
 
-    it('shows the reason for a rejected upload', async () => {
+    it.each([
+      ['File is not a valid PDF', '檔案不是有效的 PDF'],
+      ['PDF contains scripts or attachments', '含有程式碼或附件'],
+    ])('shows the reason for a rejected upload: %s', async (detail, shown) => {
       const wrapper = mountDialog()
       const vm = wrapper.vm
       await fillForm(vm)
       archiveServiceMock.uploadArchive.mockClear()
       archiveServiceMock.uploadArchive.mockRejectedValueOnce({
-        response: { status: 400, data: { detail: 'File is not a valid PDF' } },
+        response: { status: 400, data: { detail } },
       })
 
       await vm.handleUpload()
       await flushPromises()
 
       expect(toastAddMock).toHaveBeenCalledWith(
-        expect.objectContaining({ detail: '檔案不是有效的 PDF' })
+        expect.objectContaining({ detail: expect.stringContaining(shown) })
       )
       wrapper.unmount()
     })

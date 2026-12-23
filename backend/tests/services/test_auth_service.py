@@ -70,6 +70,24 @@ async def test_oauth_callback_valid(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_oauth_callback_uses_one_connection_for_both_requests(monkeypatch):
+    clients = []
+
+    def make_client(*_args, **_kwargs):
+        clients.append(FakeAsyncClient())
+        return clients[-1]
+
+    monkeypatch.setattr(httpx, "AsyncClient", make_client)
+
+    await oauth_callback(code="abc", state="same", stored_state="same")
+
+    # The token and profile requests go to the same provider: one client, so the
+    # second reuses the first's connection instead of a new TLS handshake
+    assert len(clients) == 1
+    assert [call[0] for call in clients[0].calls] == ["post", "get"]
+
+
+@pytest.mark.asyncio
 async def test_oauth_callback_invalid_state():
     with pytest.raises(HTTPException) as exc:
         await oauth_callback(code="abc", state="one", stored_state="two")
@@ -91,12 +109,13 @@ async def test_oauth_callback_token_request_error(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_oauth_callback_token_failure_status(monkeypatch):
+    # e.g. invalid_grant for a reused code; not to be mistaken for a bad state (400)
     fake_client = FakeAsyncClient(token_status=400)
     monkeypatch.setattr(httpx, "AsyncClient", lambda *_, **__: fake_client)
 
     with pytest.raises(HTTPException) as exc:
         await oauth_callback(code="abc", state="s", stored_state="s")
-    assert exc.value.status_code == 400
+    assert exc.value.status_code == 502
 
 
 @pytest.mark.asyncio
@@ -114,12 +133,12 @@ async def test_oauth_callback_profile_request_error(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_oauth_callback_profile_failure_status(monkeypatch):
-    fake_client = FakeAsyncClient(profile_status=500)
+    fake_client = FakeAsyncClient(profile_status=400)
     monkeypatch.setattr(httpx, "AsyncClient", lambda *_, **__: fake_client)
 
     with pytest.raises(HTTPException) as exc:
         await oauth_callback(code="abc", state="s", stored_state="s")
-    assert exc.value.status_code == 500
+    assert exc.value.status_code == 502
 
 
 @pytest.mark.asyncio

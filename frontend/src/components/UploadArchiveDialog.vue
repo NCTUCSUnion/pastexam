@@ -31,15 +31,7 @@
                 <label>課程類別</label>
                 <Select
                   v-model="form.category"
-                  :options="[
-                    { name: '大一課程', value: 'freshman' },
-                    { name: '大二課程', value: 'sophomore' },
-                    { name: '大三課程', value: 'junior' },
-                    { name: '大四課程', value: 'senior' },
-                    { name: '研究所課程', value: 'graduate' },
-                    { name: '跨領域課程', value: 'interdisciplinary' },
-                    { name: '通識課程', value: 'general' },
-                  ]"
+                  :options="CATEGORY_OPTIONS"
                   optionLabel="name"
                   optionValue="value"
                   placeholder="選擇課程類別"
@@ -128,12 +120,7 @@
                 <label>考試類型</label>
                 <Select
                   v-model="form.type"
-                  :options="[
-                    { name: '期中考', value: 'midterm' },
-                    { name: '期末考', value: 'final' },
-                    { name: '小考', value: 'quiz' },
-                    { name: '其他', value: 'other' },
-                  ]"
+                  :options="ARCHIVE_TYPE_OPTIONS"
                   optionLabel="name"
                   optionValue="value"
                   placeholder="選擇考試類型"
@@ -149,9 +136,7 @@
                     v-model="form.filename"
                     placeholder="輸入考試名稱"
                     class="w-full pr-8"
-                    :class="{
-                      'p-invalid': form.filename && !isFilenameValid,
-                    }"
+                    :invalid="!!(form.filename && !isFilenameValid)"
                     :maxlength="30"
                     @input="validateFilename"
                   />
@@ -164,17 +149,22 @@
                     class="pi pi-times text-red-500 absolute right-3 top-1/2 -mt-2"
                   />
                 </div>
-                <small v-if="form.filename && !isFilenameValid" class="p-error">
+                <Message
+                  v-if="form.filename && !isFilenameValid"
+                  severity="error"
+                  size="small"
+                  variant="simple"
+                >
                   名稱格式必須是小寫英文，如需加入數字需加在結尾（如：midterm1、final、quiz3）
-                </small>
+                </Message>
                 <small v-else class="text-gray-500">
                   請輸入小寫英文，如需加入數字需加在結尾（如：midterm1、final、quiz3）
                 </small>
               </div>
 
               <div class="flex align-items-center gap-2">
-                <Checkbox v-model="form.hasAnswers" :binary="true" />
-                <label>附解答</label>
+                <Checkbox v-model="form.hasAnswers" :binary="true" inputId="upload-has-answers" />
+                <label for="upload-has-answers">附解答</label>
               </div>
             </div>
             <div class="flex pt-6 justify-between">
@@ -296,7 +286,7 @@
                 </div>
                 <div>
                   <strong>考試類型：</strong>
-                  {{ getTypeName(form.type) }}
+                  {{ getArchiveTypeName(form.type) }}
                 </div>
                 <div><strong>考試名稱：</strong> {{ form.filename }}</div>
                 <div>
@@ -356,12 +346,17 @@
 </template>
 
 <script setup>
+import {
+  CATEGORY_OPTIONS,
+  ARCHIVE_TYPE_OPTIONS,
+  getCategoryName,
+  getArchiveTypeName,
+} from '../constants/archive'
 import { ref, computed, watch, nextTick, defineAsyncComponent } from 'vue'
 import { useToast } from 'primevue/usetoast'
 import { courseService, archiveService } from '../api'
-import { PDFDocument } from 'pdf-lib'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { useMountOnce } from '../utils/useMountOnce'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
@@ -388,6 +383,8 @@ const UPLOAD_ERROR_MESSAGES = {
   'File size exceeds 10MB limit': '檔案超過 10MB 上限',
   'File is not a valid PDF': '檔案不是有效的 PDF',
   'Only PDF files are allowed': '僅接受 PDF 檔案',
+  'PDF contains scripts or attachments':
+    '此 PDF 含有程式碼或附件，無法上傳。請用瀏覽器開啟後「列印」另存為 PDF，再上傳新的檔案。',
 }
 
 class PdfPrepareError extends Error {}
@@ -399,8 +396,20 @@ const describeInvalidFile = (file) => {
   return null
 }
 
+// pdf-lib is large and only needed at upload time, but asked for when the dialog opens:
+// if a deploy replaced it meanwhile the page reloads, which must not cost a filled-in form
+const loadPdfLib = () => import('pdf-lib')
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) loadPdfLib().catch(() => {})
+  },
+  { immediate: true }
+)
+
 // Strip author and other metadata so uploads stay anonymous
 const prepareAnonymousPdf = async (file) => {
+  const { PDFDocument } = await loadPdfLib()
   let pdfDoc
   try {
     pdfDoc = await PDFDocument.load(await file.arrayBuffer())
@@ -490,29 +499,6 @@ function validateFilename() {
   isFilenameValid.value = regex.test(form.value.filename)
 }
 
-function getCategoryName(code) {
-  const categories = {
-    freshman: '大一課程',
-    sophomore: '大二課程',
-    junior: '大三課程',
-    senior: '大四課程',
-    graduate: '研究所課程',
-    interdisciplinary: '跨領域課程',
-    general: '通識課程',
-  }
-  return categories[code] || code
-}
-
-function getTypeName(code) {
-  const types = {
-    midterm: '期中考',
-    final: '期末考',
-    quiz: '小考',
-    other: '其他',
-  }
-  return types[code] || code
-}
-
 function formatFileSize(bytes) {
   if (bytes === 0) return '0 Bytes'
 
@@ -523,25 +509,28 @@ function formatFileSize(bytes) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
 }
 
+// Name of the course picked from the list; typing anything else means a new course
+let pickedSubjectName = null
+// Only the latest professor request may fill the list
+let professorsRequestSeq = 0
+
 async function fetchProfessorsForSubject(subjectId) {
-  if (!subjectId) return
+  const requestSeq = ++professorsRequestSeq
+  if (!subjectId) {
+    uploadFormProfessors.value = []
+    return
+  }
 
   try {
-    const response = await courseService.getCourseArchives(subjectId)
-    const archiveData = response.data
+    const professors = await courseService.getCourseProfessors(subjectId)
+    if (requestSeq !== professorsRequestSeq) return
 
-    const uniqueProfessors = new Set()
-    archiveData.forEach((archive) => {
-      if (archive.professor) uniqueProfessors.add(archive.professor)
-    })
-
-    uploadFormProfessors.value = Array.from(uniqueProfessors)
-      .sort()
-      .map((professor) => ({
-        name: professor,
-        code: professor,
-      }))
+    uploadFormProfessors.value = professors.map((professor) => ({
+      name: professor,
+      code: professor,
+    }))
   } catch (error) {
+    if (requestSeq !== professorsRequestSeq) return
     console.error('Error fetching professors for subject:', error)
     uploadFormProfessors.value = []
   }
@@ -564,10 +553,10 @@ const handleUpload = async () => {
     const year = new Date(form.value.academicYear).getFullYear()
     formData.append('academic_year', year)
 
-    await archiveService.uploadArchive(formData)
+    const { data: uploaded } = await archiveService.uploadArchive(formData)
 
     emit('update:modelValue', false)
-    emit('upload-success')
+    emit('upload-success', uploaded)
 
     toast.add({
       severity: 'success',
@@ -576,13 +565,8 @@ const handleUpload = async () => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Upload error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Upload error:',
       summary: '上傳失敗',
       detail: describeUploadError(error),
       life: error instanceof PdfPrepareError ? 8000 : 3000,
@@ -688,8 +672,10 @@ const searchProfessor = (event) => {
 }
 
 const onSubjectSelect = (event) => {
+  pickedSubjectName = event.value.name
   form.value.subject = event.value.name
   form.value.subjectId = event.value.code
+  fetchProfessorsForSubject(event.value.code)
 }
 
 const onProfessorSelect = (event) => {
@@ -711,10 +697,12 @@ watch(
   () => form.value.subject,
   (newSubject) => {
     form.value.professor = null
-    if (newSubject) {
-      fetchProfessorsForSubject(form.value.subjectId)
-    } else {
-      uploadFormProfessors.value = []
+    const subjectName = typeof newSubject === 'string' ? newSubject : newSubject?.name
+    if (!subjectName || subjectName !== pickedSubjectName) {
+      // The text no longer names the picked course, so its professors don't apply
+      pickedSubjectName = null
+      form.value.subjectId = null
+      fetchProfessorsForSubject(null)
     }
   }
 )
@@ -753,18 +741,3 @@ function resetForm() {
   closeUploadPreview()
 }
 </script>
-
-<style scoped>
-.flex-wrap {
-  flex-wrap: wrap;
-}
-
-.ellipsis {
-  display: inline-block;
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-}
-</style>

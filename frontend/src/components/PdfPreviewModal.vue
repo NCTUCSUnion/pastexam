@@ -100,6 +100,7 @@
           :class="{ 'is-open': discussionOpen, 'is-closed': !discussionOpen }"
         >
           <ArchiveDiscussionPanel
+            v-if="discussionPanelMounted"
             :courseId="courseId"
             :archiveId="archiveId"
             width="100%"
@@ -175,11 +176,14 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { GlobalWorkerOptions } from 'pdfjs-dist'
+import { useBreakpoint } from '../utils/useBreakpoint'
+import { ARCHIVE_TYPES } from '../constants/archive'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { VuePDF, usePDF } from '@tato30/vue-pdf/minimal'
-import '@tato30/vue-pdf/style.css'
+// No '@tato30/vue-pdf/style.css': it only styles the text and annotation layers,
+// which are turned off here, so pages render the same without its 130 kB
+import { VuePDF } from '@tato30/vue-pdf/minimal'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
 import { getBooleanPreference } from '../utils/usePreferences'
@@ -256,9 +260,18 @@ const localVisible = computed({
   set: (value) => emit('update:visible', value),
 })
 
+const defaultDiscussionOpen = (mobile) =>
+  mobile ? false : getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
+
 const isMaximized = ref(false)
-const isMobile = ref(false)
-const discussionOpen = ref(false)
+const { isMobile } = useBreakpoint()
+const discussionOpen = ref(defaultDiscussionOpen(isMobile.value))
+// The side panel opens a WebSocket and loads the history, so it is only created once
+// it is shown, and kept while it is collapsed so the close animation still has content
+const discussionPanelMounted = ref(discussionOpen.value)
+watch(discussionOpen, (open) => {
+  if (open) discussionPanelMounted.value = true
+})
 const discussionModalVisible = ref(false)
 const discussionPanelRef = ref(null)
 const discussionEnabled = computed(
@@ -267,13 +280,7 @@ const discussionEnabled = computed(
 
 const archiveTypeLabel = computed(() => {
   const archiveTypeKey = (props.archiveType || '').trim().toLowerCase()
-  const map = {
-    midterm: '期中考',
-    final: '期末考',
-    quiz: '小考',
-    other: '其他',
-  }
-  return map[archiveTypeKey] || (props.archiveType || '').trim()
+  return ARCHIVE_TYPES[archiveTypeKey] || (props.archiveType || '').trim()
 })
 
 const metaTextItems = computed(() => {
@@ -299,7 +306,6 @@ const metaTextItems = computed(() => {
 const downloading = ref(false)
 const pdfLoading = ref(false)
 const pdfError = ref(false)
-let activeLoadId = 0
 const renderPdf = ref(false)
 let resizeObserver = null
 let resizeDebounceTimer = null
@@ -308,15 +314,38 @@ const pdfContainerRef = ref(null)
 const resizeKey = ref(0)
 
 const currentPdf = computed(() => props.previewUrl || '')
-const { pdf, pages } = usePDF(currentPdf, {
-  onError: handlePdfError,
-})
+// The loaded document of `currentPdf` and its number of pages, null and 0 until then.
+// Loaded here instead of with usePDF, which keeps the previous document until the next
+// one arrives: 下載 would then save that one, and a slow one could replace a newer one.
+const pdf = shallowRef(null)
+const pages = ref(0)
 
 watch(
   currentPdf,
-  (val) => {
+  (url, _previous, onCleanup) => {
+    pdf.value = null
+    pages.value = 0
     pdfError.value = false
-    pdfLoading.value = !!val
+    pdfLoading.value = !!url
+    if (!url) return
+
+    let current = true
+    const task = getDocument({ url })
+    onCleanup(() => {
+      current = false
+      task.destroy()
+    })
+    task.promise.then(
+      (document) => {
+        if (!current) return
+        pages.value = document.numPages
+        pdf.value = task
+        pdfLoading.value = false
+      },
+      (error) => {
+        if (current) handlePdfError(error)
+      }
+    )
   },
   { immediate: true }
 )
@@ -396,41 +425,12 @@ onBeforeUnmount(() => {
   }
 })
 
-watch(
-  pdf,
-  async (task) => {
-    if (!task) {
-      pdfLoading.value = false
-      return
-    }
-
-    const loadId = ++activeLoadId
-    pdfLoading.value = true
-    pdfError.value = false
-
-    try {
-      if (task.promise) {
-        await task.promise
-      }
-      if (loadId === activeLoadId) {
-        pdfLoading.value = false
-      }
-    } catch (err) {
-      if (loadId === activeLoadId) {
-        handlePdfError(err)
-      }
-    }
-  },
-  { immediate: true }
-)
-
 function onHide() {
   pdfLoading.value = false
   pdfError.value = false
   isMaximized.value = false
-  discussionOpen.value = isMobile.value
-    ? false
-    : getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
+  discussionOpen.value = defaultDiscussionOpen(isMobile.value)
+  discussionPanelMounted.value = discussionOpen.value
   discussionModalVisible.value = false
   emit('hide')
 }
@@ -464,37 +464,13 @@ function handleDesktopDefaultOpenChange(isOpen) {
   discussionOpen.value = Boolean(isOpen)
 }
 
-function updateIsMobile() {
-  const prev = isMobile.value
-  const next =
-    typeof window !== 'undefined' && window.matchMedia
-      ? window.matchMedia('(max-width: 768px)').matches
-      : false
-
-  isMobile.value = next
-  if (next) {
+watch(isMobile, (mobile) => {
+  if (mobile) {
     discussionOpen.value = false
-  } else if (prev && !next) {
+  } else {
+    // Back on a wide screen: follow the desktop preference and drop the phone modal
     discussionOpen.value = getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
-  }
-  if (prev && !next) {
     discussionModalVisible.value = false
-  }
-}
-
-onMounted(() => {
-  updateIsMobile()
-  discussionOpen.value = isMobile.value
-    ? false
-    : getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
-  if (typeof window !== 'undefined') {
-    window.addEventListener('resize', updateIsMobile, { passive: true })
-  }
-})
-
-onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('resize', updateIsMobile)
   }
 })
 
@@ -511,11 +487,24 @@ function handlePdfLoaded() {
   emit('load')
 }
 
+// The bytes of the PDF shown, or null when none has loaded, so the parent can save
+// them instead of downloading the file a second time
+async function getPdfBytes() {
+  const task = pdf.value
+  if (!task || pdfError.value) return null
+  const document = await task.promise
+  return document.getData()
+}
+
 function handleDownload() {
   downloading.value = true
-  emit('download', () => {
-    downloading.value = false
-  })
+  emit(
+    'download',
+    () => {
+      downloading.value = false
+    },
+    getPdfBytes
+  )
 }
 </script>
 

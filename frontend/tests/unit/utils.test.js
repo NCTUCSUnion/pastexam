@@ -40,27 +40,21 @@ describe('utils/toast', () => {
   })
 })
 
-describe('utils/svgBg', () => {
-  const originalGetComputedStyle = window.getComputedStyle
-
-  afterEach(() => {
-    window.getComputedStyle = originalGetComputedStyle
-  })
-
-  it('returns SVG background using computed style variable', async () => {
-    window.getComputedStyle = vi.fn(() => ({
-      getPropertyValue: vi.fn(() => 'rgba(10, 20, 30, 0.5)'),
-    }))
-
-    const module = await import('@/utils/svgBg.js')
-    const result = module.getCodeBgSvg()
-
-    expect(result).toContain('data:image/svg+xml')
-    expect(result).toContain(encodeURIComponent('rgba(10, 20, 30, 0.5)'))
-  })
-})
-
 describe('utils/time', () => {
+  it('formats dates and date-times in zh-TW and keeps odd values readable', async () => {
+    const { formatDate, formatDateTime } = await import('@/utils/time.js')
+    expect(formatDate('2024-03-05T00:00:00')).toBe(
+      new Date('2024-03-05T00:00:00').toLocaleString('zh-TW', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+    )
+    expect(formatDateTime('2024-03-05T06:07:00')).toContain('2024')
+    expect(formatDate(null)).toBe('—')
+    expect(formatDateTime('not a date')).toBe('not a date')
+  })
+
   it('formats future dates as 剛剛', async () => {
     const { formatRelativeTime } = await import('@/utils/time.js')
     const future = new Date(Date.now() + 5 * 60 * 1000).toISOString()
@@ -96,15 +90,6 @@ describe('utils/analytics', () => {
     expect(() => analyticsModule.trackEvent('test-event')).not.toThrow()
     expect(consoleErrorSpy).not.toHaveBeenCalled()
   })
-
-  it('delegates trackPageView to trackEvent when umami available', () => {
-    const trackSpy = vi.fn()
-    window.umami = { track: trackSpy }
-
-    analyticsModule.trackPageView('home')
-
-    expect(trackSpy).toHaveBeenCalledWith('pageview', { page: 'home' })
-  })
 })
 
 describe('utils/auth', () => {
@@ -120,6 +105,7 @@ describe('utils/auth', () => {
 
   beforeEach(() => {
     sessionStorage.clear()
+    localStorage.clear()
     originalAtob = globalThis.atob
     globalThis.atob = (base64) => Buffer.from(base64, 'base64').toString('binary')
   })
@@ -185,6 +171,20 @@ describe('utils/auth', () => {
     consoleErrorSpy.mockRestore()
   })
 
+  it('treats a token as expired from 60 seconds before its expiry', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const { isAuthenticated } = await importModule()
+
+    sessionStorage.setItem('auth-token', createToken({ uid: 1, exp: now + 30 }))
+    expect(isAuthenticated()).toBe(false)
+
+    sessionStorage.setItem('auth-token', createToken({ uid: 1, exp: now - 30 }))
+    expect(isAuthenticated()).toBe(false)
+
+    sessionStorage.setItem('auth-token', createToken({ uid: 1, exp: now + 120 }))
+    expect(isAuthenticated()).toBe(true)
+  })
+
   it('persists tokens via helpers', async () => {
     const { setToken, getToken, removeToken } = await importModule()
 
@@ -193,5 +193,21 @@ describe('utils/auth', () => {
 
     removeToken()
     expect(getToken()).toBeNull()
+  })
+
+  it('ignores and clears tokens left in localStorage by older versions', async () => {
+    localStorage.setItem('auth-token', 'legacy-local-token')
+    localStorage.setItem('authToken', 'older-local-token')
+    sessionStorage.setItem('authToken', 'older-session-token')
+    const { getToken, setToken, removeToken } = await importModule()
+
+    setToken('session-token')
+    expect(getToken()).toBe('session-token')
+
+    removeToken()
+    expect(getToken()).toBeNull()
+    expect(sessionStorage.getItem('authToken')).toBeNull()
+    expect(localStorage.getItem('auth-token')).toBeNull()
+    expect(localStorage.getItem('authToken')).toBeNull()
   })
 })

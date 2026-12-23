@@ -4,19 +4,18 @@ import { isUnauthorizedError } from './http'
 import { STORAGE_KEYS, getLocalItem, getLocalJson, setLocalJson } from './storage'
 
 const state = reactive({
+  // The notices users can see now; the popup and the notification center share this list
   active: [],
-  all: [],
   modalVisible: false,
   centerVisible: false,
-  detailNotification: null,
   initialized: false,
   loadingActive: false,
-  loadingAll: false,
+  // The list has been loaded at least once, so the center can show it while it refreshes
+  loadedActive: false,
 })
 
 const errors = reactive({
   active: null,
-  all: null,
 })
 
 // Read state is kept per notification: { [id]: effective time when it was seen }.
@@ -94,7 +93,9 @@ function dismissNotification(notification) {
   state.modalVisible = !!latestUnseenNotification.value
 }
 
-async function refreshActive() {
+let activeRequest = null
+
+async function loadActive() {
   state.loadingActive = true
   errors.active = null
   try {
@@ -106,6 +107,7 @@ async function refreshActive() {
           return bTime - aTime
         })
       : []
+    state.loadedActive = true
     // Forget notices that are no longer active so the map does not grow forever
     const activeIds = new Set(state.active.map((notification) => String(notification.id)))
     const kept = Object.fromEntries(
@@ -114,8 +116,6 @@ async function refreshActive() {
     if (Object.keys(kept).length !== Object.keys(seenNotifications.value).length) {
       persistSeenNotifications(kept)
     }
-    const latest = latestUnseenNotification.value
-    state.modalVisible = !!latest
   } catch (error) {
     errors.active = error
     if (!isUnauthorizedError(error)) {
@@ -126,26 +126,15 @@ async function refreshActive() {
   }
 }
 
-async function refreshAll() {
-  if (state.loadingAll) return
-  state.loadingAll = true
-  errors.all = null
-  try {
-    const { data } = await notificationService.getAll()
-    state.all = Array.isArray(data)
-      ? [...data].sort((a, b) => {
-          const aTime = new Date(a.updated_at || a.created_at).getTime()
-          const bTime = new Date(b.updated_at || b.created_at).getTime()
-          return bTime - aTime
-        })
-      : []
-  } catch (error) {
-    errors.all = error
-    if (!isUnauthorizedError(error)) {
-      console.error('Failed to load notifications:', error)
-    }
-  } finally {
-    state.loadingAll = false
+// Calls made while a request is in flight share it instead of sending another one.
+// showPopup: open the popup when an unread notice is found (not while the center is open)
+async function refreshActive({ showPopup = true } = {}) {
+  activeRequest ??= loadActive().finally(() => {
+    activeRequest = null
+  })
+  await activeRequest
+  if (showPopup && !errors.active && !state.centerVisible) {
+    state.modalVisible = !!latestUnseenNotification.value
   }
 }
 
@@ -167,16 +156,24 @@ function closeModal() {
   state.modalVisible = false
 }
 
+// Opens right away with the notices already loaded and refreshes them in the background
 async function openCenter() {
-  await refreshAll()
-  if (errors.all && isUnauthorizedError(errors.all)) {
-    return
-  }
   state.centerVisible = true
+  await refreshActive({ showPopup: false })
 }
 
 function closeCenter() {
   state.centerVisible = false
+}
+
+// After logout: close both dialogs and forget the loaded notices
+function resetNotifications() {
+  state.modalVisible = false
+  state.centerVisible = false
+  state.active = []
+  state.initialized = false
+  state.loadedActive = false
+  errors.active = null
 }
 
 export function useNotifications() {
@@ -186,11 +183,11 @@ export function useNotifications() {
     latestUnseenNotification,
     initNotifications,
     refreshActive,
-    refreshAll,
     openModal,
     closeModal,
     openCenter,
     closeCenter,
+    resetNotifications,
     markNotificationAsSeen,
     dismissNotification,
     seenNotifications,

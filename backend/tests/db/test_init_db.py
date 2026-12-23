@@ -1,5 +1,6 @@
 import asyncio
 import subprocess
+import sys
 from contextlib import asynccontextmanager
 
 import pytest
@@ -298,3 +299,42 @@ async def test_seed_leaves_renamed_or_suspended_default_admin_alone(
             else:
                 admin.name, admin.password_hash, admin.deleted_at = original
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_migrations_run_without_uv(monkeypatch):
+    calls = []
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return Result()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    await init_db._run_migrations()
+
+    # `uv run` would sync the dev group from PyPI inside the production image
+    assert calls == [[sys.executable, "-m", "alembic", "upgrade", "head"]]
+
+
+@pytest.mark.asyncio
+async def test_init_db_skips_when_the_container_already_ran_it(monkeypatch):
+    events: list[str] = []
+
+    async def migrate_and_seed():
+        events.append("migrate_and_seed")
+
+    monkeypatch.setattr(init_db, "migrate_and_seed", migrate_and_seed)
+
+    monkeypatch.setenv("SKIP_DB_INIT", "1")
+    await init_db.init_db()
+    assert events == []
+
+    monkeypatch.delenv("SKIP_DB_INIT")
+    await init_db.init_db()
+    assert events == ["migrate_and_seed"]

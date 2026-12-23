@@ -29,8 +29,8 @@ vi.mock('@/api/services/client', () => ({
     put: putMock,
     interceptors,
   },
-  bindUnauthorizedWebSocket: (ws) => ws,
-  buildWebSocketUrl: (path) => `ws://localhost${path}`,
+  buildWebSocketUrl: (path, { queryParams } = {}) =>
+    `ws://localhost${path}${queryParams?.ticket ? `?ticket=${queryParams.ticket}` : ''}`,
 }))
 
 describe('API service wrappers', () => {
@@ -43,23 +43,13 @@ describe('API service wrappers', () => {
   })
 
   it('courseService proxies to API client', () => {
+    courseService.clearCache()
+    getMock.mockResolvedValue({ data: {} })
     courseService.listCourses()
     expect(getMock).toHaveBeenCalledWith('/courses')
 
     courseService.getCourseArchives('course-1')
     expect(getMock).toHaveBeenCalledWith('/courses/course-1/archives')
-
-    courseService.getAllCourses()
-    expect(getMock).toHaveBeenCalledWith('/courses/admin/courses')
-
-    courseService.createCourse({ name: 'Algorithms' })
-    expect(postMock).toHaveBeenCalledWith('/courses/admin/courses', { name: 'Algorithms' })
-
-    courseService.updateCourse('course-1', { name: 'Updated' })
-    expect(putMock).toHaveBeenCalledWith('/courses/admin/courses/course-1', { name: 'Updated' })
-
-    courseService.deleteCourse('course-1')
-    expect(deleteMock).toHaveBeenCalledWith('/courses/admin/courses/course-1')
   })
 
   it('archiveService proxies to API client', () => {
@@ -73,6 +63,7 @@ describe('API service wrappers', () => {
       })
     )
 
+    getMock.mockResolvedValueOnce({ data: { url: 'https://files/a.pdf' } })
     archiveService.getArchivePreviewUrl('course-1', 'arch-1')
     expect(getMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/preview')
 
@@ -82,30 +73,23 @@ describe('API service wrappers', () => {
     archiveService.deleteArchive('course-1', 'arch-1')
     expect(deleteMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1')
 
-    archiveService.updateArchive('course-1', 'arch-1', { name: 'Exam' })
-    expect(patchMock).toHaveBeenCalledWith(
-      '/courses/course-1/archives/arch-1',
-      expect.any(FormData)
-    )
-
-    archiveService.updateArchiveCourse('course-1', 'arch-1', 'course-2')
-    expect(patchMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/course', {
-      course_id: 'course-2',
+    archiveService.updateArchive('course-1', 'arch-1', {
+      name: 'Exam',
+      academic_year: null,
+      target_course_id: 'course-2',
     })
-
-    archiveService.updateArchiveCourseByCategoryAndName('course-1', 'arch-1', 'Linear', 'freshman')
-    expect(patchMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/course', {
-      course_name: 'Linear',
-      course_category: 'freshman',
+    const [url, body] = patchMock.mock.calls.at(-1)
+    expect(url).toBe('/courses/course-1/archives/arch-1')
+    // Details and the move go together; missing values are left out, not sent as "null"
+    expect(Object.fromEntries(body.entries())).toEqual({
+      name: 'Exam',
+      target_course_id: 'course-2',
     })
   })
 
   it('notification service proxies', () => {
     notificationService.getActive()
     expect(getMock).toHaveBeenCalledWith('/notifications/active')
-
-    notificationService.getAll()
-    expect(getMock).toHaveBeenCalledWith('/notifications')
 
     notificationService.getAllAdmin()
     expect(getMock).toHaveBeenCalledWith('/notifications/admin/notifications')
@@ -128,8 +112,32 @@ describe('API service wrappers', () => {
     expect(postMock).toHaveBeenCalledWith('/auth/login', expect.any(FormData))
     expect(data).toEqual({ token: 'abc' })
 
-    authService.logout()
-    expect(postMock).toHaveBeenCalledWith('/auth/logout')
+    postMock.mockClear()
+    postMock.mockResolvedValueOnce({})
+    await authService.logout()
+    expect(postMock).toHaveBeenCalledTimes(1)
+    expect(postMock.mock.calls[0][0]).toBe('/auth/logout')
+  })
+
+  it('tries to log out twice before giving up', async () => {
+    const offline = new Error('Network Error')
+    const down = Object.assign(new Error('Bad Gateway'), { response: { status: 502 } })
+    postMock.mockRejectedValueOnce(offline).mockResolvedValueOnce({})
+    await authService.logout()
+    expect(postMock).toHaveBeenCalledTimes(2)
+
+    postMock.mockReset()
+    postMock.mockRejectedValueOnce(offline).mockRejectedValueOnce(down)
+    await expect(authService.logout()).rejects.toBe(down)
+    expect(postMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts a session that is already over as logged out', async () => {
+    postMock.mockRejectedValueOnce(
+      Object.assign(new Error('Unauthorized'), { response: { status: 401 } })
+    )
+    await expect(authService.logout()).resolves.toBeUndefined()
+    expect(postMock).toHaveBeenCalledTimes(1)
   })
 
   it('ai exam service proxies', async () => {
@@ -140,16 +148,37 @@ describe('API service wrappers', () => {
       return { url }
     })
     globalThis.WebSocket = webSocketMock
+    postMock.mockImplementation((url) =>
+      Promise.resolve(
+        url === '/auth/ws-ticket'
+          ? { data: { ticket: 'fresh-ticket' } }
+          : { data: { task_id: taskId, ws_ticket: 'submit-ticket' } }
+      )
+    )
 
-    aiExamService.generateMockExam(params)
+    await aiExamService.generateMockExam(params)
     expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
       archive_ids: params.archive_ids,
       prompt: params.prompt,
       temperature: params.temperature,
     })
 
-    aiExamService.generateMockExam({ archive_ids: ['a1'] })
-    expect(postMock).toHaveBeenLastCalledWith('/ai-exam/generate', {
+    // The ticket from the submit response opens the socket without another request
+    sessionStorage.setItem('auth-token', 'session-token')
+    const ws = await aiExamService.openTaskStatusWebSocket(taskId)
+    expect(ws.url).toBe(`ws://localhost/ai-exam/ws/task/${taskId}?ticket=submit-ticket`)
+    expect(postMock).not.toHaveBeenCalledWith('/auth/ws-ticket', expect.anything())
+
+    // A reconnect (or a task resumed after a reload) asks for a fresh ticket
+    const again = await aiExamService.openTaskStatusWebSocket(taskId)
+    expect(postMock).toHaveBeenLastCalledWith('/auth/ws-ticket', { purpose: `task:${taskId}` })
+    expect(again.url).toBe(`ws://localhost/ai-exam/ws/task/${taskId}?ticket=fresh-ticket`)
+    // The access token never goes into the URL
+    expect(webSocketMock.mock.calls.every(([url]) => !url.includes('session-token'))).toBe(true)
+    sessionStorage.clear()
+
+    await aiExamService.generateMockExam({ archive_ids: ['a1'] })
+    expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
       archive_ids: ['a1'],
       prompt: null,
       temperature: null,
@@ -157,12 +186,6 @@ describe('API service wrappers', () => {
 
     aiExamService.deleteTask(taskId)
     expect(deleteMock).toHaveBeenCalledWith(`/ai-exam/task/${taskId}`)
-
-    const ws = aiExamService.openTaskStatusWebSocket(taskId)
-    expect(webSocketMock).toHaveBeenCalledWith(
-      expect.stringContaining(`/ai-exam/ws/task/${taskId}`)
-    )
-    expect(ws.url).toContain(`/ai-exam/ws/task/${taskId}`)
 
     aiExamService.getApiKeyStatus()
     expect(getMock).toHaveBeenCalledWith('/ai-exam/api-key')
@@ -188,7 +211,7 @@ describe('API service wrappers', () => {
     await expect(statisticsService.getSystemStatistics()).rejects.toThrow('fail')
   })
 
-  it('discussion service proxies', () => {
+  it('discussion service proxies', async () => {
     discussionService.listArchiveMessages('course-1', 'arch-1')
     expect(getMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/discussion/messages', {
       params: { limit: 50, before_id: undefined },
@@ -202,22 +225,78 @@ describe('API service wrappers', () => {
       return { url }
     })
     globalThis.WebSocket = webSocketMock
+    getMock.mockResolvedValue({ data: { url: 'https://files/a.pdf', ws_ticket: 'preview-ticket' } })
+    postMock.mockResolvedValue({ data: { ticket: 'fresh-ticket' } })
+    const path = 'ws://localhost/courses/course-1/archives/arch-1/discussion/ws'
 
-    const ws = discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-1')
-    expect(webSocketMock).toHaveBeenCalledWith(
-      expect.stringContaining('/courses/course-1/archives/arch-1/discussion/ws')
-    )
-    expect(ws.url).toContain('/courses/course-1/archives/arch-1/discussion/ws')
+    // The preview link brings the ticket for its discussion
+    await archiveService.getArchivePreviewUrl('course-1', 'arch-1')
+    const ws = await discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-1')
+    expect(ws.url).toBe(`${path}?ticket=preview-ticket`)
+    expect(postMock).not.toHaveBeenCalled()
+
+    // Used once; a reconnect asks for a new one
+    await discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-1')
+    expect(postMock).toHaveBeenLastCalledWith('/auth/ws-ticket', { purpose: 'discussion:arch-1' })
+    expect(webSocketMock).toHaveBeenLastCalledWith(`${path}?ticket=fresh-ticket`)
+
+    // A kept ticket only opens its own archive's discussion
+    await archiveService.getArchivePreviewUrl('course-1', 'arch-1')
+    await discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-2')
+    expect(postMock).toHaveBeenLastCalledWith('/auth/ws-ticket', { purpose: 'discussion:arch-2' })
+
+    // A ticket older than its lifetime is not tried
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    await archiveService.getArchivePreviewUrl('course-1', 'arch-3')
+    clock.mockReturnValue(now + 61 * 1000)
+    postMock.mockClear()
+    await discussionService.openArchiveDiscussionWebSocket('course-1', 'arch-3')
+    expect(postMock).toHaveBeenCalledWith('/auth/ws-ticket', { purpose: 'discussion:arch-3' })
+    clock.mockRestore()
 
     globalThis.WebSocket = originalWebSocket
   })
 
-  it('user service proxies', () => {
-    userService.getMe()
-    expect(getMock).toHaveBeenCalledWith('/users/me')
+  it('user service proxies and keeps the profile per user', async () => {
+    const tokenFor = (uid, iat) => `h.${btoa(JSON.stringify({ uid, iat })).replace(/=+$/, '')}.s`
+    sessionStorage.setItem('auth-token', tokenFor(1, 1))
+    getMock.mockResolvedValue({ data: { name: 'me' } })
+    patchMock.mockResolvedValue({ data: { nickname: 'Nick' } })
 
-    userService.updateMyNickname('Nick')
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledWith('/users/me')
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(1)
+
+    // A refreshed token for the same user keeps it
+    sessionStorage.setItem('auth-token', tokenFor(1, 2))
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(1)
+
+    // Another user asks again
+    sessionStorage.setItem('auth-token', tokenFor(2, 1))
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(2)
+
+    // A nickname change makes the stored profile stale
+    await userService.updateMyNickname('Nick')
     expect(patchMock).toHaveBeenCalledWith('/users/me/nickname', { nickname: 'Nick' })
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(3)
+
+    // A failed request is not kept
+    sessionStorage.setItem('auth-token', tokenFor(3, 1))
+    getMock.mockRejectedValueOnce(new Error('offline'))
+    await expect(userService.getMe()).rejects.toThrow('offline')
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(5)
+
+    // Login and logout drop it
+    userService.forgetMe()
+    await userService.getMe()
+    expect(getMock).toHaveBeenCalledTimes(6)
+    sessionStorage.clear()
   })
 
   it('admin service exports call API client', () => {

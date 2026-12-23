@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { getIssueContext } from '@/utils/issueContext.js'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref, nextTick } from 'vue'
 import ArchiveView from '@/views/Archive.vue'
@@ -13,21 +14,21 @@ const getCurrentUserMock = vi.hoisted(() =>
 )
 const isAuthenticatedMock = vi.hoisted(() => vi.fn(() => true))
 
+// Nothing cached unless a test says otherwise
+const peekCourseArchivesMock = vi.hoisted(() => vi.fn(() => null))
 const listCoursesMock = vi.hoisted(() => vi.fn())
 const getCourseArchivesMock = vi.hoisted(() => vi.fn())
 const getArchiveDownloadUrlMock = vi.hoisted(() => vi.fn())
 const getArchivePreviewUrlMock = vi.hoisted(() => vi.fn())
 const deleteArchiveMock = vi.hoisted(() => vi.fn())
 const updateArchiveMock = vi.hoisted(() => vi.fn())
-const updateArchiveCourseMock = vi.hoisted(() => vi.fn())
-const updateArchiveCourseByCategoryAndNameMock = vi.hoisted(() => vi.fn())
 
 const toastAddMock = vi.hoisted(() => vi.fn())
 const confirmRequireMock = vi.hoisted(() => vi.fn())
 
 let originalCreateObjectURL
 let originalRevokeObjectURL
-let originalFetch
+let clickedLinks
 let consoleErrorSpy
 
 const sampleCourses = {
@@ -71,18 +72,22 @@ const updatedArchives = baseArchives.map((archive, index) => ({
   download_count: archive.download_count + index + 1,
 }))
 
+vi.mock('primevue/usetoast', () => ({
+  useToast: () => ({ add: toastAddMock }),
+}))
+
 vi.mock('@/api', () => ({
   courseService: {
     listCourses: listCoursesMock,
     getCourseArchives: getCourseArchivesMock,
+    peekCourseArchives: peekCourseArchivesMock,
+    forgetCourses: vi.fn(),
   },
   archiveService: {
     getArchiveDownloadUrl: getArchiveDownloadUrlMock,
     getArchivePreviewUrl: getArchivePreviewUrlMock,
     deleteArchive: deleteArchiveMock,
     updateArchive: updateArchiveMock,
-    updateArchiveCourse: updateArchiveCourseMock,
-    updateArchiveCourseByCategoryAndName: updateArchiveCourseByCategoryAndNameMock,
   },
 }))
 
@@ -104,13 +109,18 @@ vi.mock('@/components/UploadArchiveDialog.vue', () => ({
   },
 }))
 
+vi.mock('@/components/EditArchiveDialog.vue', () => ({
+  __esModule: true,
+  default: {
+    template: '<div></div>',
+    props: ['visible', 'archive', 'courseId', 'coursesList', 'professors', 'refresh'],
+    emits: ['update:visible'],
+  },
+}))
+
 vi.mock('@/utils/auth', () => ({
   getCurrentUser: getCurrentUserMock,
   isAuthenticated: isAuthenticatedMock,
-}))
-
-vi.mock('@/utils/useTheme', () => ({
-  useTheme: () => ({ isDarkTheme: ref(false) }),
 }))
 
 vi.mock('@/utils/analytics', () => ({
@@ -124,7 +134,6 @@ vi.mock('@/utils/analytics', () => ({
     EDIT_ARCHIVE: 'edit-archive',
     DELETE_ARCHIVE: 'delete-archive',
     UPLOAD_ARCHIVE: 'upload-archive',
-    TOGGLE_SIDEBAR: 'toggle-sidebar',
   },
 }))
 
@@ -147,8 +156,6 @@ const componentStubs = {
   AccordionPanel: { template: slotDivTemplate },
   AccordionHeader: { template: slotDivTemplate },
   AccordionContent: { template: slotDivTemplate },
-  DataTable: { template: slotDivTemplate },
-  Column: { template: '<template />' },
   Tabs: { template: slotDivTemplate },
   TabList: { template: slotDivTemplate },
   TabPanels: { template: slotDivTemplate },
@@ -169,6 +176,8 @@ describe('ArchiveView', () => {
     isUnauthorizedErrorMock.mockReturnValue(false)
     listCoursesMock.mockResolvedValue({ data: sampleCourses })
     getCourseArchivesMock.mockReset()
+    peekCourseArchivesMock.mockReset()
+    peekCourseArchivesMock.mockReturnValue(null)
     getCourseArchivesMock
       .mockResolvedValueOnce({ data: baseArchives })
       .mockResolvedValueOnce({ data: updatedArchives })
@@ -182,20 +191,17 @@ describe('ArchiveView', () => {
     })
     deleteArchiveMock.mockResolvedValue()
     updateArchiveMock.mockResolvedValue()
-    updateArchiveCourseMock.mockResolvedValue()
-    updateArchiveCourseByCategoryAndNameMock.mockResolvedValue()
     toastAddMock.mockReset()
     confirmRequireMock.mockReset()
     confirmRequireMock.mockImplementation(({ accept }) => accept && accept())
 
-    originalFetch = globalThis.fetch
     originalCreateObjectURL = window.URL.createObjectURL
     originalRevokeObjectURL = window.URL.revokeObjectURL
-    globalThis.fetch = vi.fn(() =>
-      Promise.resolve({
-        blob: () => Promise.resolve(new Blob(['dummy'])),
-      })
-    )
+    // Links the page clicks to start downloads, instead of jsdom navigating
+    clickedLinks = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      clickedLinks.push({ href: this.href, download: this.download })
+    })
     window.URL.createObjectURL = vi.fn(() => 'blob:url')
     window.URL.revokeObjectURL = vi.fn()
     window.innerWidth = 1024
@@ -205,7 +211,7 @@ describe('ArchiveView', () => {
     consoleErrorSpy?.mockRestore()
     vi.useRealTimers()
     vi.clearAllMocks()
-    globalThis.fetch = originalFetch
+    vi.restoreAllMocks()
     window.URL.createObjectURL = originalCreateObjectURL
     window.URL.revokeObjectURL = originalRevokeObjectURL
   })
@@ -228,9 +234,9 @@ describe('ArchiveView', () => {
     vi.runAllTimers()
     await flushPromises()
 
-    const initialIssueContextRaw = sessionStorage.getItem('pastexam-issue-context')
-    expect(initialIssueContextRaw).toBeTruthy()
-    const initialIssueContext = JSON.parse(initialIssueContextRaw)
+    // The issue context is built on request, not written to storage on every change
+    expect(sessionStorage.getItem('pastexam-issue-context')).toBeNull()
+    const initialIssueContext = getIssueContext()
     expect(initialIssueContext.page).toBe('archive')
 
     const vm = wrapper.vm
@@ -244,7 +250,7 @@ describe('ArchiveView', () => {
     expect(vm.selectedSubject).toBe('Calculus I')
     expect(vm.groupedArchives.length).toBeGreaterThan(0)
 
-    const issueContextAfterSelect = JSON.parse(sessionStorage.getItem('pastexam-issue-context'))
+    const issueContextAfterSelect = getIssueContext()
     expect(issueContextAfterSelect.course).toEqual({ id: 'c1', name: 'Calculus I' })
 
     vm.filters.year = '2023'
@@ -257,7 +263,7 @@ describe('ArchiveView', () => {
     vi.runAllTimers()
     await flushPromises()
 
-    const issueContextAfterFilters = JSON.parse(sessionStorage.getItem('pastexam-issue-context'))
+    const issueContextAfterFilters = getIssueContext()
     expect(issueContextAfterFilters.filters).toEqual(
       expect.objectContaining({
         year: '2023',
@@ -269,18 +275,26 @@ describe('ArchiveView', () => {
     )
 
     const archiveItem = vm.groupedArchives[0].list[0]
+    const downloadsBefore = archiveItem.downloadCount
+    const archiveRequestsBefore = getCourseArchivesMock.mock.calls.length
     await vm.downloadArchive(archiveItem)
     await flushPromises()
 
     expect(getArchiveDownloadUrlMock).toHaveBeenCalled()
-    expect(toastAddMock).toHaveBeenCalled()
+    // The browser downloads the signed link itself; the page never holds the PDF
+    expect(clickedLinks).toEqual([{ href: 'https://example.com/archive.pdf', download: '' }])
+    expect(window.URL.createObjectURL).not.toHaveBeenCalled()
+    expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '開始下載' }))
+    // The download is counted locally instead of reloading the list
+    expect(vm.archives.find((a) => a.id === archiveItem.id).downloadCount).toBe(downloadsBefore + 1)
+    expect(getCourseArchivesMock.mock.calls.length).toBe(archiveRequestsBefore)
 
     await vm.previewArchive(archiveItem)
     await flushPromises()
     expect(vm.showPreview).toBe(true)
     expect(vm.selectedArchive.previewUrl).toContain('preview')
 
-    const issueContextAfterPreview = JSON.parse(sessionStorage.getItem('pastexam-issue-context'))
+    const issueContextAfterPreview = getIssueContext()
     expect(issueContextAfterPreview.preview).toEqual(
       expect.objectContaining({
         open: true,
@@ -291,69 +305,382 @@ describe('ArchiveView', () => {
     vm.handlePreviewError()
     expect(vm.previewError).toBe(true)
 
+    // The preview saves the PDF it already loaded and only asks the API to count it
+    clickedLinks = []
+    getArchiveDownloadUrlMock.mockClear()
+    const countBefore = vm.archives.find((a) => a.id === archiveItem.id).downloadCount
     const onDownloadComplete = vi.fn()
-    await vm.handlePreviewDownload(onDownloadComplete)
+    await vm.handlePreviewDownload(onDownloadComplete, () =>
+      Promise.resolve(new Uint8Array([37, 80, 68, 70]))
+    )
+    await flushPromises()
     expect(onDownloadComplete).toHaveBeenCalled()
+    expect(clickedLinks).toEqual([
+      { href: expect.stringContaining('blob:'), download: expect.stringMatching(/\.pdf$/) },
+    ])
+    expect(getArchiveDownloadUrlMock).toHaveBeenCalledTimes(1)
+    expect(vm.archives.find((a) => a.id === archiveItem.id).downloadCount).toBe(countBefore + 1)
+
+    // Without loaded bytes it falls back to the browser download
+    clickedLinks = []
+    const fallbackDone = vi.fn()
+    await vm.handlePreviewDownload(fallbackDone, () => Promise.resolve(null))
+    expect(fallbackDone).toHaveBeenCalled()
+    expect(clickedLinks.map((link) => link.href)).toEqual(['https://example.com/archive.pdf'])
 
     vm.closePreview()
     expect(vm.showPreview).toBe(false)
     await nextTick()
-    const issueContextAfterClosePreview = JSON.parse(
-      sessionStorage.getItem('pastexam-issue-context')
-    )
+    const issueContextAfterClosePreview = getIssueContext()
     expect(issueContextAfterClosePreview.preview?.open).toBe(false)
 
+    const requestsBeforeDelete = getCourseArchivesMock.mock.calls.length
     vm.confirmDelete(archiveItem)
     await flushPromises()
     expect(deleteArchiveMock).toHaveBeenCalled()
+    // Removed locally instead of reloading the list
+    expect(vm.archives.some((a) => a.id === archiveItem.id)).toBe(false)
+    expect(getCourseArchivesMock.mock.calls.length).toBe(requestsBeforeDelete)
 
-    // Picking a category clears the chosen course, so pick the course afterwards
-    await vm.openEditDialog(archiveItem)
-    vm.editForm.shouldTransfer = true
-    vm.editForm.targetCategory = 'freshman'
-    await flushPromises()
-    vm.editForm.targetCourseId = 'c2'
-    await vm.handleEdit()
-    expect(updateArchiveCourseMock).toHaveBeenCalled()
-    expect(toastAddMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ detail: '考古題已更新並轉移到新課程' })
+    // Editing opens the lazily loaded dialog and reloads the page data after saving
+    vm.openEditDialog(archiveItem)
+    expect(vm.showEditDialog).toBe(true)
+    expect(vm.editingArchive).toEqual(archiveItem)
+    expect(trackEventMock).toHaveBeenCalledWith(
+      'edit-archive',
+      expect.objectContaining({ action: 'open-dialog' })
     )
+    const coursesRequestsBefore = listCoursesMock.mock.calls.length
+    const archiveRequestsBeforeEdits = getCourseArchivesMock.mock.calls.length
+    const remaining = baseArchives.find((a) => vm.archives.some((item) => item.id === a.id))
+    vm.refreshAfterEdit({
+      ...remaining,
+      name: 'Renamed',
+      course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+      course_created: false,
+    })
+    expect(vm.archives.find((a) => a.id === remaining.id).name).toBe('Renamed')
 
-    await vm.openEditDialog(archiveItem)
-    vm.editForm.shouldTransfer = true
-    vm.editForm.targetCategory = 'freshman'
-    await flushPromises()
-    vm.editForm.targetCourse = 'New Course'
-    vm.editForm.targetCourseId = null
-    await vm.handleEdit()
-    expect(updateArchiveCourseByCategoryAndNameMock).toHaveBeenCalled()
+    // Moved to a new course: gone from this list, the course joins the menu
+    vm.refreshAfterEdit({
+      ...remaining,
+      course: { id: 'c9', name: 'Brand New', category: 'junior' },
+      course_created: true,
+    })
+    expect(vm.archives.some((a) => a.id === remaining.id)).toBe(false)
+    expect(vm.coursesList.junior).toEqual([{ id: 'c9', name: 'Brand New' }])
 
-    // Without a target nothing is moved, so it must not claim a transfer
-    await vm.openEditDialog(archiveItem)
-    vm.editForm.shouldTransfer = true
-    await flushPromises()
-    expect(vm.hasTransferTarget).toBe(false)
-    updateArchiveCourseMock.mockClear()
-    await vm.handleEdit()
-    expect(updateArchiveCourseMock).not.toHaveBeenCalled()
-    expect(toastAddMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ detail: '考古題資訊已更新' })
-    )
-
-    await vm.handleUploadSuccess()
-    expect(listCoursesMock.mock.calls.length).toBeGreaterThanOrEqual(3)
+    // An upload to the course shown appears at once
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a7', name: 'Quiz 1', professor: 'Prof. New' },
+      course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+      course_created: false,
+    })
+    expect(vm.archives[0]).toEqual(expect.objectContaining({ id: 'a7', name: 'Quiz 1' }))
+    expect(vm.professors.map((p) => p.code)).toContain('Prof. New')
+    // An upload to another, new course only adds that course
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a8' },
+      course: { id: 'c10', name: 'Other New', category: 'junior' },
+      course_created: true,
+    })
+    expect(vm.archives.some((a) => a.id === 'a8')).toBe(false)
+    expect(vm.coursesList.junior.map((c) => c.id)).toEqual(['c9', 'c10'])
+    expect(listCoursesMock.mock.calls.length).toBe(coursesRequestsBefore)
+    expect(getCourseArchivesMock.mock.calls.length).toBe(archiveRequestsBeforeEdits)
 
     expect(vm.getCategoryTag('大一課程')).toBe('大一')
     expect(vm.formatDownloadCount(0)).toBe('0')
     expect(vm.formatDownloadCount(12)).toBe('12')
 
-    const initialSidebar = sidebarInjected.value
-    vm.toggleSidebar()
-    expect(sidebarInjected.value).toBe(!initialSidebar)
+    wrapper.unmount()
+  })
 
-    await vm.syncArchiveDownloadCount('a1')
-    expect(getCourseArchivesMock.mock.calls.length).toBeGreaterThanOrEqual(5)
+  it('does not let a list answer from before an upload hide the upload', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm
 
+    // The list request is still out when the upload finishes
+    let answerOldList
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock
+      .mockImplementationOnce(() => new Promise((resolve) => (answerOldList = resolve)))
+      .mockResolvedValueOnce({ data: [{ ...baseArchives[0], id: 'a7', name: 'Quiz 1' }] })
+    vm.filterBySubject({ id: 'c1', label: 'Calculus I' })
+    await flushPromises()
+
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a7', name: 'Quiz 1' },
+      // Created by someone else after the menu loaded
+      course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+      course_created: false,
+    })
+    answerOldList({ data: baseArchives })
+    await flushPromises()
+
+    // The list is asked for again and the older answer is ignored
+    expect(getCourseArchivesMock).toHaveBeenCalledTimes(2)
+    expect(vm.archives.map((a) => a.id)).toEqual(['a7'])
+    expect(vm.loading).toBe(false)
+
+    // After a failed load the upload is not shown as the course's only exam
+    getCourseArchivesMock
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ data: [...baseArchives, { ...baseArchives[0], id: 'a9' }] })
+    vm.filterBySubject({ id: 'c2', label: 'Physics' })
+    await flushPromises()
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a9' },
+      course: { id: 'c2', name: 'Physics', category: 'freshman' },
+      course_created: false,
+    })
+    await flushPromises()
+    expect(vm.archives.length).toBe(baseArchives.length + 1)
+
+    // A course missing from the menu is added even when this upload did not create it
+    vm.handleUploadSuccess({
+      archive: { ...baseArchives[0], id: 'a8' },
+      course: { id: 'c11', name: 'Made Elsewhere', category: 'senior' },
+      course_created: false,
+    })
+    expect(vm.coursesList.senior).toEqual([{ id: 'c11', name: 'Made Elsewhere' }])
+    wrapper.unmount()
+  })
+
+  it('opens the preview with the link from the list while it is fresh', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock.mockResolvedValue({
+      data: [{ ...baseArchives[0], preview_url: 'https://files/list-a1.pdf' }],
+    })
+    vm.filterBySubject({ id: 'c1', label: 'Calculus I' })
+    await flushPromises()
+    const item = vm.archives[0]
+
+    // No request for a link
+    getArchivePreviewUrlMock.mockClear()
+    await vm.previewArchive(item)
+    expect(getArchivePreviewUrlMock).not.toHaveBeenCalled()
+    expect(vm.selectedArchive.previewUrl).toBe('https://files/list-a1.pdf')
+    expect(vm.previewLoading).toBe(false)
+
+    // If it fails to load (e.g. expired while the computer slept), a new link is fetched once
+    vm.handlePreviewError()
+    // The same failure reported again while the new link is on its way
+    vm.handlePreviewError()
+    await flushPromises()
+    expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(1)
+    expect(vm.selectedArchive.previewUrl).toBe('https://example.com/preview.pdf')
+    expect(vm.previewError).toBe(false)
+    vm.handlePreviewError()
+    expect(vm.previewError).toBe(true)
+    expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(1)
+    vm.closePreview()
+
+    // Once the list is 50 minutes old its links are not used any more
+    clock.mockReturnValue(now + 50 * 60 * 1000)
+    await vm.previewArchive(item)
+    await flushPromises()
+    expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(2)
+    expect(vm.selectedArchive.previewUrl).toBe('https://example.com/preview.pdf')
+    clock.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('shows the last list received for a course at once and replaces it when the new one arrives', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+
+    // Received 40 minutes ago
+    const receivedAt = now - 40 * 60 * 1000
+    peekCourseArchivesMock.mockReturnValue({
+      data: [{ ...baseArchives[0], preview_url: 'https://files/cached-a1.pdf' }],
+      receivedAt,
+    })
+    let resolveList
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveList = resolve))
+    )
+    vm.filterBySubject({ id: 'c1', label: 'Calculus I' })
+    await flushPromises()
+
+    expect(peekCourseArchivesMock).toHaveBeenCalledWith('c1')
+    expect(vm.loading).toBe(false)
+    expect(vm.archives.map((item) => item.id)).toEqual([baseArchives[0].id])
+    // Its links age from when the server sent them, not from now
+    expect(vm.archives[0].listPreviewAt).toBe(receivedAt)
+    clock.mockReturnValue(now + 10 * 60 * 1000 + 1)
+    expect(vm.freshListPreviewUrl(vm.archives[0])).toBe('')
+    clock.mockReturnValue(now)
+
+    const answeredAt = now - 1000
+    resolveList({
+      data: baseArchives.map((archive) => ({ ...archive, preview_url: 'https://files/new.pdf' })),
+      receivedAt: answeredAt,
+    })
+    await flushPromises()
+    expect(vm.archives.length).toBe(baseArchives.length)
+    expect(vm.archives[0].listPreviewAt).toBe(answeredAt)
+    clock.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('loads a saved course together with the course list', async () => {
+    localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+    let resolveCourses
+    listCoursesMock.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveCourses = resolve))
+    )
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock.mockResolvedValue({ data: baseArchives })
+
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+
+    // Both requests are out before the course list answers
+    expect(getCourseArchivesMock).toHaveBeenCalledWith('c1')
+    expect(wrapper.vm.selectedSubject).toBeNull()
+
+    resolveCourses({ data: sampleCourses })
+    await flushPromises()
+
+    expect(getCourseArchivesMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.vm.selectedSubject).toBe('Calculus I')
+    expect(wrapper.vm.archives.map((a) => a.id)).toEqual(['a1', 'a2'])
+    expect(wrapper.vm.loading).toBe(false)
+    wrapper.unmount()
+  })
+
+  describe('mobile course drawer', () => {
+    // The layout follows the desktop media query; answer it from the test's window width
+    const originalMatchMedia = window.matchMedia
+    beforeEach(() => {
+      window.matchMedia = vi.fn((query) => ({
+        matches: query === '(min-width: 768px)' && window.innerWidth >= 768,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }))
+    })
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia
+    })
+
+    const mountWithSidebar = (sidebarVisible) =>
+      mount(ArchiveView, {
+        global: {
+          provide: {
+            toast: { add: toastAddMock },
+            confirm: { require: confirmRequireMock },
+            sidebarVisible,
+          },
+          stubs: componentStubs,
+        },
+      })
+
+    it('stays closed on a phone when a saved course is shown', async () => {
+      window.innerWidth = 390
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const sidebarVisible = ref(true)
+      const wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+
+      expect(wrapper.vm.selectedSubject).toBe('Calculus I')
+      expect(sidebarVisible.value).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('opens on a phone when there is no saved course or it is gone', async () => {
+      window.innerWidth = 390
+      const sidebarVisible = ref(true)
+      let wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+      expect(sidebarVisible.value).toBe(true)
+      wrapper.unmount()
+
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Removed', id: 'gone' }))
+      wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+      expect(wrapper.vm.selectedSubject).toBeNull()
+      expect(sidebarVisible.value).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('leaves the desktop sidebar open with a saved course', async () => {
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const sidebarVisible = ref(true)
+      const wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+      expect(sidebarVisible.value).toBe(true)
+      wrapper.unmount()
+    })
+  })
+
+  it('drops a saved course that no longer exists', async () => {
+    localStorage.setItem('selected-subject', JSON.stringify({ label: 'Removed', id: 'gone' }))
+    getCourseArchivesMock.mockReset()
+    getCourseArchivesMock.mockRejectedValue(new Error('not found'))
+
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.vm.selectedSubject).toBeNull()
+    expect(wrapper.vm.archives).toEqual([])
+    expect(localStorage.getItem('selected-subject')).toBeNull()
+    expect(toastAddMock).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -386,9 +713,6 @@ describe('ArchiveView', () => {
     expect(vm.loading).toBe(false)
 
     // Closing the preview while its download is in flight still saves the right file
-    globalThis.fetch = vi.fn(() =>
-      Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(['pdf'])) })
-    )
     let resolveUrl
     getArchiveDownloadUrlMock.mockImplementationOnce(
       () => new Promise((resolve) => (resolveUrl = resolve))
@@ -404,10 +728,26 @@ describe('ArchiveView', () => {
     expect(done).toHaveBeenCalled()
     expect(toastAddMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        summary: '下載成功',
-        detail: '已下載 2022_Course B_Prof. Wang_Final.pdf',
+        summary: '開始下載',
+        detail: '正在下載 2022_Course B_Prof. Wang_Final.pdf',
       })
     )
+
+    // Saving the loaded preview keeps the name of the course it was opened in
+    toastAddMock.mockClear()
+    let resolveBytes
+    vm.selectedArchive = { id: 'a2', year: '2022', professor: 'Prof. Wang', name: 'Final' }
+    const pendingSave = vm.handlePreviewDownload(
+      vi.fn(),
+      () => new Promise((resolve) => (resolveBytes = resolve))
+    )
+    vm.closePreview()
+    vm.selectedSubject = 'Another Course'
+    resolveBytes(new Uint8Array([1]))
+    await pendingSave
+    expect(clickedLinks.at(-1).download).toBe('2022_Course B_Prof. Wang_Final.pdf')
+    expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '下載成功' }))
+    vm.selectedSubject = 'Course B'
 
     // A failed preview link still leaves a working 下載 button
     toastAddMock.mockClear()
@@ -417,13 +757,66 @@ describe('ArchiveView', () => {
     const afterFailure = vi.fn()
     await vm.handlePreviewDownload(afterFailure)
     expect(afterFailure).toHaveBeenCalled()
-    expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '下載成功' }))
+    expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '開始下載' }))
 
     // Without an archive the button still stops spinning
     vm.closePreview()
     const noArchive = vi.fn()
     await vm.handlePreviewDownload(noArchive)
     expect(noArchive).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('stops describing itself for issue reports once it is left', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    expect(getIssueContext()?.page).toBe('archive')
+
+    wrapper.unmount()
+    expect(getIssueContext()).toBeNull()
+  })
+
+  it('shows renamed courses even when the number of courses stays the same', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    expect(wrapper.vm.coursesList.freshman.map((c) => c.name)).toEqual([
+      'Calculus I',
+      'Linear Algebra',
+    ])
+
+    listCoursesMock.mockResolvedValueOnce({
+      data: {
+        ...sampleCourses,
+        freshman: [
+          { id: 'c1', name: 'Calculus (I)' },
+          { id: 'c2', name: 'Linear Algebra' },
+        ],
+      },
+    })
+    await wrapper.vm.fetchCourses()
+
+    expect(wrapper.vm.coursesList.freshman.map((c) => c.name)).toEqual([
+      'Calculus (I)',
+      'Linear Algebra',
+    ])
     wrapper.unmount()
   })
 
@@ -519,7 +912,7 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
-  it('covers edit helpers and mobile menu utilities', async () => {
+  it('covers authentication and mobile menu utilities', async () => {
     const sidebarInjected = ref(true)
 
     const wrapper = mount(ArchiveView, {
@@ -536,43 +929,6 @@ describe('ArchiveView', () => {
     await flushPromises()
 
     const vm = wrapper.vm
-
-    vm.uploadFormProfessors = [
-      { name: 'Prof. Chen', code: 'Prof. Chen' },
-      { name: 'Prof. Wang', code: 'Prof. Wang' },
-    ]
-
-    vm.searchEditProfessor({ query: 'chen' })
-    expect(vm.availableEditProfessors).toEqual([expect.objectContaining({ name: 'Prof. Chen' })])
-
-    vm.onEditProfessorSelect({ value: { name: 'Prof. Hsu' } })
-    expect(vm.editForm.professor).toBe('Prof. Hsu')
-
-    vm.editForm.targetCategory = 'freshman'
-    vm.selectedCourse = 'c1'
-    await nextTick()
-
-    vm.searchTargetCourse({ query: 'linear' })
-    expect(vm.availableCoursesForTransfer[0].label.toLowerCase()).toContain('linear')
-
-    vm.onTargetCourseSelect({ value: { label: 'Linear Algebra', id: 'c2' } })
-    expect(vm.editForm.targetCourseId).toBe('c2')
-
-    vm.onTargetCourseSelect({ value: 'New Course' })
-    expect(vm.editForm.targetCourse).toBe('New Course')
-    expect(vm.editForm.targetCourseId).toBeNull()
-
-    vm.editForm.targetCourse = 'Linear Algebra'
-    await nextTick()
-    expect(vm.editForm.targetCourseId).toBe('c2')
-
-    vm.editForm.targetCourse = 'Brand New'
-    await nextTick()
-    expect(vm.editForm.targetCourseId).toBeNull()
-
-    vm.closeEditDialog()
-    expect(vm.showEditDialog).toBe(false)
-    expect(vm.editForm.id).toBeNull()
 
     vm.checkAuthentication()
     expect(vm.isAuthenticatedRef).toBe(true)

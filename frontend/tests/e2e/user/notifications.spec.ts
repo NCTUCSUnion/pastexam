@@ -88,15 +88,20 @@ test.describe('User › Notifications', () => {
       })
     })
 
+    // The popup and the center share this list; the center refreshes it when opened
+    let activeRequests = 0
     await page.route('**/api/notifications/active', async (route) => {
+      activeRequests += 1
       await route.fulfill({
         status: 200,
         headers: JSON_HEADERS,
-        body: JSON.stringify([ACTIVE_NOTIFICATION]),
+        body: JSON.stringify(ALL_NOTIFICATIONS),
       })
     })
 
+    let listRequests = 0
     await page.route('**/api/notifications', async (route) => {
+      listRequests += 1
       await route.fulfill({
         status: 200,
         headers: JSON_HEADERS,
@@ -116,6 +121,8 @@ test.describe('User › Notifications', () => {
 
     await expect(centerDialog.getByText('系統維護公告')).toBeVisible()
     await expect(centerDialog.getByText('版本更新通知')).toBeVisible()
+    await expect.poll(() => activeRequests).toBe(2)
+    expect(listRequests).toBe(0)
 
     await clickWhenVisible(centerDialog.getByRole('button', { name: '檢視' }).first())
 

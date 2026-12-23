@@ -16,6 +16,13 @@ test.describe('Admin Dashboard › Courses', () => {
 
   test('allows creating, editing, and deleting courses', async ({ page }) => {
     const { createPayloads, updatePayloads, deleteIds } = await mockAdminCourseEndpoints(page)
+    // Changes update the table from the server's answers instead of loading the list again
+    let courseListRequests = 0
+    page.on('request', (request) => {
+      if (request.method() === 'GET' && request.url().includes('/api/courses/admin/courses')) {
+        courseListRequests += 1
+      }
+    })
 
     await page.goto('/admin', { waitUntil: 'networkidle' })
     await expect(page).toHaveURL(/\/admin$/)
@@ -46,11 +53,6 @@ test.describe('Admin Dashboard › Courses', () => {
           response.url().includes('/api/courses/admin/courses') &&
           response.request().method() === 'POST'
       ),
-      page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/courses/admin/courses') &&
-          response.request().method() === 'GET'
-      ),
       clickWhenVisible(createDialog.getByRole('button', { name: '新增' })),
     ])
 
@@ -78,11 +80,6 @@ test.describe('Admin Dashboard › Courses', () => {
           response.url().includes('/api/courses/admin/courses') &&
           response.request().method() === 'PUT'
       ),
-      page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/courses/admin/courses') &&
-          response.request().method() === 'GET'
-      ),
       clickWhenVisible(editDialog.getByRole('button', { name: '更新' })),
     ])
 
@@ -104,15 +101,11 @@ test.describe('Admin Dashboard › Courses', () => {
           response.url().includes('/api/courses/admin/courses') &&
           response.request().method() === 'DELETE'
       ),
-      page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/courses/admin/courses') &&
-          response.request().method() === 'GET'
-      ),
       clickWhenVisible(dialog.getByRole('button', { name: '刪除' })),
     ])
 
     expect(deleteIds.length).toBeGreaterThan(0)
     await expect(page.getByRole('row', { name: /線性代數/ })).toHaveCount(0)
+    expect(courseListRequests).toBe(1)
   })
 })

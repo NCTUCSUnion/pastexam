@@ -22,14 +22,11 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
-RUN echo "VITE_API_BASE_URL=${VITE_API_BASE_URL}" > .env
-RUN echo "VITE_SITE_HOSTNAME=${VITE_SITE_HOSTNAME}" >> .env
-RUN echo "VITE_UMAMI_SCRIPT_URL=${VITE_UMAMI_SCRIPT_URL}" >> .env
-RUN echo "VITE_UMAMI_WEBSITE_ID=${VITE_UMAMI_WEBSITE_ID}" >> .env
-RUN echo "VITE_PRIMEUI_LICENSE_KEY=${VITE_PRIMEUI_LICENSE_KEY}" >> .env
-RUN pnpm build && pnpm prune --prod --ignore-scripts
+# Vite reads the VITE_* variables from the environment set above. Source maps are
+# only for local debugging; keep them out of the served image
+RUN pnpm build && find dist \( -name '*.map' -o -name '*.map.gz' \) -delete
 
-FROM nginx:alpine
+FROM nginx:1.30.9-alpine
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80

@@ -9,6 +9,9 @@ ENV PYTHONUNBUFFERED=1
 ENV FORWARDED_ALLOW_IPS="*"
 
 ENV UV_LINK_MODE=copy
+# The image is built without the dev group; keep `uv run` from syncing it back in
+# (which downloads from PyPI on every container start)
+ENV UV_NO_SYNC=1
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
@@ -23,6 +26,10 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 ENTRYPOINT []
 
+# uvicorn reads its worker count from WEB_CONCURRENCY
+ENV WEB_CONCURRENCY=4
+
 # CMD ["fastapi", "dev", "--host", "0.0.0.0", "main.py", "--root-path", "/api"]
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--root-path", "/api", "--workers", "4"]
+# Migrate and seed once, then start uvicorn with its workers skipping that step
+CMD ["sh", "-c", "python -m app.db.init_db && SKIP_DB_INIT=1 exec uvicorn app.main:app --host 0.0.0.0 --root-path /api"]
 

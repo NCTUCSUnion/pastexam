@@ -160,6 +160,7 @@
 </template>
 
 <script setup>
+import { useToast } from 'primevue/usetoast'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { discussionService, userService } from '../api'
 import { getCurrentUser } from '../utils/auth'
@@ -207,7 +208,7 @@ const connected = ref(false)
 const connecting = ref(false)
 const draft = ref('')
 
-const toast = inject('toast', null)
+const toast = useToast()
 const confirm = inject('confirm', null)
 
 let socket = null
@@ -248,7 +249,7 @@ const messageLengthLabel = computed(() => {
 
 const messageLengthColor = computed(() => {
   const len = (draft.value || '').length
-  return len > MESSAGE_MAX_LENGTH ? 'var(--red-500)' : 'var(--text-secondary)'
+  return len > MESSAGE_MAX_LENGTH ? 'var(--p-red-500)' : 'var(--text-secondary)'
 })
 
 function isExpanded(messageId) {
@@ -312,7 +313,7 @@ function scheduleReconnect() {
   if (!currentUser.value) return
   if (reconnectTimer) return
   if (reconnectAttempts.value >= WS_RECONNECT_MAX_ATTEMPTS) {
-    toast?.add?.({
+    toast.add({
       severity: 'warn',
       summary: '連線中斷',
       detail: '討論區已斷線，請重新整理後再試',
@@ -331,7 +332,8 @@ function scheduleReconnect() {
   }, delay)
 }
 
-async function connect() {
+// `renew` replaces a socket that ended with its access token: the panel stays as it is
+async function connect({ renew = false } = {}) {
   const seq = (connectSeq += 1)
   closeSocket()
   if (!props.enabled) return
@@ -340,12 +342,34 @@ async function connect() {
   if (!courseId || !archiveId) return
   if (!currentUser.value) return
 
-  connecting.value = true
-  connected.value = false
-  loading.value = true
-  historyLoaded.value = false
+  if (!renew) {
+    connecting.value = true
+    connected.value = false
+    loading.value = true
+    historyLoaded.value = false
+  }
 
-  const ws = discussionService.openArchiveDiscussionWebSocket(courseId, archiveId)
+  let ws
+  try {
+    // Asks for a ticket first unless the preview link brought one
+    ws = await discussionService.openArchiveDiscussionWebSocket(courseId, archiveId)
+  } catch (error) {
+    if (seq !== connectSeq) return
+    loading.value = false
+    connecting.value = false
+    connected.value = false
+    // A logged-out user is sent to log in by the API client
+    if (error?.response?.status !== 401) scheduleReconnect()
+    return
+  }
+  if (seq !== connectSeq) {
+    // Superseded or closed while asking for the ticket
+    if (ws) {
+      ws.__manualClose = true
+      ws.close()
+    }
+    return
+  }
   if (!ws) {
     loading.value = false
     connecting.value = false
@@ -353,11 +377,16 @@ async function connect() {
   }
   socket = ws
 
+  // The server joins the discussion before it reads the history, so messages and
+  // deletions can arrive ahead of the history that may not reflect them yet
+  let historyReceived = false
+  const early = []
+  const deletedIds = new Set()
+
   ws.onopen = () => {
     if (seq !== connectSeq) return
     connecting.value = false
     connected.value = true
-    reconnectAttempts.value = 0
   }
 
   ws.onmessage = async (event) => {
@@ -366,11 +395,24 @@ async function connect() {
       const data = JSON.parse(event.data)
       if (!data || typeof data !== 'object') return
       if (data.type === 'history' && Array.isArray(data.messages)) {
-        messages.value = data.messages
+        // The user's own name comes with the history instead of from /users/me
+        if (data.me) {
+          profile.value = {
+            nickname: (data.me.nickname || data.me.name || '').trim(),
+            name: (data.me.name || '').trim(),
+          }
+        }
+        const known = new Set(data.messages.map((m) => m.id))
+        messages.value = [...data.messages, ...early.filter((m) => !known.has(m.id))]
+          .filter((m) => !deletedIds.has(m.id))
+          .sort((a, b) => a.id - b.id)
+        historyReceived = true
         historyLoaded.value = true
+        // Not when the socket opens: the server accepts it before it may refuse it
+        reconnectAttempts.value = 0
         loading.value = false
         await nextTick()
-        scrollToBottom()
+        if (!renew) scrollToBottom()
         return
       }
       if (data.type === 'error') {
@@ -378,7 +420,7 @@ async function connect() {
           draft.value = pendingContent
         }
         pendingContent = null
-        toast?.add?.({
+        toast.add({
           severity: 'error',
           summary: '送出失敗',
           detail: data.detail || '無法送出訊息，請稍後再試',
@@ -388,6 +430,7 @@ async function connect() {
       }
       if (data.type === 'message' && data.message) {
         const incoming = data.message
+        if (!historyReceived) early.push(incoming)
         if (messages.value.some((m) => m.id === incoming.id)) return
         const user = currentUser.value
         const preferredName = (profile.value.nickname || profile.value.name || '').trim()
@@ -404,6 +447,7 @@ async function connect() {
         return
       }
       if (data.type === 'delete' && data.message_id) {
+        if (!historyReceived) deletedIds.add(data.message_id)
         messages.value = messages.value.filter((m) => m.id !== data.message_id)
       }
     } catch {
@@ -425,10 +469,21 @@ async function connect() {
   ws.onclose = (event) => {
     if (seq !== connectSeq) return
     if (ws.__manualClose) return
+    // The access token ran out: the next ticket comes with a new one, or the API
+    // client logs the user out
+    if (event?.code === 4401 && historyReceived) {
+      // Not sent in time; hand the text back
+      if (pendingContent !== null && !draft.value) draft.value = pendingContent
+      pendingContent = null
+      socket = null
+      connect({ renew: true })
+      return
+    }
     connected.value = false
     connecting.value = false
     loading.value = false
-    if (event?.code === 4401) return
+    // Refused for good, e.g. the archive was deleted
+    if (event?.code === 1008) reconnectAttempts.value = WS_RECONNECT_MAX_ATTEMPTS
     scheduleReconnect()
   }
 }
@@ -479,7 +534,7 @@ async function deleteMessage(msg) {
     messages.value = messages.value.filter((m) => m.id !== msg.id)
   } catch (error) {
     console.error('Delete message error:', error)
-    toast?.add?.({
+    toast.add({
       severity: 'error',
       summary: '刪除失敗',
       detail: '無法刪除訊息，請稍後再試',
@@ -509,26 +564,14 @@ watch(
 )
 
 onMounted(() => {
-  loadMe()
   connect()
 })
 
 onBeforeUnmount(() => {
+  // A connect still waiting for its ticket must not open a socket afterwards
+  connectSeq += 1
   closeSocket()
 })
-
-async function loadMe() {
-  if (!currentUser.value) return
-  try {
-    const { data } = await userService.getMe()
-    profile.value = {
-      nickname: (data?.nickname || data?.name || '').trim(),
-      name: (data?.name || '').trim(),
-    }
-  } catch {
-    // ignore
-  }
-}
 
 function openNicknameDialog() {
   nicknameDraft.value = (profile.value.nickname || profile.value.name || '').trim()
@@ -564,7 +607,7 @@ async function saveNickname() {
       length: nextNickname.length,
     })
 
-    toast?.add?.({
+    toast.add({
       severity: 'success',
       summary: '儲存成功',
       detail: '討論區設定已儲存',
@@ -574,7 +617,7 @@ async function saveNickname() {
   } catch (error) {
     console.error('Update nickname error:', error)
     const detail = error?.response?.data?.detail
-    toast?.add?.({
+    toast.add({
       severity: 'error',
       summary: '更新失敗',
       detail: typeof detail === 'string' && detail.trim() ? detail : '無法更新暱稱，請稍後再試',

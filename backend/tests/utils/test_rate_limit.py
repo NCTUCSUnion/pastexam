@@ -12,13 +12,13 @@ def key():
 
 
 @pytest.mark.asyncio
-async def test_consume_allows_up_to_limit_then_blocks(key):
+async def test_hit_allows_up_to_limit_then_blocks(key):
     try:
-        assert await rate_limit.consume(key, limit=3, window_seconds=60) is None
-        assert await rate_limit.consume(key, limit=3, window_seconds=60) is None
-        assert await rate_limit.consume(key, limit=3, window_seconds=60) is None
+        assert await rate_limit.hit(key, limit=3, window_seconds=60) is None
+        assert await rate_limit.hit(key, limit=3, window_seconds=60) is None
+        assert await rate_limit.hit(key, limit=3, window_seconds=60) is None
 
-        retry_after = await rate_limit.consume(key, limit=3, window_seconds=60)
+        retry_after = await rate_limit.hit(key, limit=3, window_seconds=60)
         assert retry_after is not None
         assert 0 < retry_after <= 60
     finally:
@@ -45,7 +45,7 @@ async def test_rate_limit_fails_open_when_redis_is_down(monkeypatch, key):
     monkeypatch.setattr(rate_limit, "get_redis", lambda: BrokenRedis())
 
     assert await rate_limit.hit(key, limit=1, window_seconds=60) is None
-    assert await rate_limit.consume(key, limit=1, window_seconds=60) is None
+    assert await rate_limit.hit(key, limit=1, window_seconds=60) is None
 
 
 @pytest.mark.asyncio

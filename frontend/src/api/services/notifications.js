@@ -6,9 +6,6 @@ export const notificationService = {
   getActive() {
     return api.get(`${BASE_PATH}/active`)
   },
-  getAll() {
-    return api.get(BASE_PATH)
-  },
   getAllAdmin() {
     return api.get(`${BASE_PATH}/admin/notifications`)
   },

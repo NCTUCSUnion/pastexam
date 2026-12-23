@@ -1,7 +1,7 @@
 import logging
 
 from pydantic import field_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +16,12 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    # A login lasts this long without being used, and at most this long in total
+    REFRESH_TOKEN_IDLE_DAYS: int = 7
+    REFRESH_TOKEN_MAX_DAYS: int = 30
+    # How long a just-rotated refresh token still gets the same successor. The page
+    # asks again within this time when a response is lost (frontend utils/session.js)
+    REFRESH_TOKEN_GRACE_SECONDS: int = 5
 
     OAUTH_CLIENT_ID: str
     OAUTH_CLIENT_SECRET: str
@@ -38,6 +44,8 @@ class Settings(BaseSettings):
     RUSTFS_SECRET_KEY: str
     RUSTFS_BUCKET_NAME: str
     EXTERNAL_ENDPOINT: str
+    # RustFS, like MinIO, uses us-east-1 unless configured otherwise
+    RUSTFS_REGION: str = "us-east-1"
 
     REDIS_URL: str
 
@@ -48,6 +56,8 @@ class Settings(BaseSettings):
     DISCUSSION_MESSAGE_LIMIT_PER_MINUTE: int = 10
     LOGIN_FAILURE_LIMIT: int = 10
     LOGIN_FAILURE_WINDOW_SECONDS: int = 15 * 60
+    # Per login session; restoring a window with many tabs refreshes once per tab
+    REFRESH_LIMIT_PER_MINUTE: int = 60
 
     DEFAULT_ADMIN_NAME: str
     DEFAULT_ADMIN_PASSWORD: str
@@ -74,16 +84,7 @@ class Settings(BaseSettings):
             or f"{self.FRONTEND_URL.rstrip('/')}/api/auth/google/callback"
         )
 
-    class Config:
-        env_file = ".env"
-        from_attributes = True
+    model_config = SettingsConfigDict(env_file=".env")
 
 
 settings = Settings()
-
-SQLALCHEMY_DATABASE_URL = (
-    f"postgresql+asyncpg://"
-    f"{settings.DB_USER}:{settings.DB_PASSWORD}@"
-    f"{settings.DB_HOST}:{settings.DB_PORT}/"
-    f"{settings.DB_NAME}"
-)

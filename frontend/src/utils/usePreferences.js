@@ -1,4 +1,3 @@
-import { ref } from 'vue'
 import { getLocalItem, setLocalItem } from './storage'
 
 export function getBooleanPreference(key, defaultValue = false) {
@@ -19,14 +18,4 @@ export function setBooleanPreference(key, value) {
   } catch {
     // ignore
   }
-}
-
-export function useBooleanPreference(key, defaultValue = false) {
-  const preference = ref(getBooleanPreference(key, defaultValue))
-  const setPreference = (value) => {
-    const next = Boolean(value)
-    preference.value = next
-    setBooleanPreference(key, next)
-  }
-  return { preference, setPreference }
 }

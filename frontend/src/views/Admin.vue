@@ -354,11 +354,11 @@
               v-model="courseForm.name"
               placeholder="輸入課程名稱"
               class="w-full"
-              :class="{ 'p-invalid': courseFormErrors.name }"
+              :invalid="!!courseFormErrors.name"
             />
-            <small v-if="courseFormErrors.name" class="p-error">
+            <Message v-if="courseFormErrors.name" severity="error" size="small" variant="simple">
               {{ courseFormErrors.name }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex flex-column gap-2">
@@ -370,11 +370,16 @@
               optionValue="value"
               placeholder="選擇分類"
               class="w-full"
-              :class="{ 'p-invalid': courseFormErrors.category }"
+              :invalid="!!courseFormErrors.category"
             />
-            <small v-if="courseFormErrors.category" class="p-error">
+            <Message
+              v-if="courseFormErrors.category"
+              severity="error"
+              size="small"
+              variant="simple"
+            >
               {{ courseFormErrors.category }}
-            </small>
+            </Message>
           </div>
         </div>
 
@@ -407,11 +412,11 @@
               v-model="userForm.name"
               placeholder="輸入使用者名稱"
               class="w-full"
-              :class="{ 'p-invalid': userFormErrors.name }"
+              :invalid="!!userFormErrors.name"
             />
-            <small v-if="userFormErrors.name" class="p-error">
+            <Message v-if="userFormErrors.name" severity="error" size="small" variant="simple">
               {{ userFormErrors.name }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex flex-column gap-2">
@@ -420,11 +425,11 @@
               v-model="userForm.email"
               placeholder="輸入電子郵件"
               class="w-full"
-              :class="{ 'p-invalid': userFormErrors.email }"
+              :invalid="!!userFormErrors.email"
             />
-            <small v-if="userFormErrors.email" class="p-error">
+            <Message v-if="userFormErrors.email" severity="error" size="small" variant="simple">
               {{ userFormErrors.email }}
-            </small>
+            </Message>
           </div>
 
           <div v-if="!editingUser" class="flex flex-column gap-2">
@@ -434,18 +439,18 @@
               placeholder="輸入密碼"
               class="w-full"
               inputClass="w-full"
-              :class="{ 'p-invalid': userFormErrors.password }"
+              :invalid="!!userFormErrors.password"
               toggleMask
               :feedback="false"
             />
-            <small v-if="userFormErrors.password" class="p-error">
+            <Message v-if="userFormErrors.password" severity="error" size="small" variant="simple">
               {{ userFormErrors.password }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex align-items-center gap-2">
-            <Checkbox v-model="userForm.is_admin" :binary="true" />
-            <label>管理員權限</label>
+            <Checkbox v-model="userForm.is_admin" :binary="true" inputId="user-form-is-admin" />
+            <label for="user-form-is-admin">管理員權限</label>
           </div>
         </div>
 
@@ -478,11 +483,16 @@
               v-model="notificationForm.title"
               placeholder="輸入公告標題"
               class="w-full"
-              :class="{ 'p-invalid': notificationFormErrors.title }"
+              :invalid="!!notificationFormErrors.title"
             />
-            <small v-if="notificationFormErrors.title" class="p-error">
+            <Message
+              v-if="notificationFormErrors.title"
+              severity="error"
+              size="small"
+              variant="simple"
+            >
               {{ notificationFormErrors.title }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex flex-column md:flex-row gap-3">
@@ -511,11 +521,16 @@
               autoResize
               class="w-full"
               placeholder="輸入公告內容"
-              :class="{ 'p-invalid': notificationFormErrors.body }"
+              :invalid="!!notificationFormErrors.body"
             />
-            <small v-if="notificationFormErrors.body" class="p-error">
+            <Message
+              v-if="notificationFormErrors.body"
+              severity="error"
+              size="small"
+              variant="simple"
+            >
               {{ notificationFormErrors.body }}
-            </small>
+            </Message>
           </div>
 
           <div class="flex flex-column gap-3">
@@ -539,11 +554,16 @@
                 :showIcon="true"
                 placeholder="選擇結束時間"
                 class="w-full"
-                :class="{ 'p-invalid': notificationFormErrors.ends_at }"
+                :invalid="!!notificationFormErrors.ends_at"
               />
-              <small v-if="notificationFormErrors.ends_at" class="p-error">
+              <Message
+                v-if="notificationFormErrors.ends_at"
+                severity="error"
+                size="small"
+                variant="simple"
+              >
                 {{ notificationFormErrors.ends_at }}
-              </small>
+              </Message>
             </div>
           </div>
         </div>
@@ -569,6 +589,7 @@
 </template>
 
 <script setup>
+import { CATEGORY_OPTIONS, getCategoryName } from '../constants/archive'
 defineOptions({
   name: 'AdminView',
 })
@@ -577,7 +598,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import { getCurrentUser } from '../utils/auth'
-import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { formatRelativeTime } from '../utils/time'
 import {
   getCourses,
@@ -696,15 +717,7 @@ const getInitialTab = () => {
 
 const currentTab = ref(getInitialTab())
 
-const categoryOptions = [
-  { name: '大一課程', value: 'freshman' },
-  { name: '大二課程', value: 'sophomore' },
-  { name: '大三課程', value: 'junior' },
-  { name: '大四課程', value: 'senior' },
-  { name: '研究所課程', value: 'graduate' },
-  { name: '跨領域課程', value: 'interdisciplinary' },
-  { name: '通識課程', value: 'general' },
-]
+const categoryOptions = CATEGORY_OPTIONS
 
 const userTypeFilterOptions = [
   { name: '管理員', value: true },
@@ -722,19 +735,6 @@ const userStatusFilterOptions = [
   { name: '已停權', value: 'suspended' },
   { name: '全部', value: 'all' },
 ]
-
-const getCategoryName = (category) => {
-  const categoryMap = {
-    freshman: '大一課程',
-    sophomore: '大二課程',
-    junior: '大三課程',
-    senior: '大四課程',
-    graduate: '研究所課程',
-    interdisciplinary: '跨領域課程',
-    general: '通識課程',
-  }
-  return categoryMap[category] || category
-}
 
 const getCategorySeverity = (category) => {
   const severityMap = {
@@ -857,34 +857,51 @@ const filteredNotifications = computed(() => {
   })
 })
 
-const loadCourses = async () => {
-  coursesLoading.value = true
+// Kept rows are refreshed quietly once they are older than this
+const LIST_MAX_AGE_MS = 60 * 1000
+// Bumped by every change made here, so a list asked for before it does not undo it
+const listGenerations = { courses: 0, notifications: 0 }
+
+// Changes the list from a saved item without loading it again, unless the list never
+// arrived: the rows shown would then be only this item
+const changeCourses = (update) => {
+  listGenerations.courses += 1
+  courses.value = update(courses.value)
+  loadTabUnlessLoaded('0')
+}
+
+const changeNotifications = (update) => {
+  listGenerations.notifications += 1
+  notifications.value = update(notifications.value)
+  loadTabUnlessLoaded('2')
+}
+
+// `quiet`: a refresh of rows already shown, without the loading state or an error toast
+const loadCourses = async ({ quiet = false } = {}) => {
+  const generation = listGenerations.courses
+  if (!quiet) coursesLoading.value = true
   try {
     const response = await getCourses()
+    if (generation !== listGenerations.courses) return false
     courses.value = response.data
+    return true
   } catch (error) {
-    console.error('載入課程失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '載入課程失敗',
-      life: 3000,
-    })
+    if (quiet) console.error('重新整理課程失敗:', error)
+    else
+      notifyError(toast, error, { log: '載入課程失敗:', summary: '錯誤', detail: '載入課程失敗' })
+    return false
   } finally {
-    coursesLoading.value = false
+    if (!quiet) coursesLoading.value = false
   }
 }
 
 const toUserSortParam = (meta) =>
   (meta || []).map(({ field, order }) => (order === -1 ? `-${field}` : field)).join(',')
 
-const loadUsers = async () => {
+const loadUsers = async ({ quiet = false } = {}) => {
   // Ignore responses that arrive after a newer request was made
   const requestId = ++userRequestSeq
-  usersLoading.value = true
+  if (!quiet) usersLoading.value = true
   try {
     const params = {
       page: Math.floor(userFirst.value / userRows.value) + 1,
@@ -901,17 +918,16 @@ const loadUsers = async () => {
     if (requestId !== userRequestSeq) return
     users.value = response.data.items
     usersTotal.value = response.data.total
+    return true
   } catch (error) {
-    console.error('載入使用者失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '載入使用者失敗',
-      life: 3000,
-    })
+    if (quiet) console.error('重新整理使用者失敗:', error)
+    else
+      notifyError(toast, error, {
+        log: '載入使用者失敗:',
+        summary: '錯誤',
+        detail: '載入使用者失敗',
+      })
+    return false
   } finally {
     if (requestId === userRequestSeq) usersLoading.value = false
   }
@@ -943,24 +959,21 @@ watch([filterUserType, filterAccountType, filterUserStatus], reloadUsersFromFirs
 
 onBeforeUnmount(() => clearTimeout(userSearchTimer))
 
-const loadNotifications = async () => {
-  notificationsLoading.value = true
+const loadNotifications = async ({ quiet = false } = {}) => {
+  const generation = listGenerations.notifications
+  if (!quiet) notificationsLoading.value = true
   try {
     const { data } = await notificationService.getAllAdmin()
+    if (generation !== listGenerations.notifications) return false
     notifications.value = Array.isArray(data) ? data : []
+    return true
   } catch (error) {
-    console.error('載入公告失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '載入公告失敗',
-      life: 3000,
-    })
+    if (quiet) console.error('重新整理公告失敗:', error)
+    else
+      notifyError(toast, error, { log: '載入公告失敗:', summary: '錯誤', detail: '載入公告失敗' })
+    return false
   } finally {
-    notificationsLoading.value = false
+    if (!quiet) notificationsLoading.value = false
   }
 }
 
@@ -1017,7 +1030,8 @@ const saveCourse = async () => {
   saveLoading.value = true
   try {
     if (editingCourse.value) {
-      await updateCourse(editingCourse.value.id, courseForm.value)
+      const { data } = await updateCourse(editingCourse.value.id, courseForm.value)
+      changeCourses((list) => list.map((course) => (course.id === data.id ? data : course)))
       trackEvent(EVENTS.UPDATE_COURSE, {
         action: 'submit',
         courseName: courseForm.value.name,
@@ -1030,7 +1044,8 @@ const saveCourse = async () => {
         life: 3000,
       })
     } else {
-      await createCourse(courseForm.value)
+      const { data } = await createCourse(courseForm.value)
+      changeCourses((list) => [...list, data])
       trackEvent(EVENTS.CREATE_COURSE, {
         action: 'submit',
         courseName: courseForm.value.name,
@@ -1044,17 +1059,11 @@ const saveCourse = async () => {
       })
     }
     closeCourseDialog()
-    await loadCourses()
   } catch (error) {
-    console.error('儲存課程失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: '儲存課程失敗:',
       summary: '錯誤',
       detail: editingCourse.value ? '課程更新失敗' : '課程新增失敗',
-      life: 3000,
     })
   } finally {
     saveLoading.value = false
@@ -1091,18 +1100,9 @@ const deleteCourseAction = async (course) => {
           : '課程刪除成功',
       life: 3000,
     })
-    await loadCourses()
+    changeCourses((list) => list.filter((item) => item.id !== course.id))
   } catch (error) {
-    console.error('刪除課程失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '課程刪除失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '刪除課程失敗:', summary: '錯誤', detail: '課程刪除失敗' })
   }
 }
 
@@ -1206,15 +1206,10 @@ const saveUser = async () => {
     closeUserDialog()
     await loadUsers()
   } catch (error) {
-    console.error('儲存使用者失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: '儲存使用者失敗:',
       summary: '錯誤',
       detail: editingUser.value ? '使用者更新失敗' : '使用者新增失敗',
-      life: 3000,
     })
   } finally {
     userSaveLoading.value = false
@@ -1248,16 +1243,7 @@ const deleteUserAction = async (user) => {
     })
     await loadUsers()
   } catch (error) {
-    console.error('停權使用者失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '使用者停權失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '停權使用者失敗:', summary: '錯誤', detail: '使用者停權失敗' })
   }
 }
 
@@ -1285,16 +1271,7 @@ const restoreUserAction = async (user) => {
     })
     await loadUsers()
   } catch (error) {
-    console.error('恢復使用者失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '使用者恢復失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '恢復使用者失敗:', summary: '錯誤', detail: '使用者恢復失敗' })
   }
 }
 
@@ -1367,7 +1344,9 @@ const saveNotification = async () => {
 
   try {
     if (editingNotification.value) {
-      await notificationService.update(editingNotification.value.id, payload)
+      const { data } = await notificationService.update(editingNotification.value.id, payload)
+      // Newest change first, as the server lists them
+      changeNotifications((list) => [data, ...list.filter((item) => item.id !== data.id)])
       trackEvent(EVENTS.UPDATE_NOTIFICATION, {
         action: 'submit',
         notificationId: editingNotification.value.id,
@@ -1379,7 +1358,8 @@ const saveNotification = async () => {
         life: 3000,
       })
     } else {
-      await notificationService.create(payload)
+      const { data } = await notificationService.create(payload)
+      changeNotifications((list) => [data, ...list])
       trackEvent(EVENTS.CREATE_NOTIFICATION, { action: 'submit' })
       toast.add({
         severity: 'success',
@@ -1389,17 +1369,11 @@ const saveNotification = async () => {
       })
     }
     closeNotificationDialog()
-    await loadNotifications()
   } catch (error) {
-    console.error('儲存公告失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: '儲存公告失敗:',
       summary: '錯誤',
       detail: editingNotification.value ? '公告更新失敗' : '公告新增失敗',
-      life: 3000,
     })
   } finally {
     notificationSaveLoading.value = false
@@ -1429,18 +1403,9 @@ const deleteNotificationAction = async (notification) => {
       detail: '公告刪除成功',
       life: 3000,
     })
-    await loadNotifications()
+    changeNotifications((list) => list.filter((item) => item.id !== notification.id))
   } catch (error) {
-    console.error('刪除公告失敗:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
-      summary: '錯誤',
-      detail: '公告刪除失敗',
-      life: 3000,
-    })
+    notifyError(toast, error, { log: '刪除公告失敗:', summary: '錯誤', detail: '公告刪除失敗' })
   }
 }
 
@@ -1465,22 +1430,22 @@ const saveTabToStorage = (tabValue) => {
   }
 }
 
+// Changes made here update the lists from the server's answers. Switching back to a tab
+// shows its rows at once and refreshes them quietly once they are a minute old.
+const tabLoadedAt = {}
+const tabLoaders = { 0: loadCourses, 1: loadUsers, 2: loadNotifications }
+
 const loadTabData = async (value) => {
   const tab = String(value)
+  const load = tabLoaders[tab]
+  if (!load) return
+  const loadedAt = tabLoadedAt[tab]
+  if (loadedAt !== undefined && Date.now() - loadedAt <= LIST_MAX_AGE_MS) return
+  if (await load({ quiet: loadedAt !== undefined })) tabLoadedAt[tab] = Date.now()
+}
 
-  if (tab === '0') {
-    await loadCourses()
-    return
-  }
-
-  if (tab === '1') {
-    await loadUsers()
-    return
-  }
-
-  if (tab === '2') {
-    await loadNotifications()
-  }
+const loadTabUnlessLoaded = (tab) => {
+  if (tabLoadedAt[tab] === undefined) loadTabData(tab)
 }
 
 const handleTabChange = (value) => {
@@ -1519,15 +1484,6 @@ watch(
 
 :deep(.p-tabs) {
   background: var(--p-tabs-tabpanel-background);
-}
-
-:deep(.p-tabview-header) {
-  background: var(--bg-primary);
-}
-
-:deep(.p-tabview-content) {
-  background: var(--bg-primary);
-  padding: 0;
 }
 
 :deep(.p-datatable) {

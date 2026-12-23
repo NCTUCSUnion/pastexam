@@ -2,9 +2,9 @@ from datetime import UTC, datetime
 from enum import Enum as PyEnum
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from pydantic import Field as PydanticField
-from sqlalchemy import Column, DateTime, Index, String, Text
+from sqlalchemy import Column, DateTime, Index, String, Text, text
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -32,6 +32,17 @@ class NotificationSeverity(str, PyEnum):
 
 class User(SQLModel, table=True):
     __tablename__ = "users"
+    __table_args__ = (
+        # OAuth sign-in looks users up by provider and subject
+        Index(
+            "ix_users_oauth_provider_oauth_sub",
+            "oauth_provider",
+            "oauth_sub",
+            unique=True,
+        ),
+        # Sign-in matches accounts by email ignoring case
+        Index("ix_users_email_lower", text("lower(email)")),
+    )
     id: int | None = Field(default=None, primary_key=True)
     oauth_provider: str | None = Field(default=None)
     oauth_sub: str | None = Field(default=None)
@@ -111,6 +122,10 @@ class Archive(SQLModel, table=True):
 
 class ArchiveDiscussionMessage(SQLModel, table=True):
     __tablename__ = "archive_discussion_messages"
+    # Discussion history pages through an archive's messages by id
+    __table_args__ = (
+        Index("ix_archive_discussion_messages_archive_id_id", "archive_id", "id"),
+    )
     id: int | None = Field(default=None, primary_key=True)
     archive_id: int = Field(foreign_key="archives.id", index=True)
     user_id: int = Field(foreign_key="users.id", index=True)
@@ -181,8 +196,7 @@ class UserRead(BaseModel):
         default=None, validation_alias="deleted_at"
     )
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserPage(BaseModel):
@@ -214,8 +228,7 @@ class UserRoles(BaseModel):
     user_id: int
     is_admin: bool = False
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MemeRead(BaseModel):
@@ -223,8 +236,7 @@ class MemeRead(BaseModel):
     content: str
     language: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class NotificationBase(BaseModel):
@@ -248,22 +260,36 @@ class NotificationUpdate(BaseModel):
     starts_at: datetime | None = None
     ends_at: datetime | None = None
 
+    @model_validator(mode="after")
+    def _no_null_for_required_columns(self):
+        # Leaving a field out keeps it; only the dates can be cleared with null
+        for field in ("title", "body", "severity", "is_active"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
+
 
 class NotificationRead(NotificationBase):
     id: int
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CourseInfo(BaseModel):
     id: int
     name: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CourseSummary(BaseModel):
+    id: int
+    name: str
+    category: CourseCategory
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CoursesByCategory(BaseModel):
@@ -275,8 +301,7 @@ class CoursesByCategory(BaseModel):
     interdisciplinary: list[CourseInfo] = []
     general: list[CourseInfo] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ArchiveRead(BaseModel):
@@ -291,8 +316,23 @@ class ArchiveRead(BaseModel):
     is_mine: bool = False
     download_count: int = 0
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ArchiveListItem(ArchiveRead):
+    # Same as GET .../preview returns, so opening the preview needs no request
+    preview_url: str | None = None
+
+
+class WsTicketRequest(BaseModel):
+    # discussion:<archive_id> or task:<task_id>
+    purpose: str
+
+
+class ArchiveEditResult(ArchiveRead):
+    # The course the archive is in after the edit
+    course: CourseSummary
+    course_created: bool = False
 
 
 class ArchiveDiscussionMessageRead(BaseModel):
@@ -303,8 +343,7 @@ class ArchiveDiscussionMessageRead(BaseModel):
     content: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CourseCreate(BaseModel):
@@ -322,30 +361,41 @@ class CourseRead(BaseModel):
     name: str
     category: CourseCategory
 
-    class Config:
-        from_attributes = True
-
-
-class ArchiveUpdateCourse(BaseModel):
-    course_id: int | None = None
-    course_name: str | None = None
-    course_category: CourseCategory | None = None
+    model_config = ConfigDict(from_attributes=True)
 
 
 # AI Exam related models
 
 
+# The generate modal lets a user pick at most this many archives
+AI_EXAM_MAX_ARCHIVES = 3
+AI_EXAM_MAX_PROMPT_LENGTH = 10_000
+
+
 class GenerateExamRequest(BaseModel):
-    archive_ids: list[int]
-    prompt: str | None = None
-    # Gemini 3 is tuned for its default temperature; only send one when asked to
-    temperature: float | None = None
+    # An empty list is answered with a 400 by the endpoint
+    archive_ids: list[int] = PydanticField(max_length=AI_EXAM_MAX_ARCHIVES)
+    prompt: str | None = PydanticField(
+        default=None, max_length=AI_EXAM_MAX_PROMPT_LENGTH
+    )
+    # Gemini 3 is tuned for its default temperature; only send one when asked to.
+    # Gemini accepts 0 to 2.
+    temperature: float | None = PydanticField(default=None, ge=0.0, le=2.0)
+
+    @field_validator("archive_ids")
+    @classmethod
+    def _archive_ids_unique(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError("archive_ids must not repeat")
+        return value
 
 
 class TaskSubmitResponse(BaseModel):
     task_id: str
     status: str
     message: str
+    # Opens the task's status socket once, within a minute
+    ws_ticket: str | None = None
 
 
 class TaskStatusResponse(BaseModel):

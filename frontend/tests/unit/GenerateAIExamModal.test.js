@@ -64,13 +64,33 @@ const aiExamServiceMock = vi.hoisted(() => ({
   clearApiKey: vi.fn(),
 }))
 
-const courseServiceMock = vi.hoisted(() => ({
-  getCourseArchives: vi.fn(),
-}))
+const courseServiceMock = vi.hoisted(() => {
+  // Lists received during a test, reused like the service reuses a recent list
+  const recent = new Map()
+  const service = {
+    getCourseArchives: vi.fn(),
+    getRecentCourseArchives: vi.fn(async (courseId) => {
+      if (!recent.has(courseId)) {
+        recent.set(courseId, (await service.getCourseArchives(courseId)).data)
+      }
+      return recent.get(courseId)
+    }),
+    getCourseProfessors: vi.fn(async (courseId) => {
+      const archives = await service.getRecentCourseArchives(courseId)
+      return [...new Set(archives.map((archive) => archive.professor).filter(Boolean))].sort()
+    }),
+    forgetRecent: () => recent.clear(),
+  }
+  return service
+})
 
 const archiveServiceMock = vi.hoisted(() => ({
   getArchivePreviewUrl: vi.fn(),
   getArchiveDownloadUrl: vi.fn(),
+}))
+
+vi.mock('primevue/usetoast', () => ({
+  useToast: () => ({ add: toastAddMock }),
 }))
 
 vi.mock('@/api', () => ({
@@ -144,6 +164,7 @@ function mountModal(props = {}) {
 
 describe('GenerateAIExamModal', () => {
   beforeEach(() => {
+    courseServiceMock.forgetRecent()
     vi.useFakeTimers()
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     unauthorizedHandlers.length = 0
@@ -344,6 +365,124 @@ describe('GenerateAIExamModal', () => {
     wrapper.unmount()
   })
 
+  it('saves the previewed archive without downloading it again', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    const clicked = []
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      clicked.push({ href: this.href, download: this.download })
+    })
+    const originalCreateObjectURL = window.URL.createObjectURL
+    const originalRevokeObjectURL = window.URL.revokeObjectURL
+    window.URL.createObjectURL = vi.fn(() => 'blob:preview')
+    window.URL.revokeObjectURL = vi.fn()
+    archiveServiceMock.getArchiveDownloadUrl.mockResolvedValue({
+      data: { url: 'https://example.com/download.pdf' },
+    })
+
+    vm.selectedCourseId = 'course-1'
+    vm.archivePreviewMeta = {
+      archiveId: 'arch-1',
+      title: 'Midterm',
+      academicYear: '2023',
+      archiveType: 'midterm',
+      courseName: 'Calculus I',
+      professorName: 'Prof. Lin',
+    }
+
+    const done = vi.fn()
+    await vm.downloadArchiveFromPreview(done, () => Promise.resolve(new Uint8Array([1])))
+    expect(done).toHaveBeenCalled()
+    expect(clicked).toEqual([
+      { href: 'blob:preview', download: '2023_Calculus I_Prof. Lin_Midterm.pdf' },
+    ])
+    // Still counted as a download
+    expect(archiveServiceMock.getArchiveDownloadUrl).toHaveBeenCalledWith('course-1', 'arch-1')
+
+    // Nothing loaded: the browser downloads the link in this tab
+    await vm.downloadArchiveFromPreview(vi.fn(), () => Promise.resolve(null))
+    expect(clicked.at(-1)).toEqual({ href: 'https://example.com/download.pdf', download: '' })
+
+    clickSpy.mockRestore()
+    window.URL.createObjectURL = originalCreateObjectURL
+    window.URL.revokeObjectURL = originalRevokeObjectURL
+    wrapper.unmount()
+  })
+
+  it('reuses the archives fetched for the professor list', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    courseServiceMock.getCourseArchives.mockClear()
+    vm.form.category = 'freshman'
+    vm.form.course_name = 'Calculus I'
+    await vm.onCourseChange()
+    vm.form.professor = 'Prof. Lin'
+    await vm.goToArchiveSelection()
+
+    expect(courseServiceMock.getCourseArchives).toHaveBeenCalledTimes(1)
+    expect(vm.currentStep).toBe('selectArchives')
+    expect(vm.availableArchives.map((a) => a.id)).toEqual(['arch-1', 'arch-2'])
+    wrapper.unmount()
+  })
+
+  it('keeps the professors of the course picked last when answers arrive out of order', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    let resolveFirst
+    courseServiceMock.getCourseArchives
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
+      .mockResolvedValueOnce({ data: [{ id: 'p-1', professor: 'Prof. Physics' }] })
+
+    vm.form.category = 'freshman'
+    vm.form.course_name = 'Calculus I'
+    const first = vm.onCourseChange()
+    vm.form.course_name = 'Physics'
+    await vm.onCourseChange()
+    resolveFirst({ data: [{ id: 'c-1', professor: 'Prof. Calculus' }] })
+    await first
+
+    expect(vm.selectedCourseId).toBe('course-2')
+    expect(vm.availableProfessors).toEqual(['Prof. Physics'])
+
+    // A course answer that lands after the category changed is dropped too
+    courseServiceMock.forgetRecent()
+    let resolveLate
+    courseServiceMock.getCourseArchives.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveLate = resolve))
+    )
+    vm.form.course_name = 'Calculus I'
+    const late = vm.onCourseChange()
+    vm.onCategoryChange()
+    resolveLate({ data: [{ id: 'c-1', professor: 'Prof. Calculus' }] })
+    await late
+    expect(vm.availableProfessors).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('loads the exam renderer only once there is a result', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    expect(vm.renderedExam).toBe('')
+    vm.result = { generated_content: '# Title\n\n$x^2$' }
+    // The renderer (marked, KaTeX, DOMPurify) loads on first use; the first load in a
+    // worker can take a while, and the module is stored only after the import settles,
+    // so wait for the rendered exam itself rather than for the import
+    await vi.waitFor(() => expect(vm.renderedExam).toContain('<h1>Title</h1>'), {
+      timeout: 10000,
+    })
+    expect(vm.renderedExam).toContain('katex')
+    wrapper.unmount()
+  })
+
   it('handles course and archive selection edge cases', async () => {
     const wrapper = mountModal()
     const vm = wrapper.vm
@@ -355,6 +494,8 @@ describe('GenerateAIExamModal', () => {
     vm.form.category = 'freshman'
     vm.form.course_name = 'Calculus I'
 
+    // Each step below answers with a new list, not one received moments ago
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockRejectedValueOnce(new Error('prof fetch failed'))
     await vm.onCourseChange()
     await flushPromises()
@@ -365,6 +506,7 @@ describe('GenerateAIExamModal', () => {
     toastAddMock.mockClear()
     vm.form.course_name = 'Calculus I'
     isUnauthorizedErrorMock.mockReturnValueOnce(true)
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockRejectedValueOnce(new Error('unauthorized'))
     await vm.onCourseChange()
     await flushPromises()
@@ -372,6 +514,7 @@ describe('GenerateAIExamModal', () => {
 
     toastAddMock.mockClear()
     vm.form.professor = 'Prof. Lin'
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockResolvedValueOnce({ data: [] })
     await vm.goToArchiveSelection()
     await flushPromises()
@@ -381,6 +524,7 @@ describe('GenerateAIExamModal', () => {
 
     toastAddMock.mockClear()
     vm.form.professor = 'Prof. Lin'
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockResolvedValueOnce({
       data: [
         { id: 'quiz-only', archive_type: 'quiz', professor: 'Prof. Lin', academic_year: '2020' },
@@ -394,6 +538,7 @@ describe('GenerateAIExamModal', () => {
 
     toastAddMock.mockClear()
     vm.form.professor = 'Prof. Lin'
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockResolvedValueOnce({
       data: [
         {
@@ -412,6 +557,7 @@ describe('GenerateAIExamModal', () => {
     toastAddMock.mockClear()
     vm.form.professor = 'Prof. Lin'
     isUnauthorizedErrorMock.mockReturnValueOnce(true)
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockRejectedValueOnce(new Error('unauthorized archive'))
     await vm.goToArchiveSelection()
     await flushPromises()
@@ -419,6 +565,7 @@ describe('GenerateAIExamModal', () => {
 
     toastAddMock.mockClear()
     isUnauthorizedErrorMock.mockReturnValueOnce(false)
+    courseServiceMock.forgetRecent()
     courseServiceMock.getCourseArchives.mockRejectedValueOnce(new Error('archive failure'))
     await vm.goToArchiveSelection()
     await flushPromises()
@@ -536,6 +683,8 @@ describe('GenerateAIExamModal', () => {
     expect(vm.currentStep).toBe('generating')
     vi.advanceTimersByTime(1000)
     expect(webSocketInstances.length).toBe(4)
+    // The socket is set up once its ticket arrives
+    await flushPromises()
 
     // After repeated failures it stops, but keeps the task so it can reconnect later
     for (let i = 0; i < 5; i++) {
@@ -557,6 +706,42 @@ describe('GenerateAIExamModal', () => {
     clickSpy.mockRestore()
     objectUrlSpy.mockRestore()
     revokeSpy.mockRestore()
+  })
+
+  it('retries a task socket whose ticket could not be fetched', async () => {
+    const wrapper = mountModal()
+    const vm = wrapper.vm
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    vm.currentStep = 'selectArchives'
+    vm.selectedArchiveIds = ['arch-1']
+    aiExamServiceMock.generateMockExam.mockResolvedValueOnce({ data: { task_id: 'task-77' } })
+    aiExamServiceMock.openTaskStatusWebSocket.mockRejectedValueOnce(new Error('network'))
+    await vm.generateExam()
+    await flushPromises()
+
+    // Treated like a dropped connection: the task is kept and retried
+    expect(webSocketInstances.length).toBe(0)
+    expect(vm.currentStep).toBe('generating')
+    expect(vm.currentTaskId).toBe('task-77')
+    vi.advanceTimersByTime(1000)
+    await flushPromises()
+    expect(aiExamServiceMock.openTaskStatusWebSocket).toHaveBeenLastCalledWith('task-77')
+    expect(webSocketInstances.length).toBe(1)
+
+    // A socket that arrives after the modal stopped following the task is closed
+    let resolveSocket
+    aiExamServiceMock.openTaskStatusWebSocket.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveSocket = resolve))
+    )
+    const pending = vm.resumeTask('task-77')
+    vm.closeTaskWebSocket()
+    const late = { close: vi.fn() }
+    resolveSocket(late)
+    await pending
+    expect(late.close).toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('resumes saved tasks and resets state on close', async () => {

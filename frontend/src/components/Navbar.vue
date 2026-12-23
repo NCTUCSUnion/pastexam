@@ -1,7 +1,7 @@
 <template>
   <div class="card">
-    <Menubar :model="menuItems">
-      <template #start>
+    <header class="app-header">
+      <div class="app-header-start">
         <Button
           v-if="$route.path === '/archive'"
           :icon="'pi pi-bars'"
@@ -9,9 +9,11 @@
           size="small"
           outlined
           class="mr-2"
+          aria-label="切換課程列表"
           @click="$emit('toggle-sidebar')"
         />
-        <span
+        <button
+          type="button"
           class="font-bold text-lg md:text-xl title-text clickable-title flex align-items-center"
           @click="handleTitleClick"
         >
@@ -25,9 +27,9 @@
             class="mr-2 inline-block align-middle w-[20px] h-[20px] md:w-[24px] md:h-[24px]"
           />
           交大資工考古題系統
-        </span>
-      </template>
-      <template #end>
+        </button>
+      </div>
+      <div class="app-header-end">
         <div class="flex align-items-center gap-2">
           <div class="hidden md:flex align-items-center gap-2">
             <span
@@ -94,12 +96,13 @@
             severity="secondary"
             size="small"
             outlined
+            :aria-label="isDarkTheme ? '切換為淺色主題' : '切換為深色主題'"
             @click="handleToggleTheme"
           />
         </div>
         <Menu ref="moreActionsMenu" :model="moreActions" :popup="true" />
-      </template>
-    </Menubar>
+      </div>
+    </header>
 
     <NotificationModal
       v-if="isAuthenticated && pendingNotification"
@@ -112,176 +115,39 @@
     <NotificationCenterModal
       v-if="isAuthenticated && notificationCenterMounted"
       :visible="notificationStore.state.centerVisible"
-      :notifications="notificationStore.state.all"
-      :loading="notificationStore.state.loadingAll"
-      :error="Boolean(notificationStore.errors.all)"
-      @retry="notificationStore.refreshAll()"
+      :notifications="notificationStore.state.active"
+      :loading="notificationStore.state.loadingActive && !notificationStore.state.loadedActive"
+      :error="!notificationStore.state.loadedActive && Boolean(notificationStore.errors.active)"
+      @retry="notificationStore.refreshActive({ showPopup: false })"
       @update:visible="handleNotificationCenterVisible"
       @mark-seen="handleNotificationDetailSeen"
     />
 
-    <Dialog
-      :visible="loginVisible"
-      @update:visible="loginVisible = $event"
-      header="登入"
-      :modal="true"
-      :draggable="false"
-      :closeOnEscape="false"
-      :style="{ width: '350px', maxWidth: '85vw' }"
-      :autoFocus="false"
-    >
-      <div class="p-fluid w-full">
-        <div class="field mt-2 w-full">
-          <FloatLabel variant="on" class="w-full">
-            <InputText
-              id="username"
-              v-model="username"
-              class="w-full"
-              @keyup.enter="handleLocalLogin"
-            />
-            <label for="username">帳號</label>
-          </FloatLabel>
-        </div>
-        <div class="field mt-3 w-full">
-          <FloatLabel variant="on" class="w-full">
-            <Password
-              id="password"
-              v-model="password"
-              toggleMask
-              :feedback="false"
-              class="w-full"
-              inputClass="w-full"
-              @keyup.enter="handleLocalLogin"
-            />
-            <label for="password">密碼</label>
-          </FloatLabel>
-        </div>
-        <div class="field mt-4">
-          <Button
-            label="登入"
-            type="submit"
-            class="p-button-primary w-full"
-            @click="handleLocalLogin"
-            :loading="loading"
-          />
-        </div>
+    <LoginDialog
+      v-if="loginDialogMounted"
+      v-model:visible="loginVisible"
+      v-model:username="username"
+      v-model:password="password"
+      :loading="loading"
+      :googleLoginEnabled="googleLoginEnabled"
+      @local-login="handleLocalLogin"
+      @oauth-login="handleOAuthLogin"
+      @google-login="handleGoogleLogin"
+    />
 
-        <div class="field mt-3">
-          <Divider align="center">
-            <span class="text-sm text-600">OR</span>
-          </Divider>
-        </div>
-
-        <div class="flex justify-content-between mt-3">
-          <Button
-            icon="pi pi-graduation-cap"
-            label="NYCU OAuth"
-            class="p-button-secondary p-button-outlined w-full"
-            @click="handleOAuthLogin"
-          />
-        </div>
-        <div v-if="googleLoginEnabled" class="flex justify-content-between mt-2">
-          <Button
-            icon="pi pi-google"
-            label="Google OAuth"
-            class="p-button-secondary p-button-outlined w-full"
-            @click="handleGoogleLogin"
-          />
-        </div>
-      </div>
-    </Dialog>
-
-    <Dialog
+    <IssueReportDialog
+      v-if="issueReportMounted"
       :visible="issueReportVisible"
       @update:visible="handleIssueReportDialogClose"
-      :modal="true"
-      :draggable="false"
-      :closeOnEscape="true"
-      :style="{ width: '700px', maxWidth: '90vw' }"
-      class="issue-report-dialog"
-      :pt="{ root: { 'aria-label': '問題回報', 'aria-labelledby': null } }"
-    >
-      <template #header>
-        <div class="flex align-items-center gap-2.5">
-          <i class="pi pi-comments text-2xl" />
-          <div class="text-xl leading-tight font-semibold">問題回報</div>
-        </div>
-      </template>
-      <div class="p-fluid w-full">
-        <div class="field">
-          <label for="issue-type" class="font-semibold">問題類型</label>
-          <Select
-            id="issue-type"
-            v-model="issueForm.type"
-            :options="issueTypes"
-            optionLabel="label"
-            optionValue="value"
-            placeholder="選擇問題類型"
-            class="w-full mt-2"
-          />
-        </div>
-
-        <div class="field mt-3">
-          <label for="issue-title" class="font-semibold">問題標題</label>
-          <InputText
-            id="issue-title"
-            v-model="issueForm.title"
-            placeholder="簡短描述遇到的問題"
-            class="w-full mt-2"
-            :maxlength="100"
-          />
-          <small class="text-gray-500">{{ issueForm.title.length }}/100</small>
-        </div>
-
-        <div class="field mt-3">
-          <label for="issue-description" class="font-semibold">詳細描述</label>
-          <Textarea
-            id="issue-description"
-            v-model="issueForm.description"
-            placeholder="請詳細描述遇到的問題，包括：&#10;1. 操作步驟&#10;2. 預期結果&#10;3. 實際結果"
-            class="w-full mt-2"
-            rows="8"
-            :maxlength="2000"
-          />
-          <small class="text-gray-500">{{ issueForm.description.length }}/2000</small>
-        </div>
-
-        <div class="field mt-3">
-          <label for="user-info" class="font-semibold">聯絡方式 (選填)</label>
-          <InputText
-            id="user-info"
-            v-model="issueForm.contact"
-            placeholder="Email 或其他聯絡方式，方便我們回覆"
-            class="w-full mt-2"
-          />
-        </div>
-
-        <div class="flex justify-between gap-3 mt-4">
-          <Button
-            label="取消"
-            icon="pi pi-times"
-            severity="secondary"
-            outlined
-            @click="closeIssueReportDialog"
-            class="flex-1"
-          />
-          <Button
-            label="提交到 GitHub"
-            icon="pi pi-external-link"
-            @click="submitIssueReport"
-            :disabled="!canSubmitIssue"
-            class="flex-1"
-          />
-        </div>
-
-        <div class="mt-3 p-3 bg-blue-50 border-round text-sm flex align-items-center">
-          <i class="pi pi-info-circle text-blue-600 mr-2"></i>
-          <span class="text-blue-800">
-            點擊「提交到 GitHub」將會跳轉到 GitHub 頁面，您可以在那裡完成問題提交
-          </span>
-        </div>
-      </div>
-    </Dialog>
+      v-model:type="issueForm.type"
+      v-model:title="issueForm.title"
+      v-model:description="issueForm.description"
+      v-model:contact="issueForm.contact"
+      :issueTypes="issueTypes"
+      :canSubmit="Boolean(canSubmitIssue)"
+      @cancel="closeIssueReportDialog"
+      @submit="submitIssueReport"
+    />
 
     <GenerateAIExamModal
       v-if="aiExamDialogMounted"
@@ -293,23 +159,19 @@
 </template>
 
 <script>
+import { useBreakpoint } from '../utils/useBreakpoint'
+import { formatZhTw } from '../utils/time'
 import { defineAsyncComponent } from 'vue'
-import { getCurrentUser, isAuthenticated, setToken } from '../utils/auth.js'
+import { getCurrentUser, isAuthenticated, setToken, removeToken } from '../utils/auth.js'
 import { useTheme } from '../utils/useTheme'
-import { authService } from '../api'
+import { authService, courseService, userService } from '../api'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { trackEvent, EVENTS } from '../utils/analytics'
-import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
 import { useNotifications } from '../utils/useNotifications'
-import {
-  STORAGE_KEYS,
-  removeLocalItem,
-  removeSessionItem,
-  getLocalJson,
-  getLocalItem,
-  getSessionJson,
-} from '../utils/storage'
+import { getIssueContext } from '../utils/issueContext'
+import { STORAGE_KEYS, removeLocalItem, getLocalJson, getLocalItem } from '../utils/storage'
 
 export default {
   name: 'AppNavbar',
@@ -317,11 +179,15 @@ export default {
     GenerateAIExamModal: defineAsyncComponent(() => import('./GenerateAIExamModal.vue')),
     NotificationModal: defineAsyncComponent(() => import('./NotificationModal.vue')),
     NotificationCenterModal: defineAsyncComponent(() => import('./NotificationCenterModal.vue')),
+    LoginDialog: defineAsyncComponent(() => import('./LoginDialog.vue')),
+    IssueReportDialog: defineAsyncComponent(() => import('./IssueReportDialog.vue')),
   },
   emits: ['toggle-sidebar'],
   data() {
     return {
       loginVisible: false,
+      loginDialogMounted: false,
+      loginProvidersRequested: false,
       googleLoginEnabled: false,
       username: '',
       password: '',
@@ -329,6 +195,9 @@ export default {
       userData: null,
       loading: false,
       issueReportVisible: false,
+      // State of the open page, taken when the issue dialog opens
+      issueArchiveContext: null,
+      issueReportMounted: false,
       issueForm: {
         type: '',
         title: '',
@@ -346,8 +215,6 @@ export default {
       aiExamDialogMounted: false,
       notificationCenterMounted: false,
       coursesList: null,
-      // Tracked so the layout follows window resizes and device rotation
-      viewportWidth: typeof window === 'undefined' ? 0 : window.innerWidth,
     }
   },
   setup() {
@@ -355,8 +222,11 @@ export default {
     const router = useRouter()
     const toast = useToast()
     const notificationStore = useNotifications()
+    // Follows window resizes and device rotation
+    const { isDesktop: isDesktopView } = useBreakpoint()
 
     return {
+      isDesktopView,
       isDarkTheme,
       toggleTheme,
       router,
@@ -365,19 +235,9 @@ export default {
     }
   },
   mounted() {
-    if (typeof window !== 'undefined') {
-      window.addEventListener('resize', this.updateViewportWidth)
-    }
     this.checkAuthentication()
     if (this.isAuthenticated) {
       void this.initializeNotifications()
-    }
-    void this.loadLoginProviders()
-  },
-
-  beforeUnmount() {
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('resize', this.updateViewportWidth)
     }
   },
 
@@ -386,15 +246,24 @@ export default {
       immediate: true,
       handler() {
         this.checkAuthentication()
-        this.$nextTick(() => {
-          const focusedElements = document.querySelectorAll(
-            '.p-menubar .p-menuitem-content, .p-menubar .p-menuitem-link, .p-menubar .p-focus, .p-menubar .p-highlight'
-          )
-          focusedElements.forEach((el) => {
-            el.blur()
-            el.classList.remove('p-focus', 'p-highlight')
-          })
-        })
+      },
+    },
+    loginVisible: {
+      immediate: true,
+      handler(value) {
+        if (!value) return
+        this.loginDialogMounted = true
+        // Only the login dialog needs to know which providers are enabled
+        if (!this.loginProvidersRequested) {
+          this.loginProvidersRequested = true
+          void this.loadLoginProviders()
+        }
+      },
+    },
+    issueReportVisible: {
+      immediate: true,
+      handler(value) {
+        if (value) this.issueReportMounted = true
       },
     },
     aiExamDialogVisible: {
@@ -410,14 +279,13 @@ export default {
       },
     },
     isAuthenticated(newValue) {
+      // Courses, archive lists and the profile were loaded for the previous login
+      courseService.clearCache()
+      userService.forgetMe()
       if (newValue) {
         void this.initializeNotifications()
       } else {
-        this.notificationStore.state.modalVisible = false
-        this.notificationStore.state.centerVisible = false
-        this.notificationStore.state.active = []
-        this.notificationStore.state.all = []
-        this.notificationStore.state.initialized = false
+        this.notificationStore.resetNotifications()
       }
     },
   },
@@ -435,10 +303,6 @@ export default {
       if (this.$refs.moreActionsMenu?.toggle) {
         this.$refs.moreActionsMenu.toggle(event)
       }
-    },
-
-    updateViewportWidth() {
-      this.viewportWidth = window.innerWidth
     },
 
     invokeMenuAction(action) {
@@ -582,9 +446,17 @@ export default {
       } catch (error) {
         console.error('Logout API failed:', error)
         trackEvent(EVENTS.LOGOUT, { success: false })
+        // Still logged in: the button stays, to try again
+        this.toast.add({
+          severity: 'error',
+          summary: '登出失敗',
+          detail: '登出未完成，請檢查網路後再試一次',
+          life: 5000,
+        })
+        return
       }
 
-      removeSessionItem(STORAGE_KEYS.session.AUTH_TOKEN)
+      removeToken()
       removeLocalItem(STORAGE_KEYS.local.SELECTED_SUBJECT)
       removeLocalItem(STORAGE_KEYS.local.ADMIN_CURRENT_TAB)
       removeLocalItem(STORAGE_KEYS.local.AI_EXAM_CURRENT_TASK)
@@ -607,6 +479,7 @@ export default {
     },
 
     openIssueReportDialog() {
+      this.issueArchiveContext = getIssueContext()
       this.issueReportVisible = true
       trackEvent(EVENTS.OPEN_ISSUE_REPORT)
     },
@@ -623,23 +496,21 @@ export default {
 
     async openAIExamDialog() {
       this.aiExamDialogVisible = true
-      if (!this.coursesList) {
-        try {
-          const { courseService } = await import('../api')
-          const { data } = await courseService.listCourses()
-          this.coursesList = data
-        } catch (error) {
-          console.error('Failed to load courses:', error)
-          if (isUnauthorizedError(error)) {
-            return
-          }
-          this.toast.add({
-            severity: 'error',
-            summary: '載入失敗',
-            detail: '無法載入課程列表',
-            life: 3000,
-          })
-        }
+      try {
+        // Shared with the archive page, so usually already loaded; an old copy is
+        // shown at once and replaced when the newer one arrives
+        const { data } = await courseService.listCourses({
+          onRefresh: (response) => {
+            this.coursesList = response.data
+          },
+        })
+        this.coursesList = data
+      } catch (error) {
+        notifyError(this.toast, error, {
+          log: 'Failed to load courses:',
+          summary: '載入失敗',
+          detail: '無法載入課程列表',
+        })
       }
     },
 
@@ -721,11 +592,7 @@ export default {
         context.adminCurrentTab = null
       }
 
-      try {
-        context.archiveContext = getSessionJson(STORAGE_KEYS.session.ISSUE_CONTEXT)
-      } catch {
-        context.archiveContext = null
-      }
+      context.archiveContext = this.issueArchiveContext ?? null
 
       return context
     },
@@ -777,7 +644,6 @@ export default {
     },
 
     formatTimestamp(timestamp) {
-      const date = new Date(timestamp)
       const options = {
         year: 'numeric',
         month: '2-digit',
@@ -788,7 +654,7 @@ export default {
         timeZone: 'Asia/Taipei',
         hour12: false,
       }
-      return date.toLocaleString('zh-TW', options) + ' (UTC+8)'
+      return formatZhTw(timestamp, options) + ' (UTC+8)'
     },
 
     formatIssueBody(description, contact, systemInfo, type) {
@@ -861,14 +727,6 @@ export default {
   },
 
   computed: {
-    isDesktopView() {
-      return this.viewportWidth >= 768
-    },
-
-    menuItems() {
-      return []
-    },
-
     pendingNotification() {
       return this.notificationStore.latestUnseenNotification?.value || null
     },
@@ -948,6 +806,12 @@ export default {
   transform: scale(1.02);
 }
 
+/* Visible only when reached with the keyboard */
+.clickable-title:focus-visible {
+  outline: 2px solid var(--p-primary-color);
+  outline-offset: 2px;
+}
+
 .card {
   height: var(--navbar-height);
   display: flex;
@@ -962,103 +826,41 @@ export default {
   margin: auto 0;
 }
 
-:deep(.p-menubar-end) > div {
+/* Plain header with the look of the PrimeVue Menubar it replaces */
+.app-header {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0.5rem 1rem;
+  gap: 0.5rem;
+  background: var(--p-content-background);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: var(--p-content-border-radius);
+  color: var(--p-content-color);
+  line-height: var(--p-typography-line-height);
+}
+
+.app-header-start {
+  display: flex;
+  align-items: center;
+}
+
+.app-header-end {
+  margin-left: auto;
+  align-self: center;
+}
+
+.app-header-end > div {
   display: flex;
   align-items: center;
   height: 100%;
 }
 
-:deep(.p-menubar) {
-  width: 100%;
-  padding: 0.5rem 1rem;
-}
-
-:deep(.p-password) {
-  width: 100%;
-}
-
-:deep(.p-password-input) {
-  width: 100%;
-}
-
-:deep(.p-inputtext) {
-  width: 100%;
-}
-
-:deep(.p-float-label) {
-  width: 100%;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content:hover) {
-  background: var(--highlight-bg) !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content:focus) {
-  outline: none !important;
-  box-shadow: none !important;
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content:active) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem > .p-menuitem-content.p-focus) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem-link) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menubar-root-list > .p-menuitem-link:focus) {
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-:deep(.p-menubar .p-menuitem) {
-  outline: none !important;
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menuitem:focus) {
-  background: transparent !important;
-  outline: none !important;
-}
-
-:deep(.p-menubar .p-menuitem:focus-visible) {
+/* Kept from the Menubar styles: focused header buttons show no background or focus ring.
+   The title is left out: its text is drawn with its background. */
+.app-header :deep(*:focus:not(.title-text)) {
   background: transparent !important;
   outline: none !important;
   box-shadow: none !important;
-}
-
-:deep(.p-menubar .p-menuitem.p-focus) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar .p-menuitem.p-highlight) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar) {
-  outline: none;
-}
-
-:deep(.p-menubar *:focus) {
-  background: transparent !important;
-  outline: none !important;
-  box-shadow: none !important;
-}
-
-:deep(.p-menubar *.p-focus) {
-  background: transparent !important;
-}
-
-:deep(.p-menubar *.p-highlight) {
-  background: transparent !important;
 }
 </style>

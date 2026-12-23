@@ -392,14 +392,26 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, inject, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { CATEGORY_OPTIONS, ARCHIVE_TYPE_OPTIONS, getArchiveTypeName } from '../constants/archive'
+import {
+  ref,
+  shallowRef,
+  computed,
+  watch,
+  inject,
+  onMounted,
+  onBeforeUnmount,
+  defineAsyncComponent,
+} from 'vue'
 import { aiExamService, courseService, archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import { isUnauthorizedError } from '../utils/http'
+import { notifyError } from '../utils/notifyError'
+import { useToast } from 'primevue/usetoast'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
-import { renderExamMarkdown, printExam } from '../utils/examMarkdown'
 import { getCurrentUser } from '../utils/auth'
+import { archiveFileName, saveBytes, startDownload } from '../utils/download'
 
 const PdfPreviewModal = defineAsyncComponent(() => import('./PdfPreviewModal.vue'))
 
@@ -410,7 +422,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:visible'])
 
-const toast = inject('toast')
+const toast = useToast()
 const confirm = inject('confirm')
 
 const currentStep = ref('loading')
@@ -434,15 +446,7 @@ const form = ref({
   professor: null,
 })
 
-const categoryOptions = [
-  { name: '大一課程', value: 'freshman' },
-  { name: '大二課程', value: 'sophomore' },
-  { name: '大三課程', value: 'junior' },
-  { name: '大四課程', value: 'senior' },
-  { name: '研究所課程', value: 'graduate' },
-  { name: '跨領域課程', value: 'interdisciplinary' },
-  { name: '通識課程', value: 'general' },
-]
+const categoryOptions = CATEGORY_OPTIONS
 
 const headerMetaItems = computed(() => {
   const courseName = (form.value.course_name || '').trim()
@@ -454,17 +458,6 @@ const headerMetaItems = computed(() => {
   ].filter(Boolean)
 })
 
-const archiveTypeMap = {
-  midterm: '期中考',
-  final: '期末考',
-  quiz: '小考',
-  other: '其他',
-}
-
-const getArchiveTypeName = (type) => {
-  return archiveTypeMap[type] || type
-}
-
 const availableCourses = computed(() => {
   if (!form.value.category || !props.coursesList) return []
   return props.coursesList[form.value.category] || []
@@ -473,10 +466,10 @@ const availableCourses = computed(() => {
 const availableProfessors = ref([])
 const archiveTypeFilter = ref(null)
 
-const archiveTypeOptions = [
-  { name: '期中考', value: 'midterm' },
-  { name: '期末考', value: 'final' },
-]
+// Only midterms and finals can be used to generate an exam
+const archiveTypeOptions = ARCHIVE_TYPE_OPTIONS.filter(({ value }) =>
+  ['midterm', 'final'].includes(value)
+)
 
 const selectedCourseId = ref(null)
 
@@ -541,7 +534,11 @@ const toggleArchiveSelection = (archiveId) => {
   }
 }
 
+// Only the answer for the latest course choice may fill the professor list
+let courseRequestSeq = 0
+
 const onCategoryChange = () => {
+  courseRequestSeq++
   form.value.course_name = null
   form.value.professor = null
   selectedCourseId.value = null
@@ -551,6 +548,7 @@ const onCategoryChange = () => {
 }
 
 const onCourseChange = async () => {
+  const requestSeq = ++courseRequestSeq
   form.value.professor = null
   availableArchives.value = []
   selectedArchiveIds.value = []
@@ -566,26 +564,16 @@ const onCourseChange = async () => {
     if (!course) return
     selectedCourseId.value = course.id
 
-    const { data } = await courseService.getCourseArchives(course.id)
-
-    const professorsSet = new Set()
-    data.forEach((archive) => {
-      if (archive.professor) {
-        professorsSet.add(archive.professor)
-      }
-    })
-
-    availableProfessors.value = Array.from(professorsSet).sort()
+    // Reuses the list the archive page received if it is recent
+    const professors = await courseService.getCourseProfessors(course.id)
+    if (requestSeq !== courseRequestSeq) return
+    availableProfessors.value = professors
   } catch (error) {
-    console.error('Error fetching professors:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    if (requestSeq !== courseRequestSeq) return
+    notifyError(toast, error, {
+      log: 'Error fetching professors:',
       summary: '載入失敗',
       detail: '無法載入教授清單',
-      life: 3000,
     })
   }
 }
@@ -603,7 +591,8 @@ const goToArchiveSelection = async () => {
     if (!course) return
     selectedCourseId.value = course.id
 
-    const { data } = await courseService.getCourseArchives(course.id)
+    // The professor step usually just received this list
+    const data = await courseService.getRecentCourseArchives(course.id)
 
     availableArchives.value = data
       .filter((archive) => archive.professor === form.value.professor)
@@ -635,15 +624,10 @@ const goToArchiveSelection = async () => {
 
     currentStep.value = 'selectArchives'
   } catch (error) {
-    console.error('Error fetching archives:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Error fetching archives:',
       summary: '載入失敗',
       detail: '服務暫時無法使用，請稍後再試',
-      life: 3000,
     })
   }
 }
@@ -706,16 +690,12 @@ const previewArchive = async (archive) => {
       academicYear: archive.academic_year,
     })
   } catch (error) {
-    console.error('Preview error:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    archivePreviewError.value = true
-    toast.add({
-      severity: 'error',
+    // After a 401 the user is being sent to log in; no error state for this preview
+    if (!isUnauthorizedError(error)) archivePreviewError.value = true
+    notifyError(toast, error, {
+      log: 'Preview error:',
       summary: '預覽失敗',
       detail: '無法載入預覽，請稍後再試',
-      life: 3000,
     })
   } finally {
     archivePreviewLoading.value = false
@@ -741,38 +721,47 @@ const closeArchivePreview = () => {
   }
 }
 
-const downloadArchiveFromPreview = async (done) => {
+const downloadArchiveFromPreview = async (done, getPdfBytes) => {
   const finish = typeof done === 'function' ? done : () => {}
   const courseId = selectedCourseId.value
-  const archiveId = archivePreviewMeta.value.archiveId
+  const meta = { ...archivePreviewMeta.value }
 
-  if (!courseId || !archiveId) {
+  if (!courseId || !meta.archiveId) {
     finish()
     return
   }
 
   try {
-    const { data } = await archiveService.getArchiveDownloadUrl(courseId, archiveId)
+    // The preview already holds the PDF: save it instead of downloading it again
+    const bytes = getPdfBytes ? await getPdfBytes().catch(() => null) : null
+    if (bytes) {
+      saveBytes(
+        bytes,
+        archiveFileName({
+          year: meta.academicYear,
+          courseName: meta.courseName,
+          professor: meta.professorName,
+          name: meta.title,
+        })
+      )
+      // Asking for the link is what counts a download
+      archiveService
+        .getArchiveDownloadUrl(courseId, meta.archiveId)
+        .catch((error) => console.error('Failed to count the download:', error))
+      return
+    }
+
+    const { data } = await archiveService.getArchiveDownloadUrl(courseId, meta.archiveId)
     const url = data?.url
     if (!url) throw new Error('Missing download url')
-
-    const link = document.createElement('a')
-    link.href = url
-    link.target = '_blank'
-    link.rel = 'noopener noreferrer'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    // The link makes the browser save the file
+    startDownload(url)
   } catch (error) {
-    console.error('Download error:', error)
-    if (!isUnauthorizedError(error)) {
-      toast.add({
-        severity: 'error',
-        summary: '下載失敗',
-        detail: '無法下載檔案，請稍後再試',
-        life: 3000,
-      })
-    }
+    notifyError(toast, error, {
+      log: 'Download error:',
+      summary: '下載失敗',
+      detail: '無法下載檔案，請稍後再試',
+    })
   } finally {
     finish()
   }
@@ -794,7 +783,12 @@ const cancelReconnect = () => {
   }
 }
 
+// Bumped by closing (and so by every new attempt): a socket whose ticket arrives
+// after that is not used
+let taskSocketSeq = 0
+
 const closeTaskWebSocket = () => {
+  taskSocketSeq += 1
   cancelReconnect()
   if (!taskWebSocket) return
   try {
@@ -886,20 +880,58 @@ const handleTaskStatusData = (statusData, context = {}) => {
   return false
 }
 
-const startTaskWebSocketStream = (taskId, context = {}) => {
-  closeTaskWebSocket()
-
-  let finished = false
-  try {
-    taskWebSocket = aiExamService.openTaskStatusWebSocket(taskId)
-    if (!taskWebSocket) return false
-  } catch (e) {
-    console.error('Failed to create WebSocket:', e)
-    taskWebSocket = null
-    return false
+// Retries a lost connection a few times, then tells the user how to pick it up
+const retryTaskConnection = (taskId, context) => {
+  if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+    const delay = Math.min(1000 * 2 ** reconnectAttempts, 15000)
+    reconnectAttempts += 1
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      if (currentStep.value !== 'generating' || currentTaskId.value !== taskId) return
+      // A reconnect asks for a new ticket: each one opens a single socket
+      startTaskWebSocketStream(taskId, context)
+    }, delay)
+    return
   }
 
-  const socket = taskWebSocket
+  // Keep the saved task: it may still finish, and 重新連線 can pick it up later
+  taskStatus.value = ''
+  errorMessage.value = '與伺服器的連線中斷，生成可能仍在背景進行。請稍後按「重新連線」查看結果。'
+  currentStep.value = 'error'
+  toast.add({
+    severity: 'warn',
+    summary: '連線中斷',
+    detail: errorMessage.value,
+    life: 5000,
+  })
+}
+
+// Resolves to false only when no socket can be made at all
+const startTaskWebSocketStream = async (taskId, context = {}) => {
+  closeTaskWebSocket()
+  const attempt = taskSocketSeq
+
+  let finished = false
+  let socket
+  try {
+    // Asks for a ticket first unless the submit response brought one
+    socket = await aiExamService.openTaskStatusWebSocket(taskId)
+  } catch (e) {
+    console.error('Failed to open the task status socket:', e)
+    // Closed or restarted meanwhile, or logged out (the API client handles that)
+    if (attempt !== taskSocketSeq || isUnauthorizedError(e)) return true
+    if (currentStep.value === 'generating') retryTaskConnection(taskId, context)
+    return true
+  }
+  if (attempt !== taskSocketSeq) {
+    if (socket) {
+      socket.__manualClose = true
+      socket.close()
+    }
+    return true
+  }
+  if (!socket) return false
+  taskWebSocket = socket
 
   socket.onopen = () => {
     taskStatus.value = 'pending'
@@ -964,27 +996,7 @@ const startTaskWebSocketStream = (taskId, context = {}) => {
       return
     }
 
-    if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-      const delay = Math.min(1000 * 2 ** reconnectAttempts, 15000)
-      reconnectAttempts += 1
-      reconnectTimer = setTimeout(() => {
-        reconnectTimer = null
-        if (currentStep.value !== 'generating' || currentTaskId.value !== taskId) return
-        startTaskWebSocketStream(taskId, context)
-      }, delay)
-      return
-    }
-
-    // Keep the saved task: it may still finish, and 重新連線 can pick it up later
-    taskStatus.value = ''
-    errorMessage.value = '與伺服器的連線中斷，生成可能仍在背景進行。請稍後按「重新連線」查看結果。'
-    currentStep.value = 'error'
-    toast.add({
-      severity: 'warn',
-      summary: '連線中斷',
-      detail: errorMessage.value,
-      life: 5000,
-    })
+    retryTaskConnection(taskId, context)
   }
 
   socket.onerror = handleDisconnect
@@ -1101,7 +1113,7 @@ const resumeTask = async (taskId) => {
   currentStep.value = 'generating'
   taskStatus.value = ''
 
-  const started = startTaskWebSocketStream(taskId, {
+  const started = await startTaskWebSocketStream(taskId, {
     category: form.value.category || 'resumed',
     courseName: form.value.course_name || 'resumed',
     professor: form.value.professor || 'resumed',
@@ -1141,7 +1153,7 @@ const generateExam = async () => {
       professor: form.value.professor,
     })
 
-    const started = startTaskWebSocketStream(taskId, {
+    const started = await startTaskWebSocketStream(taskId, {
       category: form.value.category,
       courseName: form.value.course_name,
       professor: form.value.professor,
@@ -1227,8 +1239,37 @@ const copyContent = async () => {
   }
 }
 
+// The Markdown/KaTeX renderer is large, so it is only fetched once there is an exam to show
+const examMarkdown = shallowRef(null)
+let examMarkdownLoading = null
+const loadExamMarkdown = () => {
+  if (!examMarkdownLoading) {
+    examMarkdownLoading = import('../utils/examMarkdown')
+      .then((module) => {
+        examMarkdown.value = module
+        return module
+      })
+      .catch((error) => {
+        // Let a later call retry, e.g. after a network hiccup
+        examMarkdownLoading = null
+        throw error
+      })
+  }
+  return examMarkdownLoading
+}
+
+watch(
+  () => result.value?.generated_content,
+  (content) => {
+    if (content) loadExamMarkdown().catch((error) => console.error('Load renderer error:', error))
+  },
+  { immediate: true }
+)
+
 // Sanitized HTML of the exam; the AI writes Markdown with LaTeX math
-const renderedExam = computed(() => renderExamMarkdown(result.value?.generated_content))
+const renderedExam = computed(
+  () => examMarkdown.value?.renderExamMarkdown(result.value?.generated_content) ?? ''
+)
 
 const examTitle = () => {
   const parts = [form.value?.course_name, form.value?.professor].filter(Boolean)
@@ -1240,7 +1281,11 @@ const downloadResult = async () => {
   if (!result.value) return
 
   try {
-    await printExam({ title: examTitle(), html: renderedExam.value })
+    const { printExam, renderExamMarkdown } = await loadExamMarkdown()
+    await printExam({
+      title: examTitle(),
+      html: renderExamMarkdown(result.value.generated_content),
+    })
     trackEvent(EVENTS.DOWNLOAD_AI_EXAM, { format: 'pdf' })
   } catch (error) {
     console.error('Print exam error:', error)
@@ -1369,15 +1414,10 @@ const saveApiKey = async () => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Failed to save API key:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Failed to save API key:',
       summary: '設定失敗',
       detail: '請確認 API Key 是否正確',
-      life: 3000,
     })
   } finally {
     apiKeyLoading.value = false
@@ -1398,15 +1438,10 @@ const clearApiKey = async () => {
       life: 3000,
     })
   } catch (error) {
-    console.error('Failed to clear API key:', error)
-    if (isUnauthorizedError(error)) {
-      return
-    }
-    toast.add({
-      severity: 'error',
+    notifyError(toast, error, {
+      log: 'Failed to clear API key:',
       summary: '移除失敗',
       detail: 'API Key 移除失敗，請稍後再試',
-      life: 3000,
     })
   } finally {
     apiKeyLoading.value = false

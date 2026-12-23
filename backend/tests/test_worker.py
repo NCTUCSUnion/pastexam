@@ -151,6 +151,67 @@ async def test_generate_exam_content_success(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_generate_exam_content_closes_the_session_before_slow_calls(
+    monkeypatch,
+):
+    user = SimpleNamespace(gemini_api_key="API_KEY")
+    archive = SimpleNamespace(
+        id=1,
+        name="Midterm",
+        object_name="archives/1.pdf",
+        professor="Prof X",
+        academic_year=2024,
+        archive_type="final",
+    )
+    course = SimpleNamespace(name="Algorithms")
+
+    class TrackedSession(FakeSession):
+        open = False
+
+        async def __aenter__(self):
+            TrackedSession.open = True
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            TrackedSession.open = False
+            return False
+
+    fake_session = TrackedSession(
+        [_user_result(user), _archives_result([(archive, course)])]
+    )
+    monkeypatch.setattr(worker, "AsyncSession", lambda *_a, **_k: fake_session)
+    monkeypatch.setattr(
+        worker,
+        "load_default_prompt_template",
+        lambda: "{professor} {course_name} {archives_count} {archives_details}",
+    )
+
+    class CheckingStorage(FakeStorage):
+        def get_object(self, bucket_name, object_name):
+            # An open session here keeps a transaction idle for the whole job
+            assert not TrackedSession.open
+            return super().get_object(bucket_name, object_name)
+
+    monkeypatch.setattr(worker, "get_storage_client", lambda: CheckingStorage())
+
+    fake_client = FakeGenAIClient()
+    original_generate = fake_client.models.generate_content
+
+    def checking_generate(**kwargs):
+        assert not TrackedSession.open
+        return original_generate(**kwargs)
+
+    fake_client.models.generate_content = checking_generate
+    monkeypatch.setattr(worker.genai, "Client", lambda api_key: fake_client)
+
+    result = await worker.generate_exam_content(archive_ids=[1], user_id=7)
+
+    assert result["success"] is True
+    assert result["archives_used"][0]["course"] == "Algorithms"
+    assert result["archives_used"][0]["archive_type"] == "final"
+
+
+@pytest.mark.asyncio
 async def test_generate_exam_content_missing_user(monkeypatch):
     fake_session = FakeSession([_user_result(None)])
     monkeypatch.setattr(

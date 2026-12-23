@@ -4,6 +4,7 @@ import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import ClassVar
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,14 +16,25 @@ from starlette.websockets import WebSocketDisconnect
 from app.api.services.ai_exam import JobStatus
 from app.main import app
 from app.models.models import User, UserRoles
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_token, get_current_user
 from app.utils.crypto import ENCRYPTED_PREFIX, decrypt_secret
+from app.utils.redis import get_redis
+
+
+@pytest.fixture(autouse=True)
+def _request_token():
+    # Endpoints that hand out WebSocket tickets also read the access token
+    app.dependency_overrides[get_current_token] = lambda: "test-access-token"
+    yield
+    app.dependency_overrides.pop(get_current_token, None)
 
 
 class FakeRedis:
     def __init__(self):
         self.metadata: dict[bytes, bytes] = {}
         self.expirations: dict[bytes, int | None] = {}
+        # Remaining TTL to report instead of the full expiry it was set with
+        self.ttls: dict[bytes, int] = {}
         self.enqueue_calls: list[tuple[str, dict]] = []
         self.job_statuses: dict[str, JobStatus | None] = {}
         self.results: dict[str, dict] = {}
@@ -41,11 +53,18 @@ class FakeRedis:
             yield key
 
     async def get(self, key: str | bytes):
+        # Yield like a network round trip, so concurrent requests interleave
+        await asyncio.sleep(0)
         key_bytes = key if isinstance(key, bytes) else key.encode("utf-8")
         return self.metadata.get(key_bytes)
 
-    async def set(self, key: str | bytes, value, ex: int | None = None):
+    async def set(
+        self, key: str | bytes, value, ex: int | None = None, nx: bool = False
+    ):
+        await asyncio.sleep(0)
         key_bytes = key if isinstance(key, bytes) else key.encode("utf-8")
+        if nx and key_bytes in self.metadata:
+            return None
         if isinstance(value, str):
             value_bytes = value.encode("utf-8")
         elif isinstance(value, bytes):
@@ -56,8 +75,26 @@ class FakeRedis:
         self.expirations[key_bytes] = ex
         return True
 
-    async def enqueue_job(self, name: str, task_data: dict):
-        job_id = f"job-{len(self.enqueue_calls) + 1}"
+    async def ttl(self, key: str | bytes):
+        key_bytes = key if isinstance(key, bytes) else key.encode("utf-8")
+        if key_bytes not in self.metadata:
+            return -2
+        if key_bytes in self.ttls:
+            return self.ttls[key_bytes]
+        ex = self.expirations.get(key_bytes)
+        return -1 if ex is None else ex
+
+    async def eval(self, _script: str, _numkeys: int, key: str, expected: str):
+        # The only script in use: delete the key if it still holds `expected`
+        key_bytes = key.encode("utf-8")
+        if self.metadata.get(key_bytes) == expected.encode("utf-8"):
+            await self.delete(key_bytes)
+            return 1
+        return 0
+
+    async def enqueue_job(self, name: str, task_data: dict, _job_id: str | None = None):
+        await asyncio.sleep(0)
+        job_id = _job_id or f"job-{len(self.enqueue_calls) + 1}"
         self.enqueue_calls.append((name, task_data))
         self.job_statuses[job_id] = JobStatus.queued
         return SimpleNamespace(job_id=job_id)
@@ -66,6 +103,7 @@ class FakeRedis:
         key_bytes = key if isinstance(key, bytes) else key.encode("utf-8")
         self.metadata.pop(key_bytes, None)
         self.expirations.pop(key_bytes, None)
+        self.ttls.pop(key_bytes, None)
         return 1
 
     async def xadd(
@@ -188,6 +226,39 @@ async def test_submit_generate_task_requires_archive_ids(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        # The modal allows at most 3 archives
+        {"archive_ids": [1, 2, 3, 4]},
+        {"archive_ids": [1, 1]},
+        {"archive_ids": [1], "prompt": "x" * 10_001},
+        # Gemini accepts temperatures from 0 to 2
+        {"archive_ids": [1], "temperature": -0.1},
+        {"archive_ids": [1], "temperature": 2.1},
+    ],
+)
+async def test_submit_generate_task_rejects_out_of_range_requests(
+    client: AsyncClient,
+    make_user,
+    fake_redis: FakeRedis,
+    payload,
+):
+    user = await make_user()
+
+    async def fake_get_current_user():
+        return UserRoles(user_id=user.id, is_admin=False)
+
+    app.dependency_overrides[get_current_user] = fake_get_current_user
+    try:
+        response = await client.post("/ai-exam/generate", json=payload)
+        assert response.status_code == 422
+        assert fake_redis.enqueue_calls == []
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
 async def test_submit_generate_task_enqueues_job(
     client: AsyncClient,
     make_user,
@@ -211,7 +282,11 @@ async def test_submit_generate_task_enqueues_job(
         body = response.json()
         assert body["status"] == "pending"
         task_id = body["task_id"]
-        assert task_id == "job-1"
+        assert fake_redis.job_statuses == {task_id: JobStatus.queued}
+        # The status socket opens without asking for a ticket first
+        ticket = json.loads(await get_redis().get(f"ws_ticket:{body['ws_ticket']}"))
+        assert ticket["purpose"] == f"task:{task_id}"
+        assert ticket["uid"] == user.id
 
         assert fake_redis.enqueue_calls == [
             ("generate_ai_exam_task", {**payload, "user_id": user.id})
@@ -226,7 +301,7 @@ async def test_submit_generate_task_enqueues_job(
         assert fake_redis.expirations[metadata_key] == 86400
 
         active_key = f"ai_task_active:{user.id}".encode()
-        assert fake_redis.metadata[active_key] == b"job-1"
+        assert fake_redis.metadata[active_key] == task_id.encode()
         assert fake_redis.expirations[active_key] == 3600
     finally:
         app.dependency_overrides.pop(get_current_user, None)
@@ -282,8 +357,94 @@ async def test_submit_generate_task_allows_resubmit_after_previous_finished(
             json={"archive_ids": [1], "prompt": "Test"},
         )
         assert response.status_code == 200
-        assert response.json()["task_id"] == "job-1"
-        assert fake_redis.metadata[f"ai_task_active:{user.id}".encode()] == b"job-1"
+        task_id = response.json()["task_id"]
+        assert task_id != "job-old"
+        assert fake_redis.metadata[f"ai_task_active:{user.id}".encode()] == (
+            task_id.encode()
+        )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_submit_generate_task_allows_only_one_of_concurrent_requests(
+    client: AsyncClient,
+    make_user,
+    fake_redis: FakeRedis,
+):
+    user = await make_user()
+
+    async def fake_get_current_user():
+        return UserRoles(user_id=user.id, is_admin=False)
+
+    app.dependency_overrides[get_current_user] = fake_get_current_user
+    try:
+        responses = await asyncio.gather(
+            *(
+                client.post("/ai-exam/generate", json={"archive_ids": [1]})
+                for _ in range(2)
+            )
+        )
+        assert sorted(r.status_code for r in responses) == [200, 409]
+        assert len(fake_redis.enqueue_calls) == 1
+        accepted = next(r for r in responses if r.status_code == 200)
+        rejected = next(r for r in responses if r.status_code == 409)
+        # The rejected request is pointed at the task that won
+        assert rejected.headers["X-Active-Task-Id"] == accepted.json()["task_id"]
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_submit_generate_task_replaces_a_slot_whose_task_vanished(
+    client: AsyncClient,
+    make_user,
+    fake_redis: FakeRedis,
+):
+    user = await make_user()
+    active_key = f"ai_task_active:{user.id}"
+    await fake_redis.set(active_key, "job-gone", ex=3600)
+    # Claimed long ago and never found in ARQ (e.g. its result expired)
+    fake_redis.ttls[active_key.encode()] = 60
+
+    async def fake_get_current_user():
+        return UserRoles(user_id=user.id, is_admin=False)
+
+    app.dependency_overrides[get_current_user] = fake_get_current_user
+    try:
+        response = await client.post("/ai-exam/generate", json={"archive_ids": [1]})
+        assert response.status_code == 200
+        assert fake_redis.metadata[active_key.encode()] == (
+            response.json()["task_id"].encode()
+        )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_submit_generate_task_frees_the_slot_when_enqueue_fails(
+    client: AsyncClient,
+    make_user,
+    fake_redis: FakeRedis,
+    monkeypatch,
+):
+    user = await make_user()
+
+    async def failing_enqueue(*_args, **_kwargs):
+        raise RuntimeError("redis down: secret-host:6379")
+
+    monkeypatch.setattr(fake_redis, "enqueue_job", failing_enqueue)
+
+    async def fake_get_current_user():
+        return UserRoles(user_id=user.id, is_admin=False)
+
+    app.dependency_overrides[get_current_user] = fake_get_current_user
+    try:
+        response = await client.post("/ai-exam/generate", json={"archive_ids": [1]})
+        assert response.status_code == 500
+        # Internal error text is logged, not sent to the client
+        assert "secret-host" not in response.json()["detail"]
+        assert f"ai_task_active:{user.id}".encode() not in fake_redis.metadata
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 
@@ -297,8 +458,8 @@ async def test_get_task_status_returns_result(
 ):
     user = await make_user()
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     task_id = "task-123"
     created_at = datetime.now(UTC).isoformat()
@@ -319,7 +480,7 @@ async def test_get_task_status_returns_result(
 
     try:
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -359,12 +520,12 @@ async def test_get_task_status_reports_not_found_when_job_missing(
     )
     fake_redis.job_statuses[task_id] = None
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     try:
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -385,11 +546,11 @@ async def test_task_status_stream_emits_in_progress_transition(
 ):
     user = await make_user()
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     monkeypatch.setattr(
-        "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
     )
 
     task_id = "job-transition"
@@ -449,12 +610,12 @@ async def test_get_task_status_handles_result_error(
     fake_redis.job_statuses[task_id] = JobStatus.complete
     fake_redis.results[task_id] = None
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
     try:
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -555,6 +716,38 @@ async def test_delete_task_success(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "job_status", [JobStatus.queued, JobStatus.deferred, JobStatus.in_progress]
+)
+async def test_delete_task_refuses_a_running_task(
+    client: AsyncClient,
+    make_user,
+    fake_redis: FakeRedis,
+    job_status,
+):
+    user = await make_user()
+    task_id = "job-running"
+    await fake_redis.set(f"task_metadata:{task_id}", json.dumps({"user_id": user.id}))
+    await fake_redis.set(f"ai_task_active:{user.id}", task_id)
+    fake_redis.job_statuses[task_id] = job_status
+
+    async def fake_get_current_user():
+        return UserRoles(user_id=user.id, is_admin=False)
+
+    app.dependency_overrides[get_current_user] = fake_get_current_user
+    try:
+        response = await client.delete(f"/ai-exam/task/{task_id}")
+        assert response.status_code == 409
+        # The slot still blocks a second task while this one runs
+        assert fake_redis.metadata[f"ai_task_active:{user.id}".encode()] == (
+            task_id.encode()
+        )
+        assert f"task_metadata:{task_id}".encode() in fake_redis.metadata
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
 async def test_delete_task_forbidden(
     client: AsyncClient,
     make_user,
@@ -607,11 +800,11 @@ async def test_get_task_status_not_found(
 
     try:
 
-        async def fake_ws_payload(websocket):
-            return {"uid": user.id, "exp": 4102444800}
+        async def fake_ws_payload(websocket, purpose):
+            return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -640,11 +833,11 @@ async def test_get_task_status_forbidden(
 
     try:
 
-        async def fake_ws_payload(websocket):
-            return {"uid": user.id, "exp": 4102444800}
+        async def fake_ws_payload(websocket, purpose):
+            return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         with (
             TestClient(app) as ws_client,
@@ -670,11 +863,11 @@ async def test_get_task_status_handles_exception(
 
     try:
 
-        async def fake_ws_payload(websocket):
-            return {"uid": user.id, "exp": 4102444800}
+        async def fake_ws_payload(websocket, purpose):
+            return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
         monkeypatch.setattr(
-            "app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload
+            "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
         )
         monkeypatch.setattr("app.worker.get_redis_pool", raise_error)
         with (
@@ -787,7 +980,8 @@ async def test_update_api_key_invalid_key(
             json={"gemini_api_key": "bad-key"},
         )
         assert response.status_code == 400
-        assert "Invalid API Key" in response.json()["detail"]
+        # Google's error text is logged, not passed on
+        assert response.json()["detail"] == "Invalid API Key"
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 
@@ -833,6 +1027,7 @@ async def test_update_api_key_handles_other_errors(
             json={"gemini_api_key": "123"},
         )
         assert response.status_code == 500
+        assert "db down" not in response.json()["detail"]
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 
@@ -854,10 +1049,12 @@ async def test_task_status_reports_why_a_finished_job_failed(
         429, {"error": {"message": "Resource exhausted"}}
     )
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
-    monkeypatch.setattr("app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload)
+    monkeypatch.setattr(
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
+    )
     with (
         TestClient(app) as ws_client,
         ws_client.websocket_connect(f"/ai-exam/ws/task/{task_id}") as ws,
@@ -883,10 +1080,12 @@ async def test_task_status_passes_on_the_failed_event_error(
         {"status": "failed", "error": "api_key_invalid"},
     )
 
-    async def fake_ws_payload(websocket):
-        return {"uid": user.id, "exp": 4102444800}
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
 
-    monkeypatch.setattr("app.api.services.ai_exam.get_ws_token_payload", fake_ws_payload)
+    monkeypatch.setattr(
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
+    )
     with (
         TestClient(app) as ws_client,
         ws_client.websocket_connect(f"/ai-exam/ws/task/{task_id}") as ws,
@@ -895,3 +1094,102 @@ async def test_task_status_passes_on_the_failed_event_error(
         final = ws.receive_json() if first["status"] != "failed" else first
     assert final["status"] == "failed"
     assert final["error"] == "api_key_invalid"
+
+
+async def _run_task_socket(task_id: str, receive_messages: list[dict]):
+    """Drive the task-status WebSocket at the ASGI level; returns what was sent."""
+    sent: list[dict] = []
+    incoming: asyncio.Queue = asyncio.Queue()
+    for message in receive_messages:
+        incoming.put_nowait(message)
+
+    async def receive():
+        return await incoming.get()
+
+    async def send(message):
+        sent.append(message)
+        if message["type"] == "websocket.send":
+            # The client leaves as soon as it has the first status
+            incoming.put_nowait({"type": "websocket.disconnect", "code": 1001})
+
+    scope = {
+        "type": "websocket",
+        "asgi": {"version": "3.0"},
+        "scheme": "ws",
+        "path": f"/ai-exam/ws/task/{task_id}",
+        "raw_path": f"/ai-exam/ws/task/{task_id}".encode(),
+        "query_string": b"",
+        "headers": [],
+        "client": ("testclient", 50000),
+        "server": ("testserver", 80),
+        "subprotocols": [],
+        "state": {},
+    }
+    await asyncio.wait_for(app(scope, receive, send), timeout=3)
+    return sent
+
+
+@pytest.mark.asyncio
+async def test_task_status_stream_stops_when_the_client_leaves(
+    make_user, fake_redis: FakeRedis, monkeypatch
+):
+    user = await make_user()
+    task_id = "job-abandoned"
+    await fake_redis.set(
+        f"task_metadata:{task_id}",
+        json.dumps({"user_id": user.id, "created_at": datetime.now(UTC).isoformat()}),
+    )
+    # Stays queued: without noticing the disconnect the stream would wait forever
+    fake_redis.job_statuses[task_id] = JobStatus.queued
+
+    async def fake_ws_payload(websocket, purpose):
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
+
+    monkeypatch.setattr(
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
+    )
+    monkeypatch.setattr(
+        "app.utils.auth_ws.is_token_blacklisted", AsyncMock(return_value=False)
+    )
+    sent = await _run_task_socket(task_id, [{"type": "websocket.connect"}])
+    # Release the fake's blocked stream read
+    fake_redis.stream_events[f"ai_exam:task_events:{task_id}"].set()
+
+    types = [message["type"] for message in sent]
+    assert types[:2] == ["websocket.accept", "websocket.send"]
+    # Nothing is sent to (or closed on) a socket the client already closed
+    assert "websocket.close" not in types
+
+
+@pytest.mark.asyncio
+async def test_task_ws_refuses_suspended_users(
+    make_user, session_maker, fake_redis: FakeRedis, monkeypatch
+):
+    user = await make_user()
+    await fake_redis.set(
+        "task_metadata:job-own", json.dumps({"user_id": user.id})
+    )
+    async with session_maker() as session:
+        stored = await session.get(User, user.id)
+        stored.deleted_at = datetime.now(UTC)
+        await session.commit()
+
+    purposes = []
+
+    async def fake_ws_payload(websocket, purpose):
+        # A ticket issued just before the suspension, token still unexpired
+        purposes.append(purpose)
+        return {"uid": user.id, "exp": 4102444800, "token": "tok"}
+
+    monkeypatch.setattr(
+        "app.api.services.ai_exam.get_ws_ticket_payload", fake_ws_payload
+    )
+    with (
+        TestClient(app) as ws_client,
+        pytest.raises(WebSocketDisconnect) as exc,
+        ws_client.websocket_connect("/ai-exam/ws/task/job-own") as ws,
+    ):
+        ws.receive_json()
+    assert exc.value.code == 4401
+    # The socket only accepts tickets issued for this task
+    assert purposes == ["task:job-own"]

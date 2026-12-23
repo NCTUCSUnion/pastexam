@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { setIssueContextProvider } from '@/utils/issueContext.js'
 import { nextTick } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Navbar from '@/components/Navbar.vue'
@@ -14,19 +15,22 @@ const getCurrentUserMock = vi.hoisted(() => vi.fn())
 const isAuthenticatedMock = vi.hoisted(() => vi.fn())
 const toastAddMock = vi.hoisted(() => vi.fn())
 const courseServiceListMock = vi.hoisted(() => vi.fn())
+const courseServiceClearCacheMock = vi.hoisted(() => vi.fn())
+const userServiceForgetMeMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 const notificationStoreMock = vi.hoisted(() => ({
   state: {
     modalVisible: false,
     centerVisible: false,
-    all: [],
     active: [],
     initialized: false,
-    loadingAll: false,
+    loadingActive: false,
+    loadedActive: false,
   },
-  errors: { active: null, all: null },
+  errors: { active: null },
   initNotifications: vi.fn(),
-  refreshAll: vi.fn(),
+  refreshActive: vi.fn(),
+  resetNotifications: vi.fn(),
   openCenter: vi.fn(),
   markNotificationAsSeen: vi.fn(),
   dismissNotification: vi.fn(),
@@ -45,10 +49,15 @@ vi.mock('@/api', () => ({
   },
   courseService: {
     listCourses: courseServiceListMock,
+    clearCache: courseServiceClearCacheMock,
+  },
+  userService: {
+    forgetMe: userServiceForgetMeMock,
   },
 }))
 
-vi.mock('@/utils/auth.js', () => ({
+vi.mock('@/utils/auth.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   getCurrentUser: getCurrentUserMock,
   isAuthenticated: isAuthenticatedMock,
   setToken: setTokenMock,
@@ -135,10 +144,11 @@ describe('Navbar methods', () => {
     toastAddMock.mockReset()
     notificationStoreMock.state.modalVisible = false
     notificationStoreMock.state.centerVisible = false
-    notificationStoreMock.state.all = []
     notificationStoreMock.state.active = []
     notificationStoreMock.state.initialized = false
-    notificationStoreMock.state.loadingAll = false
+    notificationStoreMock.state.loadingActive = false
+    notificationStoreMock.state.loadedActive = false
+    notificationStoreMock.resetNotifications.mockReset()
     notificationStoreMock.initNotifications.mockReset()
     notificationStoreMock.openCenter.mockReset()
     notificationStoreMock.markNotificationAsSeen.mockReset()
@@ -249,17 +259,19 @@ describe('Navbar methods', () => {
       userData: { name: 'Alice' },
     }
     sessionStorage.setItem('auth-token', 'abc')
+    localStorage.setItem('auth-token', 'legacy')
     localStorage.setItem('selected-subject', 'xyz')
 
     await Navbar.methods.handleLogout.call(ctx)
     expect(logoutMock).toHaveBeenCalled()
     expect(trackEventMock).toHaveBeenCalledWith('logout', { success: true })
     expect(sessionStorage.getItem('auth-token')).toBeNull()
+    expect(localStorage.getItem('auth-token')).toBeNull()
     expect(localStorage.getItem('selected-subject')).toBeNull()
     expect(routerPush).toHaveBeenCalledWith('/')
   })
 
-  it('tracks logout failure when API errors', async () => {
+  it('stays logged in, to try again, when logging out fails', async () => {
     const routerPush = vi.fn()
     const ctx = {
       toast: { add: toastAddMock },
@@ -269,11 +281,24 @@ describe('Navbar methods', () => {
       userData: { name: 'Alice' },
     }
 
+    sessionStorage.setItem('auth-token', 'abc')
     logoutMock.mockRejectedValueOnce(new Error('fail'))
 
     await Navbar.methods.handleLogout.call(ctx)
 
     expect(trackEventMock).toHaveBeenCalledWith('logout', { success: false })
+    expect(toastAddMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: 'error',
+        detail: '登出未完成，請檢查網路後再試一次',
+      })
+    )
+    expect(routerPush).not.toHaveBeenCalled()
+    expect(ctx.isAuthenticated).toBe(true)
+    expect(sessionStorage.getItem('auth-token')).toBe('abc')
+
+    // The second click gets through
+    await Navbar.methods.handleLogout.call(ctx)
     expect(routerPush).toHaveBeenCalledWith('/')
     expect(sessionStorage.getItem('auth-token')).toBeNull()
   })
@@ -350,18 +375,6 @@ describe('Navbar methods', () => {
     expect(hideSpy).toHaveBeenCalled()
   })
 
-  it('follows the window width instead of the width at first render', () => {
-    expect(Navbar.computed.isDesktopView.call({ viewportWidth: 1280 })).toBe(true)
-    expect(Navbar.computed.isDesktopView.call({ viewportWidth: 744 })).toBe(false)
-
-    const ctx = { viewportWidth: 1280 }
-    const originalWidth = window.innerWidth
-    Object.defineProperty(window, 'innerWidth', { value: 700, configurable: true })
-    Navbar.methods.updateViewportWidth.call(ctx)
-    expect(ctx.viewportWidth).toBe(700)
-    Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true })
-  })
-
   it('checks authentication and updates user data', () => {
     isAuthenticatedMock.mockReturnValue(true)
     getCurrentUserMock.mockReturnValue({ name: 'Alice' })
@@ -416,9 +429,17 @@ describe('Navbar methods', () => {
     Navbar.methods.handleNavigateAdmin.call(ctx)
     expect(routerPush).toHaveBeenCalledWith('/admin')
 
+    // The page context is taken when the dialog opens and used for the report
+    const unregister = setIssueContextProvider(() => ({ page: 'archive', course: { id: 7 } }))
     Navbar.methods.openIssueReportDialog.call(ctx)
+    unregister()
     expect(trackEventMock).toHaveBeenCalledWith('open-issue-report')
     expect(ctx.issueReportVisible).toBe(true)
+    expect(ctx.issueArchiveContext).toEqual({ page: 'archive', course: { id: 7 } })
+    expect(Navbar.methods.getIssuePageContext.call(ctx).archiveContext).toEqual({
+      page: 'archive',
+      course: { id: 7 },
+    })
 
     Navbar.methods.closeIssueReportDialog.call(ctx)
     expect(ctx.issueReportVisible).toBe(false)
@@ -454,6 +475,22 @@ describe('Navbar methods', () => {
     getLoginProvidersMock.mockRejectedValueOnce(new Error('offline'))
     await Navbar.methods.loadLoginProviders.call(ctx)
     expect(ctx.googleLoginEnabled).toBe(false)
+  })
+
+  it('asks for the login providers only when the login dialog first opens', () => {
+    const ctx = {
+      loginDialogMounted: false,
+      loginProvidersRequested: false,
+      loadLoginProviders: vi.fn(),
+    }
+    Navbar.watch.loginVisible.handler.call(ctx, false)
+    expect(ctx.loadLoginProviders).not.toHaveBeenCalled()
+    expect(ctx.loginDialogMounted).toBe(false)
+
+    Navbar.watch.loginVisible.handler.call(ctx, true)
+    Navbar.watch.loginVisible.handler.call(ctx, true)
+    expect(ctx.loginDialogMounted).toBe(true)
+    expect(ctx.loadLoginProviders).toHaveBeenCalledTimes(1)
   })
 
   it('handles OAuth login shortcut', () => {
@@ -501,16 +538,19 @@ describe('Navbar methods', () => {
     await Navbar.methods.openAIExamDialog.call(unauthorizedCtx)
     expect(toastAddMock).not.toHaveBeenCalled()
 
-    const cachedCtx = {
+    // The service keeps the list per login, so the dialog asks it every time it opens
+    const reopenCtx = {
       aiExamDialogVisible: false,
       coursesList: { freshman: [{ id: 1, name: 'Calc' }] },
       toast: { add: toastAddMock },
     }
     toastAddMock.mockClear()
     courseServiceListMock.mockClear()
-    await Navbar.methods.openAIExamDialog.call(cachedCtx)
-    expect(courseServiceListMock).not.toHaveBeenCalled()
-    expect(cachedCtx.aiExamDialogVisible).toBe(true)
+    courseServiceListMock.mockResolvedValueOnce({ data: { freshman: [{ id: 2, name: 'New' }] } })
+    await Navbar.methods.openAIExamDialog.call(reopenCtx)
+    expect(courseServiceListMock).toHaveBeenCalledTimes(1)
+    expect(reopenCtx.coursesList).toEqual({ freshman: [{ id: 2, name: 'New' }] })
+    expect(reopenCtx.aiExamDialogVisible).toBe(true)
   })
 
   it('formats issue body with system information', () => {
@@ -589,22 +629,6 @@ describe('Navbar methods', () => {
   })
 
   it('collects system info and formats timestamps', () => {
-    sessionStorage.setItem(
-      'pastexam-issue-context',
-      JSON.stringify({
-        page: 'archive',
-        course: { id: 101, name: '資料結構' },
-        filters: {
-          year: '2024',
-          professor: null,
-          type: null,
-          hasAnswers: false,
-          searchQuery: null,
-        },
-        preview: { open: false, archiveId: null },
-      })
-    )
-
     const info = Navbar.methods.getSystemInfo.call({})
     expect(info).toMatchObject({
       userAgent: navigator.userAgent,
@@ -719,21 +743,17 @@ describe('Navbar methods', () => {
       initializeNotifications: initSpy,
     }
 
-    notificationStoreMock.state.modalVisible = true
-    notificationStoreMock.state.centerVisible = true
-    notificationStoreMock.state.active = [1]
-    notificationStoreMock.state.all = [1, 2]
-    notificationStoreMock.state.initialized = true
-
+    courseServiceClearCacheMock.mockClear()
+    userServiceForgetMeMock.mockClear()
     await Navbar.watch.isAuthenticated.call(ctx, true)
     expect(initSpy).toHaveBeenCalled()
+    expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(1)
+    expect(notificationStoreMock.resetNotifications).not.toHaveBeenCalled()
 
     await Navbar.watch.isAuthenticated.call(ctx, false)
-    expect(notificationStoreMock.state.modalVisible).toBe(false)
-    expect(notificationStoreMock.state.centerVisible).toBe(false)
-    expect(notificationStoreMock.state.active).toEqual([])
-    expect(notificationStoreMock.state.all).toEqual([])
-    expect(notificationStoreMock.state.initialized).toBe(false)
+    expect(notificationStoreMock.resetNotifications).toHaveBeenCalledTimes(1)
+    expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(2)
+    expect(userServiceForgetMeMock).toHaveBeenCalledTimes(2)
   })
 
   it('renders template states for authentication transitions', async () => {
@@ -741,11 +761,6 @@ describe('Navbar methods', () => {
     const baseData = Navbar.data ? Navbar.data.call({}) : {}
     const globalConfig = {
       stubs: {
-        Menubar: {
-          name: 'MenubarStub',
-          template:
-            '<div class="menubar"><slot name="start"></slot><slot></slot><slot name="end"></slot></div>',
-        },
         Button: {
           name: 'ButtonStub',
           props: ['icon', 'label', 'ariaLabel'],
@@ -793,6 +808,8 @@ describe('Navbar methods', () => {
 
     expect(unauthWrapper.find('[data-icon="pi pi-sign-in"]').exists()).toBe(true)
     expect(unauthWrapper.find('[data-icon="pi pi-sign-out"]').exists()).toBe(false)
+    // Nothing asks for the providers until the login dialog is opened
+    expect(getLoginProvidersMock).not.toHaveBeenCalled()
     expect(unauthWrapper.findComponent({ name: 'NotificationCenterModal' }).exists()).toBe(false)
 
     unauthWrapper.unmount()
@@ -818,6 +835,13 @@ describe('Navbar methods', () => {
     // Lazily loaded modals are stubbed by shallowMount, so match them by name
     expect(authWrapper.findComponent({ name: 'NotificationModal' }).exists()).toBe(true)
     expect(authWrapper.findComponent({ name: 'NotificationCenterModal' }).exists()).toBe(true)
+
+    // Icon-only buttons have names and the title can be reached with the keyboard
+    expect(authWrapper.find('[data-testid="切換課程列表"]').exists()).toBe(true)
+    expect(authWrapper.find('[data-testid$="色主題"]').exists()).toBe(true)
+    const title = authWrapper.find('button.clickable-title')
+    expect(title.attributes('type')).toBe('button')
+    expect(title.text()).toContain('交大資工考古題系統')
 
     const menuProps = authWrapper.getComponent({ name: 'MenuStub' }).props('model')
     expect(Array.isArray(menuProps)).toBe(true)

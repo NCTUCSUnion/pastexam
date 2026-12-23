@@ -19,6 +19,9 @@ class FakeRedis:
     async def get(self, key: str):
         return self.store.get(key)
 
+    async def exists(self, *keys: str):
+        return sum(key in self.store for key in keys)
+
 
 @pytest.mark.asyncio
 async def test_password_hash_roundtrip():
@@ -146,6 +149,48 @@ async def test_authenticate_user_validates_credentials(session_maker):
         assert missing is None
         await session.delete(found)
         await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "user_fields",
+    [
+        None,
+        {"is_local": False, "password_hash": None},
+        {"is_local": True, "password_hash": None},
+    ],
+    ids=["unknown", "oauth-user", "no-password"],
+)
+async def test_authenticate_user_checks_a_hash_for_every_login(
+    session_maker, monkeypatch, user_fields
+):
+    """A failed login takes as long whether or not the name exists, so response
+    times do not reveal which local accounts exist."""
+    suffix = uuid.uuid4().hex[:8]
+    name = f"timing-user-{suffix}"
+    created = None
+    if user_fields is not None:
+        async with session_maker() as session:
+            created = User(name=name, email=f"{name}@example.com", **user_fields)
+            session.add(created)
+            await session.commit()
+
+    checked = []
+
+    def recording_verify(password, hashed):
+        checked.append(hashed)
+        return True
+
+    monkeypatch.setattr(auth_utils, "verify_password", recording_verify)
+
+    async with session_maker() as session:
+        assert await auth_utils.authenticate_user(name, "whatever", session) is None
+        if created is not None:
+            await session.delete(await session.get(User, created.id))
+            await session.commit()
+
+    # One bcrypt check against a dummy hash, even though it can never succeed
+    assert len(checked) == 1
 
 
 @pytest.mark.asyncio
@@ -284,3 +329,16 @@ async def test_get_current_user_rejects_invalid_tokens(
         with pytest.raises(HTTPException) as exc:
             await auth_utils.get_current_user(token=credentials, db=session)
     assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_require_admin_lets_only_admins_through():
+    from app.models.models import UserRoles
+
+    admin = UserRoles(user_id=1, is_admin=True)
+    assert await auth_utils.require_admin(admin) is admin
+
+    with pytest.raises(HTTPException) as exc:
+        await auth_utils.require_admin(UserRoles(user_id=2, is_admin=False))
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "Admin access required"

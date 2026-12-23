@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import HomeView from '@/views/Home.vue'
+import { highlightCode } from '@/utils/highlight'
 
 const memeResponse = vi.hoisted(() => ({
   content: "console.log('Hello Vitest!')",
@@ -66,6 +67,44 @@ describe('HomeView', () => {
     expect(statCards.length).toBe(6)
     expect(statCards[0].text()).toContain('總用戶數')
     expect(statCards[0].text()).toContain(String(statisticsPayload.totalUsers))
+  })
+
+  it('highlights once and types the highlighted code out', async () => {
+    highlightCode.mockImplementationOnce(
+      () => '<span class="hljs-built_in">console</span>.<span class="hljs-title">log</span>(1)'
+    )
+    memeServiceMock.getRandomMeme.mockResolvedValueOnce({
+      data: { content: 'console.log(1)', language: 'javascript' },
+    })
+
+    const wrapper = mount(HomeView)
+    await flushPromises()
+    await vi.dynamicImportSettled()
+    await flushPromises()
+
+    const code = wrapper.get('code').element
+    vi.advanceTimersByTime(30 * 9)
+    expect(code.textContent).toBe('console.l')
+    expect(code.querySelector('.hljs-built_in').textContent).toBe('console')
+
+    vi.runAllTimers()
+    expect(code.innerHTML).toBe(
+      '<span class="hljs-built_in">console</span>.<span class="hljs-title">log</span>(1)'
+    )
+    expect(highlightCode).toHaveBeenCalledTimes(1)
+    expect(highlightCode).toHaveBeenCalledWith('console.log(1)', 'javascript')
+  })
+
+  it('requests the meme and the statistics at the same time', async () => {
+    let resolveMeme
+    memeServiceMock.getRandomMeme.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveMeme = resolve))
+    )
+    mount(HomeView)
+    await flushPromises()
+    expect(statisticsServiceMock.getSystemStatistics).toHaveBeenCalled()
+    resolveMeme({ data: memeResponse })
+    await flushPromises()
   })
 
   it('falls back to default meme when API returns invalid payload', async () => {
