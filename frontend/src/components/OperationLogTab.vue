@@ -438,10 +438,6 @@ const showOnlyUser = (record) =>
   grid-column: 4 / -1;
 }
 
-.relative {
-  position: relative;
-}
-
 .search-icon {
   position: absolute;
   left: 1rem;

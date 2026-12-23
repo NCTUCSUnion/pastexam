@@ -45,7 +45,7 @@
           <div class="text-sm font-semibold">{{ msg.user_name }}</div>
           <div class="flex align-items-center gap-2">
             <div class="text-xs" style="color: var(--text-secondary)">
-              {{ formatTime(msg.created_at) }}
+              {{ formatRelativeTime(msg.created_at) }}
             </div>
             <Button
               v-if="canDelete(msg)"
@@ -276,10 +276,6 @@ function normalizeId(raw) {
   return Number.isFinite(n) ? n : null
 }
 
-function formatTime(val) {
-  return formatRelativeTime(val)
-}
-
 function scrollToBottom() {
   const el = messagesRef.value
   if (!el) return
@@ -360,10 +356,6 @@ async function connect({ renew = false } = {}) {
       ws.__manualClose = true
       ws.close()
     }
-    return
-  }
-  if (!ws) {
-    loading.value = false
     return
   }
   socket = ws

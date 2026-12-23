@@ -240,14 +240,11 @@ describe('PdfPreviewModal', () => {
     expect(pdfTasks[4].destroy).toHaveBeenCalled()
   })
 
-  it('can disable discussion panel explicitly', async () => {
+  it('has no discussion for a file that is not in the system', async () => {
     const wrapper = mount(PdfPreviewModal, {
       props: {
         visible: true,
         previewUrl: '',
-        courseId: 1,
-        archiveId: 2,
-        showDiscussion: false,
       },
       global: {
         stubs: {
@@ -296,14 +293,13 @@ describe('PdfPreviewModal', () => {
     wrapper.unmount()
   })
 
-  it('renders discussion panel when enabled and ids present', async () => {
+  it('renders the discussion panel of an exam', async () => {
     const wrapper = mount(PdfPreviewModal, {
       props: {
         visible: true,
         previewUrl: '',
         courseId: 1,
         archiveId: 2,
-        showDiscussion: true,
       },
       global: {
         stubs: {

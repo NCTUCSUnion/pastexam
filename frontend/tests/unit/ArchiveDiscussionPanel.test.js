@@ -23,7 +23,6 @@ vi.mock('@/api', () => ({
     deleteArchiveMessage: vi.fn(),
   },
   userService: {
-    getMe: vi.fn(() => Promise.resolve({ data: { id: 1, nickname: '', name: 'me' } })),
     updateMyNickname: vi.fn(),
   },
 }))
@@ -38,7 +37,7 @@ vi.mock('@/utils/analytics', () => ({
 }))
 
 import ArchiveDiscussionPanel from '@/components/ArchiveDiscussionPanel.vue'
-import { discussionService, userService } from '@/api'
+import { discussionService } from '@/api'
 
 const ButtonStub = {
   props: ['label'],
@@ -235,7 +234,6 @@ describe('ArchiveDiscussionPanel', () => {
     // A message of this user shows the nickname from the history frame
     await receive(ws, { type: 'message', message: { ...message(5, 1), user_name: 'other' } })
     expect(wrapper.text()).toContain('Nick')
-    expect(userService.getMe).not.toHaveBeenCalled()
   })
 
   it('retries when the ticket cannot be fetched', async () => {
