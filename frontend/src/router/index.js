@@ -30,6 +30,16 @@ const routes = [
     meta: { requiresGuest: true },
   },
   {
+    path: '/terms',
+    name: 'TermsOfService',
+    component: () => import(/* webpackChunkName: "terms" */ '../views/TermsOfService.vue'),
+  },
+  {
+    path: '/privacy',
+    name: 'PrivacyPolicy',
+    component: () => import(/* webpackChunkName: "privacy" */ '../views/PrivacyPolicy.vue'),
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'NotFound',
     component: () => import(/* webpackChunkName: "not-found" */ '../views/NotFound.vue'),
