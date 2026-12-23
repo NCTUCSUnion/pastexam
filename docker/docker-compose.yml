@@ -128,6 +128,9 @@ services:
     # after a crash, so every write also goes to an append-only file. Started with
     # --appendonly yes, Redis ignores an existing dump.rdb and comes up empty; a volume
     # that only has a dump therefore first gets it as the base of its append-only file.
+    # A release from before this only updates dump.rdb: after going back to one with a
+    # git revert, delete appendonlydir before deploying this again, or old data returns.
+    # rollback.sh keeps this file, so it needs nothing.
     command:
       - sh
       - -c
