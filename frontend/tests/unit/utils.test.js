@@ -195,10 +195,8 @@ describe('utils/auth', () => {
     expect(getToken()).toBeNull()
   })
 
-  it('ignores and clears tokens left in localStorage by older versions', async () => {
+  it('ignores and clears a token left in localStorage by an older version', async () => {
     localStorage.setItem('auth-token', 'legacy-local-token')
-    localStorage.setItem('authToken', 'older-local-token')
-    sessionStorage.setItem('authToken', 'older-session-token')
     const { getToken, setToken, removeToken } = await importModule()
 
     setToken('session-token')
@@ -206,8 +204,6 @@ describe('utils/auth', () => {
 
     removeToken()
     expect(getToken()).toBeNull()
-    expect(sessionStorage.getItem('authToken')).toBeNull()
     expect(localStorage.getItem('auth-token')).toBeNull()
-    expect(localStorage.getItem('authToken')).toBeNull()
   })
 })

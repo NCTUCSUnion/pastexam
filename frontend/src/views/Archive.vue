@@ -2090,8 +2090,4 @@ const mobileMenuItems = computed(() => {
 .sidebar :deep(.p-panelmenu .p-panelmenu-content) {
   overflow: hidden;
 }
-
-.admin-section {
-  flex-shrink: 0;
-}
 </style>
