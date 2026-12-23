@@ -178,12 +178,12 @@
 <script setup>
 import { useBreakpoint } from '../utils/useBreakpoint'
 import { ARCHIVE_TYPES } from '../constants/archive'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { GlobalWorkerOptions } from 'pdfjs-dist'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 // No '@tato30/vue-pdf/style.css': it only styles the text and annotation layers,
 // which are turned off here, so pages render the same without its 130 kB
-import { VuePDF, usePDF } from '@tato30/vue-pdf/minimal'
+import { VuePDF } from '@tato30/vue-pdf/minimal'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
 import { getBooleanPreference } from '../utils/usePreferences'
@@ -306,7 +306,6 @@ const metaTextItems = computed(() => {
 const downloading = ref(false)
 const pdfLoading = ref(false)
 const pdfError = ref(false)
-let activeLoadId = 0
 const renderPdf = ref(false)
 let resizeObserver = null
 let resizeDebounceTimer = null
@@ -315,15 +314,38 @@ const pdfContainerRef = ref(null)
 const resizeKey = ref(0)
 
 const currentPdf = computed(() => props.previewUrl || '')
-const { pdf, pages } = usePDF(currentPdf, {
-  onError: handlePdfError,
-})
+// The loaded document of `currentPdf` and its number of pages, null and 0 until then.
+// Loaded here instead of with usePDF, which keeps the previous document until the next
+// one arrives: 下載 would then save that one, and a slow one could replace a newer one.
+const pdf = shallowRef(null)
+const pages = ref(0)
 
 watch(
   currentPdf,
-  (val) => {
+  (url, _previous, onCleanup) => {
+    pdf.value = null
+    pages.value = 0
     pdfError.value = false
-    pdfLoading.value = !!val
+    pdfLoading.value = !!url
+    if (!url) return
+
+    let current = true
+    const task = getDocument({ url })
+    onCleanup(() => {
+      current = false
+      task.destroy()
+    })
+    task.promise.then(
+      (document) => {
+        if (!current) return
+        pages.value = document.numPages
+        pdf.value = task
+        pdfLoading.value = false
+      },
+      (error) => {
+        if (current) handlePdfError(error)
+      }
+    )
   },
   { immediate: true }
 )
@@ -402,34 +424,6 @@ onBeforeUnmount(() => {
     resizeDebounceTimer = null
   }
 })
-
-watch(
-  pdf,
-  async (task) => {
-    if (!task) {
-      pdfLoading.value = false
-      return
-    }
-
-    const loadId = ++activeLoadId
-    pdfLoading.value = true
-    pdfError.value = false
-
-    try {
-      if (task.promise) {
-        await task.promise
-      }
-      if (loadId === activeLoadId) {
-        pdfLoading.value = false
-      }
-    } catch (err) {
-      if (loadId === activeLoadId) {
-        handlePdfError(err)
-      }
-    }
-  },
-  { immediate: true }
-)
 
 function onHide() {
   pdfLoading.value = false
