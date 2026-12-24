@@ -352,6 +352,7 @@ describe('AdminView', () => {
 
     expect(wrapper.vm.getCategoryName('freshman')).toBe('大一課程')
     expect(wrapper.vm.getCategorySeverity('graduate')).toBe('contrast')
+    expect(wrapper.vm.getCategorySeverity('junior')).toBe('warn')
     expect(wrapper.vm.isNotificationEffective(sampleNotifications[0])).toBe(true)
     expect(wrapper.vm.isNotificationEffective(sampleNotifications[1])).toBe(false)
 
