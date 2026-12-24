@@ -167,7 +167,7 @@ services:
       - app_network
 
   nginx:
-    image: nginx:1.30.9
+    image: nginx:1.31.0
     container_name: pastexam-nginx
     logging: *logging
     restart: always
