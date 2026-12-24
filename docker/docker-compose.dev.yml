@@ -96,7 +96,7 @@ services:
       - app_network
 
   redis:
-    image: redis:7.4.5-alpine3.21
+    image: redis:8.0.6-alpine3.21
     container_name: pastexam-dev-redis
     # ports:
     #   - "6379:6379"
