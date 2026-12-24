@@ -408,11 +408,16 @@
                 </AccordionPanel>
               </Accordion>
               <div
-                v-if="archives.length && !groupedArchives.length"
+                v-if="
+                  !groupedArchives.length &&
+                  (archives.length || archivesCourseId === selectedCourse)
+                "
                 class="flex flex-column align-items-center gap-2 py-5 text-500"
               >
                 <i class="pi pi-inbox text-4xl"></i>
-                <span class="text-sm mt-2">沒有符合條件的考古題</span>
+                <span class="text-sm mt-2">{{
+                  archives.length ? '沒有符合條件的考古題' : '這門課還沒有考古題'
+                }}</span>
               </div>
               <Menu v-if="showCards" ref="cardMenu" :model="cardMenuItems" popup />
             </div>
@@ -1066,7 +1071,8 @@ function togglePreviewFavorite() {
 
 // Switching courses quickly must not let a slower, older response replace the list
 let archivesRequestSeq = 0
-let archivesCourseId = null
+// The course whose list is shown
+const archivesCourseId = ref(null)
 // True while the newest list request is unanswered
 let archivesInFlight = false
 
@@ -1142,8 +1148,8 @@ function setArchives(list) {
 
 // The latest years of another course open, whichever were open before
 function showListOf(courseId) {
-  if (archivesCourseId !== courseId) shouldResetPanels.value = true
-  archivesCourseId = courseId
+  if (archivesCourseId.value !== courseId) shouldResetPanels.value = true
+  archivesCourseId.value = courseId
 }
 
 // `pendingRequest` lets a request already started for this course be used instead of a new one
@@ -1167,8 +1173,8 @@ async function fetchArchives(pendingRequest = null) {
   } catch (error) {
     if (requestId !== archivesRequestSeq) return
     // Never leave another course's archives under this course's title
-    if (archivesCourseId !== courseId) {
-      archivesCourseId = null
+    if (archivesCourseId.value !== courseId) {
+      archivesCourseId.value = null
       clearArchives()
     }
     notifyError(toast, error, {
@@ -1191,7 +1197,7 @@ async function fetchArchives(pendingRequest = null) {
 function changeArchivesLocally(update) {
   // The user went on to the favorites meanwhile
   if (!selectedCourse.value) return
-  if (archivesInFlight || archivesCourseId !== selectedCourse.value) {
+  if (archivesInFlight || archivesCourseId.value !== selectedCourse.value) {
     fetchArchives()
     return
   }
@@ -1663,7 +1669,7 @@ async function openSharedArchive({ courseId, archiveId }, archivesRequest) {
 // Once the course's list was asked for
 function previewListedArchive(courseId, archiveId) {
   // Another course was opened meanwhile, or the list failed to load, which was reported
-  if (archivesCourseId !== courseId || selectedCourse.value !== courseId) return
+  if (archivesCourseId.value !== courseId || selectedCourse.value !== courseId) return
   const archive = archives.value.find((item) => item.id === archiveId)
   if (archive) previewArchive(archive)
   else {
