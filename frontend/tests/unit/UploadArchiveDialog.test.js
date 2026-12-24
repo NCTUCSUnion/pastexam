@@ -57,14 +57,6 @@ const ensureDomMatrix = vi.hoisted(() => () => {
 
 const pdfLoadMock = vi.hoisted(() =>
   vi.fn(async () => ({
-    setTitle: vi.fn(),
-    setAuthor: vi.fn(),
-    setSubject: vi.fn(),
-    setKeywords: vi.fn(),
-    setProducer: vi.fn(),
-    setCreator: vi.fn(),
-    setCreationDate: vi.fn(),
-    setModificationDate: vi.fn(),
     save: vi.fn(async () => new Uint8Array([1, 2, 3])),
   }))
 )
@@ -79,6 +71,9 @@ vi.mock('primevue/usetoast', () => ({
     add: toastAddMock,
   }),
 }))
+
+const removePdfMetadataMock = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/pdfMetadata.js', () => ({ removePdfMetadata: removePdfMetadataMock }))
 
 vi.mock('pdf-lib', () => ({
   PDFDocument: {
@@ -227,6 +222,7 @@ describe('UploadArchiveDialog', () => {
     await flushPromises()
 
     expect(pdfLoadMock).toHaveBeenCalled()
+    expect(removePdfMetadataMock).toHaveBeenCalled()
     expect(archiveServiceMock.uploadArchive).toHaveBeenCalled()
     expect(vm.progress).toEqual({ step: 'done', sizeBefore: 4096, sizeAfter: 1024 })
     // The page adds the new archive from the response instead of reloading
