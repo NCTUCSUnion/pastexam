@@ -686,13 +686,16 @@ async def update_archive(
     target_course_name: Annotated[str | None, Form()] = None,
     target_course_category: Annotated[CourseCategory | None, Form()] = None,
     attachment_ids: AttachmentIds = None,
+    known_attachment_ids: AttachmentIds = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
     """
     Update an archive's details and optionally move it to another course (by id,
     or by name and category, created if missing), all in one transaction.
-    `attachment_ids`, if given, are the attachments it has afterwards.
+    `attachment_ids`, if given, are the attachments it has afterwards, and
+    `known_attachment_ids` those that the admin saw: nothing is saved if there are
+    others by now.
     Only admins can update archives.
     """
     archive = await get_archive_or_404(db, course_id, archive_id)
@@ -726,7 +729,9 @@ async def update_archive(
 
     new_names = []
     if attachment_ids is not None:
-        rows = await set_attachments(db, archive.id, attachment_ids, current_user)
+        rows = await set_attachments(
+            db, archive.id, attachment_ids, current_user, known_attachment_ids
+        )
         new_names = [item.name for item in rows]
 
     archive.updated_at = datetime.now(UTC)

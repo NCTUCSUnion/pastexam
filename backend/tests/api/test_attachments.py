@@ -225,6 +225,36 @@ async def test_attachment_from_upload_to_deletion(
 
 
 @pytest.mark.asyncio
+async def test_attachments_changed_meanwhile_are_kept(
+    client: AsyncClient, exam, storage, scan, log_in
+):
+    user, course, archive = exam
+    log_in(user, is_admin=True)
+    [first, second, third] = await _added(client, "a.c", "b.c", "c.c")
+    await _save(client, archive, [first])
+    await _save(client, archive, [first, second])
+
+    async def save(known):
+        return await client.patch(
+            archive.path,
+            data={
+                "name": "midterm",
+                "attachment_ids": json.dumps([first, third]),
+                "known_attachment_ids": json.dumps(known),
+            },
+        )
+
+    # Opened before the second one was added
+    assert (await save([first])).status_code == 409
+    listed = (await client.get(f"/courses/{course.id}/archives")).json()
+    assert listed[0]["name"] == "final"
+    assert await _names(client, course, archive.id) == ["a.c", "b.c"]
+
+    assert (await save([second, first])).status_code == 200
+    assert await _names(client, course, archive.id) == ["a.c", "c.c"]
+
+
+@pytest.mark.asyncio
 async def test_exam_is_uploaded_with_its_attachments(
     client: AsyncClient, exam, storage, scan, log_in, pdf_uploads
 ):
