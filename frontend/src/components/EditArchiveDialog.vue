@@ -170,6 +170,8 @@ const emptyForm = () => ({
   hasAnswers: false,
   academicYear: null,
   attachments: [],
+  // As they were when the dialog opened
+  knownAttachments: [],
   shouldTransfer: false,
   targetCategory: null,
   targetCourse: null,
@@ -192,6 +194,7 @@ function fillForm(archive) {
     hasAnswers: archive.hasAnswers,
     academicYear: archive.year ? new Date(parseInt(archive.year), 0, 1) : null,
     attachments: [...(archive.attachments ?? [])],
+    knownAttachments: archive.attachments ?? [],
   }
   availableEditProfessors.value = props.professors
 }
@@ -268,7 +271,12 @@ const handleEdit = async () => {
       archive_type: form.type,
       has_answers: form.hasAnswers,
       academic_year: form.academicYear ? form.academicYear.getFullYear() : null,
-      attachment_ids: attachmentIds(form.attachments),
+    }
+    // Left alone unless changed here, as another admin may have changed them meanwhile
+    const known = attachmentIds(form.knownAttachments)
+    if (attachmentIds(form.attachments) !== known) {
+      changes.attachment_ids = attachmentIds(form.attachments)
+      changes.known_attachment_ids = known
     }
     let transferred = false
     if (form.shouldTransfer && form.targetCategory) {
@@ -304,10 +312,13 @@ const handleEdit = async () => {
       life: 3000,
     })
   } catch (error) {
+    const changedMeanwhile = error?.response?.status === 409
     notifyError(toast, error, {
       log: 'Update error:',
       summary: '更新失敗',
-      detail: '發生錯誤，請稍後再試',
+      detail: changedMeanwhile
+        ? '這份考古題的附件已被更改，請重新整理後再編輯'
+        : '發生錯誤，請稍後再試',
     })
   } finally {
     editLoading.value = false
