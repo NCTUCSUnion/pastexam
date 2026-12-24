@@ -58,7 +58,7 @@ services:
       - app_network
 
   db:
-    image: postgres:15.14-alpine3.22
+    image: postgres:15.18-alpine3.22
     container_name: pastexam-dev-postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -77,7 +77,7 @@ services:
       - app_network
 
   rustfs:
-    image: rustfs/rustfs:1.0.1
+    image: rustfs/rustfs:1.1.0
     container_name: pastexam-dev-rustfs
     # ports:
     #   - "9000:9000"
@@ -122,7 +122,7 @@ services:
       - app_network
 
   nginx:
-    image: nginx:1.30.9
+    image: nginx:1.31.0
     container_name: pastexam-dev-nginx
     ports:
       - "8080:8080"
