@@ -793,7 +793,7 @@ describe('ArchiveView', () => {
       await nextTick()
       wrapper.vm.toggleAllPicked()
       expect([...wrapper.vm.pickedIds]).toEqual(['a2'])
-      wrapper.vm.filters.year = ''
+      wrapper.vm.filters.year = null
       await nextTick()
       expect(wrapper.vm.allPicked).toBe(false)
       wrapper.vm.toggleAllPicked()
@@ -950,6 +950,37 @@ describe('ArchiveView', () => {
       wrapper.unmount()
     })
 
+    it('keeps the years open that were open when an exam is edited or deleted', async () => {
+      const exams = [2023, 2022, 2021, 2020, 2019].map((year) => ({
+        ...baseArchives[0],
+        id: `a${year}`,
+        academic_year: year,
+      }))
+      getCourseArchivesMock.mockReset()
+      getCourseArchivesMock.mockResolvedValue({ data: exams })
+      const wrapper = mountView()
+      await flushPromises()
+      const { vm } = wrapper
+      vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+      vm.expandedPanels = ['2019', '2020']
+
+      vm.refreshAfterEdit({
+        ...exams[4],
+        name: 'Renamed',
+        course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+        course_created: false,
+      })
+      await flushPromises()
+      expect(vm.archives.at(-1).name).toBe('Renamed')
+      expect(vm.expandedPanels).toEqual(['2019', '2020'])
+
+      await vm.deleteArchive(vm.archives.at(-1), 'c1')
+      await flushPromises()
+      expect(vm.expandedPanels).toEqual(['2020'])
+      wrapper.unmount()
+    })
+
     it('closes the open exam when the notification of another one is clicked', async () => {
       listCoursesMock.mockResolvedValue({
         data: { ...sampleCourses, junior: [{ id: 7, name: 'Physics' }] },
@@ -1000,7 +1031,7 @@ describe('ArchiveView', () => {
 
       expect(vm.selectedSubject).toBe('Physics')
       expect(vm.showingFavorites).toBe(false)
-      expect(vm.filters.year).toBe('')
+      expect(vm.filters.year).toBeNull()
       expect(vm.showPreview).toBe(true)
       expect(vm.selectedArchive.id).toBe(70)
       expect(sessionStorage.getItem('shared-archive')).toBeNull()
@@ -1536,7 +1567,7 @@ describe('ArchiveView', () => {
       await flushPromises()
 
       expect(wrapper.vm.selectedSubject).toBe('Calculus I')
-      expect(wrapper.vm.filters.year).toBe('')
+      expect(wrapper.vm.filters.year).toBeNull()
       expect(wrapper.vm.showPreview).toBe(true)
       expect(wrapper.vm.selectedArchive.id).toBe('a2')
 

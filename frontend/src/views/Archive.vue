@@ -382,7 +382,7 @@
                                     icon="pi pi-pencil"
                                     @click="openEditDialog(data)"
                                     size="small"
-                                    severity="warning"
+                                    severity="warn"
                                     label="編輯"
                                   />
                                   <Button
@@ -544,7 +544,8 @@ onBeforeUnmount(() => {
 
 const archives = ref([])
 const loading = ref(true)
-const noFilters = () => ({ year: '', professor: '', type: '', hasAnswers: false })
+// null, as the selects offer to clear any other value
+const noFilters = () => ({ year: null, professor: null, type: null, hasAnswers: false })
 const filters = ref(noFilters())
 
 // On a phone the filters are folded away behind a button that counts the active ones
@@ -1179,7 +1180,6 @@ async function fetchArchives(pendingRequest = null) {
 function changeArchivesLocally(update) {
   // The user went on to the favorites meanwhile
   if (!selectedCourse.value) return
-  shouldResetPanels.value = true
   if (archivesInFlight || archivesCourseId !== selectedCourse.value) {
     fetchArchives()
     return
@@ -1644,6 +1644,7 @@ function handleUploadSuccess(result) {
 
   addCourseToList(result.course)
   if (result.course.id === selectedCourse.value) {
+    shouldResetPanels.value = true
     changeArchivesLocally((list) => [toListArchive(result.archive), ...list])
   }
 }
