@@ -124,12 +124,8 @@ test.describe('User › Notifications', () => {
     await expect.poll(() => activeRequests).toBe(2)
     expect(listRequests).toBe(0)
 
-    await clickWhenVisible(centerDialog.getByRole('button', { name: '檢視' }).first())
-
-    const detailDialog = page.getByRole('dialog', { name: '公告內容' })
-    await expect(detailDialog).toBeVisible({ timeout: 5000 })
-    await expect(detailDialog.getByText('系統維護公告')).toBeVisible()
-    await expect(detailDialog.getByText('23:00-23:30')).toBeVisible()
+    await clickWhenVisible(centerDialog.getByRole('button', { name: /系統維護公告/ }))
+    await expect(centerDialog.getByText('23:00-23:30')).toBeVisible()
 
     const expectedTimestamp = new Date(ACTIVE_NOTIFICATION.updated_at).getTime()
     await expect
