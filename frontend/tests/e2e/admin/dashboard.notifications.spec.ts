@@ -43,6 +43,12 @@ test.describe('Admin Dashboard › Notifications', () => {
 
     await clickWhenVisible(createDialog.locator('.p-toggleswitch'))
 
+    // Typed the way dates are written everywhere on the site
+    const startsAt = createDialog.getByPlaceholder('選擇生效時間')
+    await startsAt.fill('2031/12/25 10:00')
+    await startsAt.press('Tab')
+    await expect(startsAt).toHaveValue('2031/12/25 10:00')
+
     const previousCreateCount = createPayloads.length
     await clickWhenVisible(createDialog.getByRole('button', { name: '新增' }))
     await expect
@@ -56,6 +62,7 @@ test.describe('Admin Dashboard › Notifications', () => {
       title: '版本更新公告',
       severity: 'danger',
       is_active: false,
+      starts_at: new Date(2031, 11, 25, 10).toISOString(),
     })
 
     await clickWhenVisible(maintenanceRow.getByRole('button', { name: '編輯' }))
