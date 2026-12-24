@@ -73,7 +73,7 @@ services:
       - app_network
 
   db:
-    image: postgres:15.14-alpine3.22
+    image: postgres:15.18-alpine3.22
     container_name: pastexam-postgres
     logging: *logging
     restart: always
@@ -94,7 +94,7 @@ services:
       - app_network
 
   rustfs:
-    image: rustfs/rustfs:1.0.1
+    image: rustfs/rustfs:1.1.0
     container_name: pastexam-rustfs
     logging: *logging
     restart: always
@@ -115,7 +115,7 @@ services:
       - app_network
 
   redis:
-    image: redis:7.4.5-alpine3.21
+    image: redis:8.0.6-alpine3.21
     container_name: pastexam-redis
     logging: *logging
     restart: always

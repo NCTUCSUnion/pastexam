@@ -1,8 +1,16 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      dry-run:
+        description: Only work out the version, without publishing it
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: The version this commit is released as, such as v3.0.1
+        value: ${{ jobs.release.outputs.version }}
 
 permissions:
   contents: write
@@ -12,6 +20,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
 
     steps:
       - name: Checkout
@@ -35,6 +45,12 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Release
+        id: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx semantic-release
+        run: |
+          set -o pipefail
+          npx semantic-release --dry-run=${{ inputs.dry-run }} | tee release.log
+          next=$(sed -nE 's/.*[Tt]he next release version is ([0-9][^ ]*).*/v\1/p' release.log | head -1)
+          # Commits that need no release are deployed as the last one
+          echo "version=${next:-$(git describe --tags --abbrev=0 --match 'v*')}" >> "$GITHUB_OUTPUT"

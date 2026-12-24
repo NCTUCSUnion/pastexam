@@ -824,6 +824,38 @@ describe('ArchiveView', () => {
       wrapper.unmount()
     })
 
+    it('ticks only the exams of the open years with 全選', async () => {
+      const exams = [2023, 2022, 2021, 2020].map((year) => ({
+        ...baseArchives[0],
+        id: `a${year}`,
+        academic_year: year,
+      }))
+      getCourseArchivesMock.mockReset()
+      getCourseArchivesMock.mockResolvedValue({ data: exams })
+      const wrapper = mountView()
+      await flushPromises()
+      const { vm } = wrapper
+      vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+
+      vm.startPicking()
+      vm.toggleAllPicked()
+      expect([...vm.pickedIds]).toEqual(['a2023', 'a2022', 'a2021'])
+      expect(vm.allPicked).toBe(true)
+
+      // Another year is opened: 全選 adds it
+      vm.expandedPanels = ['2023', '2022', '2021', '2020']
+      expect(vm.allPicked).toBe(false)
+      vm.toggleAllPicked()
+      expect(vm.pickedIds.size).toBe(4)
+
+      // What is ticked stays ticked when its year is closed
+      vm.expandedPanels = ['2023']
+      vm.toggleAllPicked()
+      expect([...vm.pickedIds]).toEqual(['a2022', 'a2021', 'a2020'])
+      wrapper.unmount()
+    })
+
     it('says so when some or all archives cannot be downloaded', async () => {
       const wrapper = mountView()
       await flushPromises()
