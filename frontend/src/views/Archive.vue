@@ -142,11 +142,14 @@
               <Tag severity="secondary" class="text-sm">
                 {{ COURSE_CATEGORIES[getCategoryKeyForCourse(selectedCourse)]?.tag }}
               </Tag>
-              <span class="text-xl font-medium flex-1 min-w-0">{{ selectedSubject }}</span>
+              <span class="text-base md:text-xl font-medium flex-1 min-w-0">{{
+                selectedSubject
+              }}</span>
               <Button
                 v-if="push.state.publicKey"
                 :icon="courseSubscribed ? 'pi pi-check' : 'pi pi-bell'"
-                :label="courseSubscribed ? '已訂閱' : '訂閱'"
+                :label="isMobile ? undefined : courseSubscribed ? '已訂閱' : '訂閱'"
+                :aria-label="courseSubscribed ? '已訂閱' : '訂閱'"
                 size="small"
                 severity="secondary"
                 class="flex-none"
@@ -157,7 +160,8 @@
               <Button
                 v-if="picking || archives.length"
                 :icon="picking ? 'pi pi-times' : 'pi pi-download'"
-                :label="picking ? '取消' : '批次下載'"
+                :label="isMobile ? undefined : picking ? '取消' : '批次下載'"
+                :aria-label="picking ? '取消' : '批次下載'"
                 size="small"
                 severity="secondary"
                 class="flex-none"
