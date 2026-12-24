@@ -7,7 +7,10 @@
           更新於 {{ formatDateTime(notification.updated_at || notification.created_at) }}
         </small>
       </div>
-      <Tag :severity="getNotificationTagSeverity(notification.severity)">
+      <Tag
+        :severity="getNotificationTagSeverity(notification.severity)"
+        class="flex-none whitespace-nowrap"
+      >
         {{ getNotificationSeverityLabel(notification.severity) }}
       </Tag>
     </div>
