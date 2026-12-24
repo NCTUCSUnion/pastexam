@@ -176,12 +176,12 @@ describe('Navbar methods', () => {
   })
 
   it('handles local login success and failure', async () => {
-    const routerPush = vi.fn()
+    const routerReplace = vi.fn()
     const ctx = {
       username: 'user',
       password: 'pass',
       toast: { add: toastAddMock },
-      router: { push: routerPush },
+      router: { replace: routerReplace },
       loginVisible: true,
       loading: false,
       checkAuthentication: vi.fn(),
@@ -191,7 +191,7 @@ describe('Navbar methods', () => {
     await Navbar.methods.handleLocalLogin.call(ctx)
     expect(localLoginMock).toHaveBeenCalledWith('user', 'pass')
     expect(setTokenMock).toHaveBeenCalledWith('token123')
-    expect(routerPush).toHaveBeenCalledWith('/archive')
+    expect(routerReplace).toHaveBeenCalledWith('/archive')
     expect(trackEventMock).toHaveBeenCalledWith('login-local', { success: true })
 
     ctx.username = ''
@@ -203,12 +203,12 @@ describe('Navbar methods', () => {
   })
 
   it('handles local login rejection with error toast', async () => {
-    const routerPush = vi.fn()
+    const routerReplace = vi.fn()
     const ctx = {
       username: 'user',
       password: 'pass',
       toast: { add: toastAddMock },
-      router: { push: routerPush },
+      router: { replace: routerReplace },
       loginVisible: true,
       loading: false,
       checkAuthentication: vi.fn(),

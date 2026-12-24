@@ -9,8 +9,9 @@
     :closeOnEscape="false"
     :dismissableMask="true"
     :maximizable="true"
-    :autoFocus="false"
+    tabindex="-1"
     @hide="onHide"
+    @keydown.esc="closeWithEscape"
   >
     <template #maximizebutton="{ maximized, maximizeCallback }">
       <Button
@@ -78,7 +79,14 @@
       </div>
     </template>
 
-    <div class="w-full h-full flex flex-column">
+    <!-- Takes the focus from the page behind, for the exam as soon as it is there -->
+    <div
+      ref="contentRef"
+      tabindex="-1"
+      autofocus
+      class="w-full h-full flex flex-column"
+      @focus="focusExam"
+    >
       <div class="flex-1 flex min-h-0">
         <div class="flex-1 flex flex-column min-w-0">
           <div
@@ -97,7 +105,14 @@
             <ProgressSpinner class="app-progress-spinner" :strokeWidth="8" aria-label="載入中" />
           </div>
 
-          <div v-else-if="pdf && renderPdf" class="flex-1 pdf-container" ref="pdfContainerRef">
+          <div
+            v-else-if="pdf && renderPdf"
+            class="flex-1 pdf-container"
+            ref="pdfContainerRef"
+            tabindex="0"
+            role="region"
+            aria-label="考古題內容"
+          >
             <div class="pdf-pages">
               <VuePDF
                 v-for="page in pages"
@@ -245,6 +260,7 @@ import { VuePDF } from '@tato30/vue-pdf/minimal'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
 import AttachmentList from './AttachmentList.vue'
+import { useBackToClose } from '../utils/useBackToClose'
 import { useMountOnce } from '../utils/useMountOnce'
 import { getBooleanPreference } from '../utils/usePreferences'
 import { STORAGE_KEYS } from '../utils/storage'
@@ -369,6 +385,18 @@ const metaTextItems = computed(() => {
   ].filter(Boolean)
 })
 
+useBackToClose(localVisible, () => (localVisible.value = false))
+useBackToClose(discussionModalVisible, () => (discussionModalVisible.value = false))
+useBackToClose(showReport, () => (showReport.value = false))
+
+// Closes only the preview itself, not together with something on top of it. In a text
+// field it must not throw away what was typed.
+function closeWithEscape(event) {
+  if (event.isComposing || event.target.closest('input, textarea')) return
+  if (showReport.value || discussionModalVisible.value || attachmentsPopover.value?.visible) return
+  localVisible.value = false
+}
+
 const attachmentsPopover = ref(null)
 const downloading = ref(false)
 const pdfLoading = ref(false)
@@ -382,6 +410,13 @@ let resizeObserver = null
 let resizeDebounceTimer = null
 const pdfContainerRef = ref(null)
 const resizeKey = ref(0)
+
+// With the focus, the arrow and page keys scroll the exam right away
+const contentRef = ref(null)
+const focusExam = () => pdfContainerRef.value?.focus({ preventScroll: true })
+watch(pdfContainerRef, () => {
+  if (document.activeElement === contentRef.value) focusExam()
+})
 
 const currentPdf = computed(() => props.previewUrl || '')
 // The loaded document of `currentPdf` and its number of pages, null and 0 until then.
