@@ -23,10 +23,24 @@ jobs:
     uses: ./.github/workflows/test.yml
     secrets: inherit
 
-  build:
+  # The home page shows the version, so the build needs it before it is published
+  version:
     needs: test
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/release.yml
+    with:
+      dry-run: true
+
+  build:
+    needs: version
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
     secrets: inherit
 
   deploy:
@@ -34,3 +48,13 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/deploy.yml
     secrets: inherit
+
+  # Only what is live gets a version
+  release:
+    needs: deploy
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/release.yml
