@@ -76,7 +76,7 @@
                     <div class="flex gap-2">
                       <Button
                         icon="pi pi-pencil"
-                        severity="warning"
+                        severity="warn"
                         size="small"
                         @click="openEditDialog(data)"
                         label="編輯"
@@ -203,7 +203,7 @@
                     <div v-else class="flex gap-2">
                       <Button
                         icon="pi pi-pencil"
-                        severity="warning"
+                        severity="warn"
                         size="small"
                         @click="openEditUserDialog(data)"
                         label="編輯"
@@ -322,7 +322,7 @@
                     <div class="flex gap-2">
                       <Button
                         icon="pi pi-pencil"
-                        severity="warning"
+                        severity="warn"
                         size="small"
                         @click="openNotificationEditDialog(data)"
                         label="編輯"
@@ -1456,7 +1456,7 @@ const deleteNotificationAction = async (notification) => {
 const accountType = (user) => {
   if (user.is_local) return { label: '本地帳號', severity: 'info' }
   if (user.oauth_provider === 'google') return { label: 'Google OAuth 帳號', severity: 'contrast' }
-  return { label: 'NYCU OAuth 帳號', severity: 'warning' }
+  return { label: 'NYCU OAuth 帳號', severity: 'warn' }
 }
 
 // Persist the current tab in localStorage
