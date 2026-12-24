@@ -208,6 +208,9 @@ export default {
     this.checkAuthentication()
     if (this.isAuthenticated) {
       void this.initializeNotifications()
+    } else {
+      // Known before the login dialog opens, so that its buttons appear together
+      this.requestLoginProviders()
     }
   },
 
@@ -229,11 +232,7 @@ export default {
       handler(value) {
         if (!value) return
         this.loginDialogMounted = true
-        // Only the login dialog needs to know which providers are enabled
-        if (!this.loginProvidersRequested) {
-          this.loginProvidersRequested = true
-          void this.loadLoginProviders()
-        }
+        this.requestLoginProviders()
       },
     },
     issueReportVisible: {
@@ -377,6 +376,11 @@ export default {
       }
     },
 
+    requestLoginProviders() {
+      if (this.loginProvidersRequested) return
+      this.loginProvidersRequested = true
+      void this.loadLoginProviders()
+    },
     async loadLoginProviders() {
       try {
         const providers = await authService.getLoginProviders()
@@ -384,6 +388,7 @@ export default {
       } catch {
         // Optional providers only; the NYCU login works without this
         this.googleLoginEnabled = false
+        this.loginProvidersRequested = false
       }
     },
     handleGoogleLogin() {
