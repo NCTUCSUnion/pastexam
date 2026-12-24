@@ -239,8 +239,6 @@ import {
   shallowRef,
   watch,
 } from 'vue'
-import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist'
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 // No '@tato30/vue-pdf/style.css': it only styles the text and annotation layers,
 // which are turned off here, so pages render the same without its 130 kB
 import { VuePDF } from '@tato30/vue-pdf/minimal'
@@ -252,11 +250,9 @@ import { getBooleanPreference } from '../utils/usePreferences'
 import { STORAGE_KEYS } from '../utils/storage'
 import { sharedArchiveLink } from '../utils/sharedArchive'
 import { trackEvent, EVENTS } from '../utils/analytics'
+import { openPdf } from '../utils/openPdf'
 
 const ReportArchiveDialog = defineAsyncComponent(() => import('./ReportArchiveDialog.vue'))
-
-// The minimal build leaves the worker to us; serve the version-matched file ourselves
-GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 const DESKTOP_DEFAULT_OPEN_KEY = STORAGE_KEYS.local.DISCUSSION_DESKTOP_DEFAULT_OPEN
 
@@ -405,7 +401,7 @@ watch(
     if (!url) return
 
     let current = true
-    const task = getDocument({ url })
+    const task = openPdf(url)
     onCleanup(() => {
       current = false
       task.destroy()
