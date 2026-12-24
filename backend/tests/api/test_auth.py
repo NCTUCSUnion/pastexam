@@ -44,14 +44,10 @@ async def test_local_login_failure(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "callback_path", ["/auth/nycu/callback", "/auth/oauth/callback"]
-)
 async def test_oauth_login_and_callback_creates_user(
     client,
     monkeypatch,
     session_maker,
-    callback_path,
 ):
     login_response = await client.get(
         "/auth/oauth/login",
@@ -81,7 +77,7 @@ async def test_oauth_login_and_callback_creates_user(
     )
 
     callback_response = await client.get(
-        callback_path,
+        "/auth/nycu/callback",
         params={"code": "dummy-code", "state": state},
         follow_redirects=False,
     )
@@ -149,7 +145,7 @@ async def test_oauth_callback_invalid_response_redirects_with_error(
     )
 
     callback_response = await client.get(
-        "/auth/oauth/callback",
+        "/auth/nycu/callback",
         params={"code": "bad-code", "state": state},
         follow_redirects=False,
     )
@@ -184,7 +180,7 @@ async def test_oauth_callback_reports_a_rejected_code_as_a_provider_error(
     )
 
     callback_response = await client.get(
-        "/auth/oauth/callback",
+        "/auth/nycu/callback",
         params={"code": "used-code", "state": state},
         follow_redirects=False,
     )
@@ -217,7 +213,7 @@ async def test_oauth_callback_updates_existing_user(
         )
 
         return await client.get(
-            "/auth/oauth/callback",
+            "/auth/nycu/callback",
             params={"code": "dummy", "state": state},
             follow_redirects=False,
         )
@@ -390,7 +386,7 @@ async def _oauth_callback_with(client, monkeypatch, info, **extra_params):
         "app.api.services.auth.oauth_callback", AsyncMock(return_value=info)
     )
     response = await client.get(
-        "/auth/oauth/callback",
+        "/auth/nycu/callback",
         params={"code": "dummy", "state": state, **extra_params},
         follow_redirects=False,
     )
@@ -468,7 +464,7 @@ async def test_oauth_callback_denied_by_provider(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_oauth_callback_bad_state_redirects_with_error(client):
     response = await client.get(
-        "/auth/oauth/callback",
+        "/auth/nycu/callback",
         params={"code": "dummy", "state": "forged"},
         follow_redirects=False,
     )

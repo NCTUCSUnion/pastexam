@@ -312,8 +312,6 @@ async def oauth_login(request: Request):
 
 
 @router.get("/nycu/callback")
-# The address before /nycu/callback, until NYCU no longer sends anyone here
-@router.get("/oauth/callback", include_in_schema=False)
 async def auth_callback_endpoint(
     request: Request,
     code: str | None = None,
