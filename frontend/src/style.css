@@ -103,6 +103,25 @@ html.dark {
   transition: none !important;
 }
 
+/* The page numbers and the number of rows stay on one line on phones */
+@media (max-width: 767px) {
+  .p-paginator {
+    gap: 0;
+  }
+
+  .p-paginator-first,
+  .p-paginator-last {
+    display: none;
+  }
+
+  .p-paginator-page,
+  .p-paginator-prev,
+  .p-paginator-next {
+    min-width: 2rem !important;
+    height: 2rem !important;
+  }
+}
+
 /* iPhones zoom the page in when a text field smaller than 16px gets the focus */
 @media (pointer: coarse) {
   .p-inputtext,
