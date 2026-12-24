@@ -806,8 +806,11 @@ const zipArrived = ref(0)
 const zipTotal = ref(0)
 let zipAbort = null
 
+// 全選 is about what can be seen: the years that are open
 const visibleIds = computed(() =>
-  groupedArchives.value.flatMap((group) => group.list.map((archive) => archive.id))
+  groupedArchives.value
+    .filter((group) => expandedPanels.value.includes(group.year.toString()))
+    .flatMap((group) => group.list.map((archive) => archive.id))
 )
 const allPicked = computed(
   () => visibleIds.value.length > 0 && visibleIds.value.every((id) => pickedIds.value.has(id))
