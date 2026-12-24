@@ -10,14 +10,25 @@ function forgetChangedCourses(response, ...courseIds) {
 }
 
 export const archiveService = {
-  async uploadArchive(formData) {
+  async uploadArchive(formData, onProgress, signal) {
     const response = await api.post('/archives/upload', formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
+      onUploadProgress: ({ progress }) => onProgress?.(Math.round((progress ?? 0) * 100)),
+      signal,
     })
     forgetChangedCourses(response)
     return response
+  },
+
+  // The archive that has this very file, or null
+  findSameFile(sha256) {
+    return api.get('/archives/same-file', { params: { sha256 } })
+  },
+
+  getProcessingStatus(archiveId) {
+    return api.get(`/archives/${archiveId}/processing`)
   },
 
   async getArchivePreviewUrl(courseId, archiveId) {
@@ -29,6 +40,30 @@ export const archiveService = {
 
   getArchiveDownloadUrl(courseId, archiveId) {
     return api.get(`/courses/${courseId}/archives/${archiveId}/download`)
+  },
+
+  // Counts a download of each; answers with [{ id, url }] of those that still exist
+  getArchiveDownloadLinks(courseId, archiveIds) {
+    return api.post(`/courses/${courseId}/archives/download-links`, { archive_ids: archiveIds })
+  },
+
+  // Belongs to no archive until one is saved with its id; answers with { id, name, size }.
+  // `context` tells the operation log which upload the file is part of.
+  uploadAttachment(file, onProgress, signal, context = {}) {
+    const formData = new FormData()
+    formData.append('file', file)
+    Object.entries(context).forEach(([key, value]) => formData.append(key, value))
+    return api.post('/attachments', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: ({ progress }) => onProgress?.(Math.round((progress ?? 0) * 100)),
+      signal,
+    })
+  },
+
+  getAttachmentDownloadUrl(courseId, archiveId, attachmentId) {
+    return api.get(
+      `/courses/${courseId}/archives/${archiveId}/attachments/${attachmentId}/download`
+    )
   },
 
   async deleteArchive(courseId, archiveId) {

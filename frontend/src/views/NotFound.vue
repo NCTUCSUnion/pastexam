@@ -1,6 +1,6 @@
 <template>
   <div class="not-found code-background h-full flex align-items-center justify-content-center">
-    <span class="code-background-layer" aria-hidden="true"></span>
+    <CodeBackground />
     <div class="text-center px-4 w-full max-w-md" :style="{ color: 'var(--text-secondary)' }">
       <Card class="border-round shadow-2" :style="{ backgroundColor: 'var(--bg-secondary)' }">
         <template #title>
@@ -21,7 +21,10 @@
 </template>
 
 <script>
+import CodeBackground from '../components/CodeBackground.vue'
+
 export default {
+  components: { CodeBackground },
   methods: {
     goToHome() {
       this.$router.push('/')

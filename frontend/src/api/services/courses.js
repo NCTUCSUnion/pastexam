@@ -1,9 +1,6 @@
 import { api } from './client'
-import { getCurrentUser } from '../../utils/auth'
+import { getCurrentUserId } from '../../utils/auth'
 import { professorsOf } from '../../utils/professors'
-
-// Kept per user, not per token: a refreshed token still belongs to the same user
-const getCurrentUserId = () => getCurrentUser()?.id ?? null
 
 // Answers are kept per user and never shown to another user.
 // clearCache() also drops them on login and logout.
@@ -115,6 +112,11 @@ export const courseService = {
     const entry = cachedArchives.get(courseId)
     if (!entry || entry.userId !== getCurrentUserId()) return null
     return { data: entry.data, receivedAt: entry.receivedAt }
+  },
+
+  // Archives of any course matching every word: { items, has_more }
+  searchArchives(query, { signal } = {}) {
+    return api.get('/courses/archives/search', { params: { q: query }, signal })
   },
 
   // After an upload, edit or delete in these courses

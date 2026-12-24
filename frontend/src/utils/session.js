@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { decodeToken, getCurrentUser, getSessionUser, getToken, setToken } from './auth'
 import { STORAGE_KEYS, removeLocalItem } from './storage'
+import { takeTurn } from './takeTurn'
 
 // The access token in sessionStorage is short-lived. A refresh token in an HttpOnly
 // cookie, which scripts cannot see, renews it for as long as the login session lasts.
@@ -12,8 +13,6 @@ const FIRST_TIMEOUT_MS = 3_000
 const SECOND_TIMEOUT_MS = 10_000
 const RETRY_DELAY_MS = 300
 const CHECK_INTERVAL_MS = 30_000
-// Longer than one refresh with its retry can take
-const LOCK_TIMEOUT_MS = 15_000
 // Longer than the buffer of isAuthenticated(), so the page never sees it run out
 const RENEW_BEFORE_EXPIRY_SECONDS = 120
 
@@ -67,32 +66,13 @@ async function requestRefresh() {
 }
 
 // Tabs take turns, so each sends the cookie the previous one received. Without Web Locks
-// the server's grace period covers two tabs refreshing at once. The same goes for a tab
-// the phone suspended while it held the lock: it is not waited for any longer.
-async function takeTurn(callback) {
-  if (!navigator.locks) return callback()
-  const waiting = new AbortController()
-  const timer = setTimeout(() => waiting.abort(), LOCK_TIMEOUT_MS)
-  let started = false
-  try {
-    return await navigator.locks.request('pastexam-refresh', { signal: waiting.signal }, () => {
-      started = true
-      clearTimeout(timer)
-      return callback()
-    })
-  } catch (error) {
-    if (started) throw error
-    return callback()
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
+// the server's grace period covers two tabs refreshing at once.
+//
 // Gets a new access token. Resolves to false when the user has to log in again and
 // rejects when the server could not be asked, which says nothing about the session.
 export function refreshSession() {
   if (!refreshing) {
-    refreshing = takeTurn(requestRefresh).finally(() => {
+    refreshing = takeTurn('pastexam-refresh', requestRefresh).finally(() => {
       refreshing = null
     })
   }

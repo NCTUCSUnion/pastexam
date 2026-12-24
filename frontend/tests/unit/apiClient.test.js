@@ -7,7 +7,7 @@ let responseError
 
 let axiosCreateSpy
 let toastAddMock
-let routerPushMock
+let routerReplaceMock
 let handlerStore
 let currentRouteMock
 let apiCallMock
@@ -56,11 +56,11 @@ const setupClientModule = async () => {
     getGlobalToast: () => ({ add: toastAddMock }),
   }))
 
-  routerPushMock = vi.fn()
+  routerReplaceMock = vi.fn(() => Promise.resolve())
   vi.doMock('@/router', () => ({
     default: {
       currentRoute: currentRouteMock || { value: { path: '/archive' } },
-      push: routerPushMock,
+      replace: routerReplaceMock,
     },
   }))
 
@@ -144,7 +144,7 @@ describe('api client interceptors', () => {
       })
     )
     expect(dispatchSpy).toHaveBeenCalledWith(expect.any(CustomEvent))
-    expect(routerPushMock).toHaveBeenCalledWith('/')
+    expect(routerReplaceMock).toHaveBeenCalledWith('/')
 
     vi.runAllTimers()
     dispatchSpy.mockRestore()
@@ -167,7 +167,7 @@ describe('api client interceptors', () => {
     await expect(responseError(error)).rejects.toBe(error)
     expect(refreshSessionMock).toHaveBeenCalledTimes(1)
     expect(apiCallMock).toHaveBeenCalledTimes(1)
-    expect(routerPushMock).toHaveBeenCalledWith('/')
+    expect(routerReplaceMock).toHaveBeenCalledWith('/')
   })
 
   it('does not refresh again for a request sent before the last refresh', async () => {
@@ -189,7 +189,7 @@ describe('api client interceptors', () => {
     await expect(responseError({ response: { status: 401 }, config })).rejects.toBe(offline)
     expect(sessionStorage.getItem('auth-token')).toBe('old')
     expect(toastAddMock).not.toHaveBeenCalled()
-    expect(routerPushMock).not.toHaveBeenCalled()
+    expect(routerReplaceMock).not.toHaveBeenCalled()
   })
 
   it('does not redirect when already on root path', async () => {
@@ -203,7 +203,7 @@ describe('api client interceptors', () => {
     }
 
     await expect(responseError(error)).rejects.toBe(error)
-    expect(routerPushMock).not.toHaveBeenCalled()
+    expect(routerReplaceMock).not.toHaveBeenCalled()
   })
 
   it('propagates non-401 errors unchanged', async () => {

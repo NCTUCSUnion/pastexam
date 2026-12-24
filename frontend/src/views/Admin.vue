@@ -1,11 +1,17 @@
 <template>
   <div class="h-full px-2 md:px-4 admin-container">
     <div class="card h-full flex flex-col">
-      <Tabs :value="currentTab" class="flex-1" @update:value="handleTabChange">
+      <Tabs ref="tabs" :value="currentTab" class="flex-1" @update:value="handleTabChange">
         <TabList>
           <Tab value="0">課程管理</Tab>
           <Tab value="1">使用者管理</Tab>
           <Tab value="2">公告管理</Tab>
+          <Tab value="3">
+            待處理事項
+            <Badge v-if="pendingCount" :value="pendingCount" severity="danger" class="ml-2" />
+          </Tab>
+          <Tab value="4">操作紀錄</Tab>
+          <Tab value="5">系統狀態</Tab>
         </TabList>
         <TabPanels>
           <TabPanel value="0">
@@ -20,7 +26,7 @@
                   </div>
                   <Select
                     v-model="filterCategory"
-                    :options="categoryOptions"
+                    :options="CATEGORY_OPTIONS"
                     optionLabel="name"
                     optionValue="value"
                     placeholder="篩選分類"
@@ -70,7 +76,7 @@
                     <div class="flex gap-2">
                       <Button
                         icon="pi pi-pencil"
-                        severity="warning"
+                        severity="warn"
                         size="small"
                         @click="openEditDialog(data)"
                         label="編輯"
@@ -177,7 +183,7 @@
                 <Column field="last_login" header="最近登入" sortable style="width: 15%">
                   <template #body="{ data }">
                     <span v-if="data.last_login" class="text-sm">
-                      {{ formatDateTime(data.last_login) }}
+                      {{ formatRelativeTime(data.last_login) }}
                     </span>
                     <span v-else class="text-sm text-500"> 從未登入 </span>
                   </template>
@@ -197,7 +203,7 @@
                     <div v-else class="flex gap-2">
                       <Button
                         icon="pi pi-pencil"
-                        severity="warning"
+                        severity="warn"
                         size="small"
                         @click="openEditUserDialog(data)"
                         label="編輯"
@@ -233,7 +239,7 @@
                   </div>
                   <Select
                     v-model="notificationSeverityFilter"
-                    :options="notificationSeverityFilterOptions"
+                    :options="notificationSeverityOptions"
                     optionLabel="label"
                     optionValue="value"
                     placeholder="篩選重要程度"
@@ -273,7 +279,7 @@
                 <Column field="title" header="標題" sortable style="width: 26%"></Column>
                 <Column field="severity" header="重要程度" sortable style="width: 12%">
                   <template #body="{ data }">
-                    <Tag :severity="getNotificationSeverity(data.severity)">
+                    <Tag :severity="getNotificationTagSeverity(data.severity)">
                       {{ getNotificationSeverityLabel(data.severity) }}
                     </Tag>
                   </template>
@@ -307,7 +313,7 @@
                 >
                   <template #body="{ data }">
                     <span class="text-sm text-700">
-                      {{ formatNotificationDate(data.updated_at || data.created_at) }}
+                      {{ formatRelativeTime(data.updated_at || data.created_at) }}
                     </span>
                   </template>
                 </Column>
@@ -316,7 +322,7 @@
                     <div class="flex gap-2">
                       <Button
                         icon="pi pi-pencil"
-                        severity="warning"
+                        severity="warn"
                         size="small"
                         @click="openNotificationEditDialog(data)"
                         label="編輯"
@@ -332,6 +338,32 @@
                   </template>
                 </Column>
               </DataTable>
+            </div>
+          </TabPanel>
+
+          <TabPanel value="3">
+            <ReviewItems
+              v-if="currentTab === '3'"
+              @pending-count="pendingCount = $event"
+              @find-user="showInItsTab('user', $event)"
+              @show-downloads="showDownloads"
+            />
+          </TabPanel>
+
+          <TabPanel value="4">
+            <div class="p-2 md:p-4">
+              <OperationLogTab
+                v-if="logMounted"
+                :active="currentTab === '4'"
+                :request="logRequest"
+                @find="showInItsTab"
+              />
+            </div>
+          </TabPanel>
+
+          <TabPanel value="5">
+            <div class="p-2 md:p-4">
+              <SystemStatusTab v-if="statusMounted" :active="currentTab === '5'" />
             </div>
           </TabPanel>
         </TabPanels>
@@ -365,7 +397,7 @@
             <label>分類</label>
             <Select
               v-model="courseForm.category"
-              :options="categoryOptions"
+              :options="CATEGORY_OPTIONS"
               optionLabel="name"
               optionValue="value"
               placeholder="選擇分類"
@@ -590,11 +622,23 @@
 
 <script setup>
 import { CATEGORY_OPTIONS, getCategoryName } from '../constants/archive'
+import {
+  getNotificationSeverityLabel,
+  getNotificationTagSeverity,
+} from '../utils/notificationSeverity'
 defineOptions({
   name: 'AdminView',
 })
 
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import {
+  ref,
+  computed,
+  watch,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  defineAsyncComponent,
+} from 'vue'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import { getCurrentUser } from '../utils/auth'
@@ -611,9 +655,15 @@ import {
   deleteUser,
   restoreUser,
   notificationService,
+  reportService,
 } from '../api'
+import ReviewItems from '../components/ReviewItems.vue'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { STORAGE_KEYS, getLocalItem, setLocalItem } from '../utils/storage'
+import { useMountOnce } from '../utils/useMountOnce'
+
+const OperationLogTab = defineAsyncComponent(() => import('../components/OperationLogTab.vue'))
+const SystemStatusTab = defineAsyncComponent(() => import('../components/SystemStatusTab.vue'))
 
 const confirm = useConfirm()
 const toast = useToast()
@@ -684,8 +734,6 @@ const notificationSeverityOptions = [
   { label: '重要', value: 'danger' },
 ]
 
-const notificationSeverityFilterOptions = notificationSeverityOptions
-
 const showNotificationDialog = ref(false)
 const editingNotification = ref(null)
 const notificationSaveLoading = ref(false)
@@ -706,7 +754,7 @@ const TAB_STORAGE_KEY = STORAGE_KEYS.local.ADMIN_CURRENT_TAB
 const getInitialTab = () => {
   try {
     const savedTab = getLocalItem(TAB_STORAGE_KEY)
-    if (savedTab && ['0', '1', '2'].includes(savedTab)) {
+    if (savedTab && ['0', '1', '2', '3', '4', '5'].includes(savedTab)) {
       return savedTab
     }
   } catch (e) {
@@ -717,7 +765,29 @@ const getInitialTab = () => {
 
 const currentTab = ref(getInitialTab())
 
-const categoryOptions = CATEGORY_OPTIONS
+// On a phone the tabs do not fit, and only a click scrolls to one by itself
+const tabs = ref(null)
+const scrollToCurrentTab = async () => {
+  await nextTick()
+  tabs.value?.$el.querySelector('.p-tab-active')?.scrollIntoView({ block: 'nearest' })
+}
+onMounted(scrollToCurrentTab)
+watch(currentTab, scrollToCurrentTab)
+const logMounted = useMountOnce(() => currentTab.value === '4')
+const statusMounted = useMountOnce(() => currentTab.value === '5')
+
+// Review items that wait, shown on their tab
+const pendingCount = ref(0)
+
+onMounted(async () => {
+  // The tab itself counts them when it is open
+  if (currentTab.value === '3') return
+  try {
+    pendingCount.value = (await reportService.getPendingCount()).data.count
+  } catch (error) {
+    console.error('Error counting review items:', error)
+  }
+})
 
 const userTypeFilterOptions = [
   { name: '管理員', value: true },
@@ -740,32 +810,12 @@ const getCategorySeverity = (category) => {
   const severityMap = {
     freshman: 'info',
     sophomore: 'success',
-    junior: 'warning',
+    junior: 'warn',
     senior: 'danger',
     graduate: 'contrast',
     interdisciplinary: 'secondary',
   }
   return severityMap[category] || 'secondary'
-}
-
-const getNotificationSeverity = (severity) => {
-  const map = {
-    info: 'info',
-    success: 'success',
-    warning: 'warning',
-    danger: 'danger',
-  }
-  return map[severity] || 'secondary'
-}
-
-const getNotificationSeverityLabel = (severity) => {
-  const map = {
-    info: '一般',
-    success: '成功',
-    warning: '提醒',
-    danger: '重要',
-  }
-  return map[severity] || '未知'
 }
 
 const isNotificationEffective = (notification) => {
@@ -790,10 +840,6 @@ const isNotificationEffective = (notification) => {
   }
 
   return true
-}
-
-const formatNotificationDate = (value) => {
-  return formatRelativeTime(value)
 }
 
 const resetNotificationForm = () => {
@@ -1176,9 +1222,6 @@ const saveUser = async () => {
         email: userForm.value.email,
         is_admin: userForm.value.is_admin,
       }
-      if (userForm.value.password.trim()) {
-        updateData.password = userForm.value.password
-      }
       await updateUser(editingUser.value.id, updateData)
       trackEvent(EVENTS.UPDATE_USER, {
         action: 'submit',
@@ -1413,12 +1456,7 @@ const deleteNotificationAction = async (notification) => {
 const accountType = (user) => {
   if (user.is_local) return { label: '本地帳號', severity: 'info' }
   if (user.oauth_provider === 'google') return { label: 'Google OAuth 帳號', severity: 'contrast' }
-  return { label: 'NYCU OAuth 帳號', severity: 'warning' }
-}
-
-const formatDateTime = (dateString) => {
-  if (!dateString) return '從未登入'
-  return formatRelativeTime(dateString)
+  return { label: 'NYCU OAuth 帳號', severity: 'warn' }
 }
 
 // Persist the current tab in localStorage
@@ -1457,11 +1495,45 @@ const handleTabChange = (value) => {
     0: 'courses',
     1: 'users',
     2: 'notifications',
+    3: 'review-items',
+    4: 'operation-log',
+    5: 'system-status',
   }
 
   trackEvent(EVENTS.SWITCH_TAB, {
     tab: tabNames[tabValue] || tabValue,
   })
+}
+
+// What the operation log is asked to show, from another tab
+const logRequest = ref(null)
+
+const showDownloads = ({ title, details }) => {
+  logRequest.value = {
+    user: { id: details.user_id, name: title },
+    action: 'download',
+    day: details.day,
+  }
+  handleTabChange('4')
+}
+
+// From the operation log: show the tab of a course, user or notification with only it
+const showInItsTab = (type, name) => {
+  if (type === 'course') {
+    searchQuery.value = name
+    filterCategory.value = null
+    handleTabChange('0')
+  } else if (type === 'user') {
+    userSearchQuery.value = name
+    filterUserType.value = null
+    filterAccountType.value = null
+    filterUserStatus.value = 'all'
+    handleTabChange('1')
+  } else {
+    notificationSearchQuery.value = name
+    notificationSeverityFilter.value = null
+    handleTabChange('2')
+  }
 }
 
 watch(
@@ -1500,19 +1572,6 @@ watch(
   border-color: var(--border-color);
 }
 
-:deep(.p-dialog) {
-  background: var(--bg-primary);
-}
-
-:deep(.p-dialog-header) {
-  background: var(--bg-primary);
-  border-color: var(--border-color);
-}
-
-:deep(.p-dialog-content) {
-  background: var(--bg-primary);
-}
-
 .search-icon {
   position: absolute;
   left: 1rem;
@@ -1520,49 +1579,8 @@ watch(
   margin-top: -0.5rem;
 }
 
-.relative {
-  position: relative;
-}
-
-.search-container {
-  display: flex;
-  gap: 1rem;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
 /* Mobile responsive adjustments */
 @media (max-width: 768px) {
-  :deep(.p-dialog .p-dialog-content) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-dialog-header) {
-    font-size: 1rem;
-  }
-
-  :deep(.p-dialog label) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-inputtext) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-button) {
-    font-size: 0.875rem;
-    padding: 0.5rem 0.75rem;
-  }
-
-  :deep(.p-dialog .p-dropdown-label),
-  :deep(.p-dialog .p-password-input) {
-    font-size: 0.875rem;
-  }
-
-  :deep(.p-dialog .p-checkbox-label) {
-    font-size: 0.875rem;
-  }
-
   /* Table adjustments for mobile */
   :deep(.p-datatable) {
     font-size: 0.875rem;

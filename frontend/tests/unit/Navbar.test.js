@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { setIssueContextProvider } from '@/utils/issueContext.js'
 import { nextTick } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Navbar from '@/components/Navbar.vue'
@@ -16,7 +15,7 @@ const isAuthenticatedMock = vi.hoisted(() => vi.fn())
 const toastAddMock = vi.hoisted(() => vi.fn())
 const courseServiceListMock = vi.hoisted(() => vi.fn())
 const courseServiceClearCacheMock = vi.hoisted(() => vi.fn())
-const userServiceForgetMeMock = vi.hoisted(() => vi.fn())
+const resetMyArchivesMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn(() => false))
 const notificationStoreMock = vi.hoisted(() => ({
   state: {
@@ -50,9 +49,6 @@ vi.mock('@/api', () => ({
   courseService: {
     listCourses: courseServiceListMock,
     clearCache: courseServiceClearCacheMock,
-  },
-  userService: {
-    forgetMe: userServiceForgetMeMock,
   },
 }))
 
@@ -105,17 +101,16 @@ vi.mock('@/utils/useNotifications', () => ({
   useNotifications: () => notificationStoreMock,
 }))
 
+const getPushSubscriptionMock = vi.hoisted(() => vi.fn(async () => null))
+vi.mock('@/utils/webPush', () => ({ getPushSubscription: getPushSubscriptionMock }))
+vi.mock('@/utils/useMyArchives', () => ({
+  useMyArchives: () => ({ resetMyArchives: resetMyArchivesMock }),
+}))
+
 vi.mock('@/utils/http', () => ({
   isUnauthorizedError: isUnauthorizedErrorMock,
 }))
 
-vi.mock('@/components/GenerateAIExamModal.vue', () => ({
-  __esModule: true,
-  default: {
-    name: 'GenerateAIExamModal',
-    template: '<div class="ai-exam-modal"></div>',
-  },
-}))
 vi.mock('@/components/NotificationModal.vue', () => ({
   __esModule: true,
   default: {
@@ -220,7 +215,7 @@ describe('Navbar methods', () => {
     }
 
     toastAddMock.mockClear()
-    localLoginMock.mockRejectedValueOnce(new Error('fail'))
+    localLoginMock.mockRejectedValueOnce({ response: { status: 401 } })
 
     await Navbar.methods.handleLocalLogin.call(ctx)
 
@@ -230,12 +225,21 @@ describe('Navbar methods', () => {
     )
     expect(ctx.loading).toBe(false)
 
-    toastAddMock.mockClear()
-    localLoginMock.mockRejectedValueOnce({ response: { status: 429 } })
-    await Navbar.methods.handleLocalLogin.call(ctx)
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ summary: '登入失敗', detail: '登入失敗次數過多，請稍後再試' })
-    )
+    for (const [error, detail] of [
+      [{ response: { status: 429 } }, '登入失敗次數過多，請稍後再試'],
+      [new Error('Network Error'), '發生錯誤，請稍後再試'],
+    ]) {
+      localLoginMock.mockRejectedValueOnce(error)
+      await Navbar.methods.handleLocalLogin.call(ctx)
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ summary: '登入失敗', detail })
+      )
+    }
+
+    // Enter pressed again while the first login is on its way
+    localLoginMock.mockClear()
+    await Navbar.methods.handleLocalLogin.call({ ...ctx, loading: true })
+    expect(localLoginMock).not.toHaveBeenCalled()
   })
 
   it('opens login dialog and tracks dialog event', () => {
@@ -301,6 +305,45 @@ describe('Navbar methods', () => {
     await Navbar.methods.handleLogout.call(ctx)
     expect(routerPush).toHaveBeenCalledWith('/')
     expect(sessionStorage.getItem('auth-token')).toBeNull()
+  })
+
+  it('tells the server which browser logs out', async () => {
+    getPushSubscriptionMock.mockResolvedValueOnce({ endpoint: 'https://fcm.googleapis.com/abc' })
+    const ctx = { toast: { add: toastAddMock }, $router: { push: vi.fn() } }
+    await Navbar.methods.handleLogout.call(ctx)
+    expect(logoutMock).toHaveBeenCalledWith('https://fcm.googleapis.com/abc')
+  })
+
+  it('opens the notification center from a push notification', () => {
+    const ctx = {
+      checkAuthentication: vi.fn(),
+      openNotificationCenter: vi.fn(),
+      isAuthenticated: true,
+      $route: { path: '/archive', query: { notifications: 'open' } },
+      $router: { replace: vi.fn() },
+    }
+    const { handler } = Navbar.watch.$route
+    handler.call(ctx)
+    expect(ctx.openNotificationCenter).toHaveBeenCalledTimes(1)
+    // A reload does not open it again
+    expect(ctx.$router.replace).toHaveBeenCalledWith({ path: '/archive' })
+
+    handler.call({ ...ctx, $route: { path: '/archive', query: {} } })
+    handler.call({ ...ctx, isAuthenticated: false })
+    expect(ctx.openNotificationCenter).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the reports of the user from a push notification', () => {
+    const ctx = {
+      checkAuthentication: vi.fn(),
+      openIssueReportDialog: vi.fn(),
+      isAuthenticated: true,
+      $route: { path: '/archive', query: { reports: 'open' } },
+      $router: { replace: vi.fn() },
+    }
+    Navbar.watch.$route.handler.call(ctx)
+    expect(ctx.openIssueReportDialog).toHaveBeenCalledWith('mine')
+    expect(ctx.$router.replace).toHaveBeenCalledWith({ path: '/archive' })
   })
 
   it('opens notification center with auth guard', async () => {
@@ -414,12 +457,6 @@ describe('Navbar methods', () => {
       isAuthenticated: true,
       $router: { push: routerPush },
       issueReportVisible: false,
-      issueForm: {
-        type: 'bug',
-        title: 'Issue',
-        description: 'desc',
-        contact: 'contact',
-      },
       notificationStore: notificationStoreMock,
     }
 
@@ -429,34 +466,19 @@ describe('Navbar methods', () => {
     Navbar.methods.handleNavigateAdmin.call(ctx)
     expect(routerPush).toHaveBeenCalledWith('/admin')
 
-    // The page context is taken when the dialog opens and used for the report
-    const unregister = setIssueContextProvider(() => ({ page: 'archive', course: { id: 7 } }))
     Navbar.methods.openIssueReportDialog.call(ctx)
-    unregister()
     expect(trackEventMock).toHaveBeenCalledWith('open-issue-report')
     expect(ctx.issueReportVisible).toBe(true)
-    expect(ctx.issueArchiveContext).toEqual({ page: 'archive', course: { id: 7 } })
-    expect(Navbar.methods.getIssuePageContext.call(ctx).archiveContext).toEqual({
-      page: 'archive',
-      course: { id: 7 },
-    })
-
-    Navbar.methods.closeIssueReportDialog.call(ctx)
-    expect(ctx.issueReportVisible).toBe(false)
-    expect(ctx.issueForm.title).toBe('')
-
-    Navbar.methods.handleIssueReportDialogClose.call(ctx, false)
-    expect(ctx.issueForm.description).toBe('')
   })
 
-  it('skips archive navigation when not authenticated', () => {
+  it('leads guests from the title to the home page', () => {
     const routerPush = vi.fn()
     Navbar.methods.handleTitleClick.call({
       isAuthenticated: false,
       $router: { push: routerPush },
     })
 
-    expect(routerPush).not.toHaveBeenCalled()
+    expect(routerPush).toHaveBeenCalledWith('/')
   })
 
   it('starts Google login and closes the login dialog', () => {
@@ -502,183 +524,6 @@ describe('Navbar methods', () => {
     expect(ctx.loginVisible).toBe(false)
   })
 
-  it('opens AI exam dialog and handles loading outcomes', async () => {
-    const ctx = {
-      aiExamDialogVisible: false,
-      coursesList: null,
-      toast: { add: toastAddMock },
-    }
-
-    courseServiceListMock.mockResolvedValueOnce({ data: { freshman: [] } })
-    await Navbar.methods.openAIExamDialog.call(ctx)
-    expect(ctx.aiExamDialogVisible).toBe(true)
-    expect(courseServiceListMock).toHaveBeenCalled()
-    expect(ctx.coursesList).toEqual({ freshman: [] })
-
-    const errorCtx = {
-      aiExamDialogVisible: false,
-      coursesList: null,
-      toast: { add: toastAddMock },
-    }
-    toastAddMock.mockClear()
-    courseServiceListMock.mockRejectedValueOnce(new Error('failed'))
-    await Navbar.methods.openAIExamDialog.call(errorCtx)
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ severity: 'error', summary: '載入失敗' })
-    )
-
-    const unauthorizedCtx = {
-      aiExamDialogVisible: false,
-      coursesList: null,
-      toast: { add: toastAddMock },
-    }
-    toastAddMock.mockClear()
-    isUnauthorizedErrorMock.mockReturnValueOnce(true)
-    courseServiceListMock.mockRejectedValueOnce(new Error('unauthorized'))
-    await Navbar.methods.openAIExamDialog.call(unauthorizedCtx)
-    expect(toastAddMock).not.toHaveBeenCalled()
-
-    // The service keeps the list per login, so the dialog asks it every time it opens
-    const reopenCtx = {
-      aiExamDialogVisible: false,
-      coursesList: { freshman: [{ id: 1, name: 'Calc' }] },
-      toast: { add: toastAddMock },
-    }
-    toastAddMock.mockClear()
-    courseServiceListMock.mockClear()
-    courseServiceListMock.mockResolvedValueOnce({ data: { freshman: [{ id: 2, name: 'New' }] } })
-    await Navbar.methods.openAIExamDialog.call(reopenCtx)
-    expect(courseServiceListMock).toHaveBeenCalledTimes(1)
-    expect(reopenCtx.coursesList).toEqual({ freshman: [{ id: 2, name: 'New' }] })
-    expect(reopenCtx.aiExamDialogVisible).toBe(true)
-  })
-
-  it('formats issue body with system information', () => {
-    const ctx = {
-      getBrowserInfo: vi.fn(() => 'Chrome 120'),
-      getOSInfo: vi.fn(() => 'macOS 14.0'),
-      formatTimestamp: vi.fn(() => '2025/10/30 12:00:00 (UTC+8)'),
-    }
-    const systemInfo = {
-      userAgent: 'chrome ua',
-      platform: 'MacIntel',
-      language: 'zh-TW',
-      url: 'https://example.com',
-      route: { path: '/archive', name: 'ArchiveView', fullPath: '/archive?course=1' },
-      pageContext: {
-        archiveContext: {
-          course: { id: 101, name: '資料結構' },
-          filters: {
-            year: '2024',
-            professor: '王教授',
-            type: 'final',
-            hasAnswers: true,
-            searchQuery: '資',
-          },
-          preview: { open: true, archiveId: 201, name: '期末考' },
-        },
-      },
-      timestamp: '2025-10-30T00:00:00Z',
-    }
-
-    const bodyWithContact = Navbar.methods.formatIssueBody.call(
-      ctx,
-      '描述內容',
-      'contact@example.com',
-      systemInfo,
-      'bug'
-    )
-    expect(ctx.getBrowserInfo).toHaveBeenCalledWith('chrome ua')
-    expect(bodyWithContact).toContain('contact@example.com')
-    expect(bodyWithContact).toContain('## 頁面資訊')
-    expect(bodyWithContact).toContain('資料結構')
-    expect(bodyWithContact).toContain('year=2024')
-    expect(bodyWithContact).toContain('archiveId=201')
-
-    const bodyWithoutContact = Navbar.methods.formatIssueBody.call(
-      ctx,
-      '描述內容',
-      '',
-      systemInfo,
-      'question'
-    )
-    expect(bodyWithoutContact).not.toContain('聯絡方式')
-  })
-
-  it('detects browser and operating system variants', () => {
-    const chrome = Navbar.methods.getBrowserInfo.call({}, 'Chrome/120.0')
-    const firefox = Navbar.methods.getBrowserInfo.call({}, 'Firefox/118.0')
-    const safari = Navbar.methods.getBrowserInfo.call({}, 'Version Safari/16.4')
-    const edge = Navbar.methods.getBrowserInfo.call({}, 'Edge/118.0')
-    const unknown = Navbar.methods.getBrowserInfo.call({}, 'Other UA')
-
-    expect(chrome).toMatch(/Chrome/)
-    expect(firefox).toMatch(/Firefox/)
-    expect(safari).toMatch(/Safari/)
-    expect(edge).toMatch(/Edge/)
-    expect(unknown).toBe('Unknown Browser')
-
-    expect(Navbar.methods.getOSInfo.call({}, 'MacIntel', 'Mac OS X 13_6')).toContain('macOS')
-    expect(Navbar.methods.getOSInfo.call({}, 'Win', 'Windows NT 10.0')).toBe('Windows 10/11')
-    expect(Navbar.methods.getOSInfo.call({}, 'Linux', 'Linux x86_64')).toBe('Linux')
-    expect(Navbar.methods.getOSInfo.call({}, 'Android', 'Android 13.0')).toBe('Android 13.0')
-    expect(Navbar.methods.getOSInfo.call({}, 'iPhone', 'Mozilla/5.0 (iPhone; CPU OS 16_4)')).toBe(
-      'iOS 16.4'
-    )
-    expect(Navbar.methods.getOSInfo.call({}, 'Other', 'Unknown')).toBe('Other')
-  })
-
-  it('collects system info and formats timestamps', () => {
-    const info = Navbar.methods.getSystemInfo.call({})
-    expect(info).toMatchObject({
-      userAgent: navigator.userAgent,
-      platform: navigator.platform,
-      language: navigator.language,
-      url: window.location.href,
-      route: { path: null, name: null, fullPath: null },
-    })
-    expect(info).toHaveProperty('pageContext')
-    expect(typeof info.timestamp).toBe('string')
-
-    const formatted = Navbar.methods.formatTimestamp.call({}, '2024-01-01T00:00:00Z')
-    expect(formatted).toContain('(UTC+8)')
-  })
-
-  it('submits issue report through GitHub redirect', () => {
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => {})
-    const ctx = {
-      issueForm: {
-        type: 'bug',
-        title: '系統問題',
-        description: '詳細描述',
-        contact: 'contact@example.com',
-      },
-      toast: { add: toastAddMock },
-      closeIssueReportDialog: vi.fn(),
-      getSystemInfo: vi.fn(() => ({
-        userAgent: 'ua',
-        platform: 'platform',
-        language: 'zh-TW',
-        url: 'https://example.com',
-        timestamp: '2025-10-30T00:00:00Z',
-      })),
-      formatIssueBody: vi.fn(() => 'issue body'),
-    }
-
-    Navbar.methods.submitIssueReport.call(ctx)
-    expect(trackEventMock).toHaveBeenCalledWith(
-      'submit-issue-report',
-      expect.objectContaining({ type: 'bug', hasContact: true })
-    )
-    expect(ctx.formatIssueBody).toHaveBeenCalled()
-    expect(ctx.closeIssueReportDialog).toHaveBeenCalled()
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ severity: 'success', summary: '已跳轉到 GitHub' })
-    )
-    expect(openSpy).toHaveBeenCalled()
-    openSpy.mockRestore()
-  })
-
   it('computes menu helpers correctly', () => {
     const pendingCtx = {
       notificationStore: { latestUnseenNotification: { value: { id: 99 } } },
@@ -692,40 +537,35 @@ describe('Navbar methods', () => {
       userData: { is_admin: true },
       isDesktopView: true,
       invokeMenuAction: vi.fn((handler) => handler()),
-      openAIExamDialog: vi.fn(),
       openNotificationCenter: vi.fn(),
       openIssueReportDialog: vi.fn(),
       handleNavigateAdmin: vi.fn(),
       handleLogout: vi.fn(),
     }
     const actionsDesktop = Navbar.computed.moreActions.call(actionsCtxDesktop)
-    expect(actionsDesktop).toHaveLength(4)
+    expect(actionsDesktop.map((action) => action.label)).toEqual([
+      '公告中心',
+      '問題回報',
+      '系統管理',
+    ])
     actionsDesktop[0].command()
     expect(actionsCtxDesktop.invokeMenuAction).toHaveBeenCalled()
-    expect(actionsCtxDesktop.openAIExamDialog).toHaveBeenCalled()
+    expect(actionsCtxDesktop.openNotificationCenter).toHaveBeenCalled()
 
     const actionsCtxMobile = {
       isAuthenticated: true,
       userData: { is_admin: true },
       isDesktopView: false,
       invokeMenuAction: vi.fn((handler) => handler()),
-      openAIExamDialog: vi.fn(),
       openNotificationCenter: vi.fn(),
       openIssueReportDialog: vi.fn(),
       handleNavigateAdmin: vi.fn(),
       handleLogout: vi.fn(),
     }
     const actionsMobile = Navbar.computed.moreActions.call(actionsCtxMobile)
-    expect(actionsMobile).toHaveLength(6)
-    expect(actionsMobile[4]).toHaveProperty('separator')
-    expect(actionsMobile[5].label).toBe('登出')
-
-    const canSubmitCtx = {
-      issueForm: { type: 'bug', title: 'Title', description: 'Desc' },
-    }
-    expect(Navbar.computed.canSubmitIssue.call(canSubmitCtx)).toBeTruthy()
-    canSubmitCtx.issueForm.title = ' '
-    expect(Navbar.computed.canSubmitIssue.call(canSubmitCtx)).toBeFalsy()
+    expect(actionsMobile).toHaveLength(5)
+    expect(actionsMobile[3]).toHaveProperty('separator')
+    expect(actionsMobile[4].label).toBe('登出')
   })
 
   it('returns empty menu actions when unauthenticated', () => {
@@ -744,7 +584,6 @@ describe('Navbar methods', () => {
     }
 
     courseServiceClearCacheMock.mockClear()
-    userServiceForgetMeMock.mockClear()
     await Navbar.watch.isAuthenticated.call(ctx, true)
     expect(initSpy).toHaveBeenCalled()
     expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(1)
@@ -753,7 +592,7 @@ describe('Navbar methods', () => {
     await Navbar.watch.isAuthenticated.call(ctx, false)
     expect(notificationStoreMock.resetNotifications).toHaveBeenCalledTimes(1)
     expect(courseServiceClearCacheMock).toHaveBeenCalledTimes(2)
-    expect(userServiceForgetMeMock).toHaveBeenCalledTimes(2)
+    expect(resetMyArchivesMock).toHaveBeenCalledTimes(1)
   })
 
   it('renders template states for authentication transitions', async () => {
@@ -780,7 +619,6 @@ describe('Navbar methods', () => {
         },
         NotificationModal: false,
         NotificationCenterModal: false,
-        GenerateAIExamModal: false,
         Select: { name: 'SelectStub', template: '<select><slot /></select>' },
         InputText: { name: 'InputTextStub', template: '<input />' },
         Textarea: { name: 'TextareaStub', template: '<textarea></textarea>' },

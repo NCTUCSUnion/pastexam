@@ -3,7 +3,7 @@
     class="h-full flex flex-column align-items-center justify-content-center code-background relative"
     :class="{ 'text-gray-100': isDarkTheme, 'text-gray-900': !isDarkTheme }"
   >
-    <span class="code-background-layer" aria-hidden="true"></span>
+    <CodeBackground />
     <div
       class="text-left px-4 w-full max-w-2xl relative z-1 flex-1 flex align-items-center justify-content-center"
       style="margin-top: -10vh"
@@ -31,24 +31,35 @@
               </div>
             </div>
           </template>
-          <pre
-            v-else
-            class="font-mono text-sm sm:text-base md:text-lg whitespace-pre-wrap text-left p-4 border-round shadow-2 m-0 w-full overflow-hidden"
-            :style="{ backgroundColor: 'var(--code-bg)', opacity: 0.8 }"
-          ><code ref="codeEl" class="typewriter"></code></pre>
+          <div v-else class="relative w-full">
+            <pre
+              class="font-mono text-sm sm:text-base md:text-lg whitespace-pre-wrap text-left p-4 border-round shadow-2 m-0 w-full overflow-hidden"
+              :style="{ backgroundColor: 'var(--code-bg)', opacity: 0.8 }"
+            ><code ref="codeEl" class="typewriter"></code></pre>
+            <a
+              href="https://github.com/NCTUCSUnion/pastexam"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="repository-link absolute bottom-0 right-0 py-1 px-2 text-xs tracking-wider"
+              :style="{
+                ...badgeStyle,
+                borderTopLeftRadius: '0.5rem',
+                borderBottomRightRadius: '0.5rem',
+              }"
+              :aria-label="`GitHub 儲存庫，目前版本 ${appVersion}`"
+            >
+              <i class="pi pi-github text-xs" aria-hidden="true" />
+              {{ appVersion }}
+            </a>
+          </div>
 
           <div
             v-if="!isLoading"
             class="language-badge absolute top-0 right-0 py-1 px-2 text-xs uppercase tracking-wider"
             :style="{
-              backgroundColor: isDarkTheme ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
-              color: isDarkTheme ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.9)',
+              ...badgeStyle,
               borderTopRightRadius: '0.5rem',
               borderBottomLeftRadius: '0.5rem',
-              backdropFilter: 'blur(4px)',
-              border: isDarkTheme
-                ? '1px solid rgba(255, 255, 255, 0.2)'
-                : '1px solid rgba(0, 0, 0, 0.1)',
             }"
           >
             {{ language }}
@@ -89,7 +100,7 @@
                   color: isDarkTheme ? 'rgba(255, 255, 255, 0.7)' : 'rgba(0, 0, 0, 0.6)',
                 }"
               >
-                {{ animatedValues[stat.key] }}
+                {{ statisticValues[stat.key] }}
               </div>
             </div>
           </div>
@@ -106,36 +117,30 @@ defineOptions({
 
 import { ref, onMounted, computed, onUnmounted, nextTick } from 'vue'
 import { useTheme } from '../utils/useTheme'
+import CodeBackground from '../components/CodeBackground.vue'
 import { memeService, statisticsService } from '../api'
 
 const { isDarkTheme } = useTheme()
 const codeEl = ref(null)
 const selectedMeme = ref({ code: '', language: '' })
-const fullText = computed(() => selectedMeme.value.code)
 const language = computed(() => selectedMeme.value.language)
 const isLoading = ref(true)
 
-const statisticsData = ref({
-  totalUsers: 0,
-  totalDownloads: 0,
-  onlineUsers: 0,
-  totalArchives: 0,
-  totalCourses: 0,
-  activeToday: 0,
-})
+// The two labels in the corners of the code
+const badgeStyle = computed(() => ({
+  backgroundColor: isDarkTheme.value ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
+  color: isDarkTheme.value ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.9)',
+  backdropFilter: 'blur(4px)',
+  border: isDarkTheme.value ? '1px solid rgba(255, 255, 255, 0.2)' : '1px solid rgba(0, 0, 0, 0.1)',
+}))
 
-const animatedValues = ref({
-  totalUsers: 0,
-  totalDownloads: 0,
-  onlineUsers: 0,
-  totalArchives: 0,
-  totalCourses: 0,
-  activeToday: 0,
-})
+// The release this was built from; only the image build sets it
+const appVersion = import.meta.env.VITE_APP_VERSION || 'dev'
 
+const statisticValues = ref({})
 const statsLoaded = ref(false)
 
-const statistics = computed(() => [
+const statistics = [
   {
     key: 'totalUsers',
     label: '總用戶數',
@@ -172,10 +177,9 @@ const statistics = computed(() => [
     icon: 'pi pi-chart-line',
     color: '#26A69A',
   },
-])
+]
 
 let typingInterval
-let animationIntervals = {}
 
 // highlight.js is most of this page's code; fetch it alongside the API calls
 const loadHighlighter = () =>
@@ -193,7 +197,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   clearInterval(typingInterval)
-  Object.values(animationIntervals).forEach(clearInterval)
 })
 
 async function fetchRandomMeme(highlighter) {
@@ -250,12 +253,7 @@ function startTypewriter(highlightCode) {
   if (!target) return
   target.replaceChildren()
 
-  if (!fullText.value) {
-    console.error('fullText.value is undefined or empty')
-    return
-  }
-
-  const { fragment, nodes } = prepareTypewriterNodes(fullText.value, highlightCode)
+  const { fragment, nodes } = prepareTypewriterNodes(selectedMeme.value.code, highlightCode)
   target.append(fragment)
 
   let nodeIndex = 0
@@ -279,9 +277,10 @@ async function fetchStatistics() {
   try {
     const response = await statisticsService.getSystemStatistics()
 
-    if (response.data && response.data.data) {
-      statisticsData.value = response.data.data
-      animateCounters()
+    if (response.data?.success && response.data.data) {
+      statisticValues.value = Object.fromEntries(
+        Object.entries(response.data.data).map(([key, value]) => [key, formatNumber(value)])
+      )
       statsLoaded.value = true
     } else {
       console.error('Invalid API response format:', response.data)
@@ -289,38 +288,9 @@ async function fetchStatistics() {
     }
   } catch (error) {
     console.error('Error fetching statistics:', error)
-    const nanData = {
-      totalUsers: NaN,
-      totalDownloads: NaN,
-      onlineUsers: NaN,
-      totalArchives: NaN,
-      totalCourses: NaN,
-      activeToday: NaN,
-    }
-
-    statisticsData.value = nanData
-    animatedValues.value = {
-      totalUsers: 'NaN',
-      totalDownloads: 'NaN',
-      onlineUsers: 'NaN',
-      totalArchives: 'NaN',
-      totalCourses: 'NaN',
-      activeToday: 'NaN',
-    }
+    statisticValues.value = Object.fromEntries(statistics.map(({ key }) => [key, 'NaN']))
     statsLoaded.value = true
   }
-}
-
-function animateCounters() {
-  Object.keys(statisticsData.value).forEach((key) => {
-    const targetValue = statisticsData.value[key]
-
-    if (animationIntervals[key]) {
-      clearInterval(animationIntervals[key])
-    }
-
-    animatedValues.value[key] = formatNumber(targetValue)
-  })
 }
 
 function formatNumber(num) {
@@ -504,6 +474,10 @@ function formatNumber(num) {
   vertical-align: text-bottom;
   margin-left: 2px;
   position: relative;
+}
+
+.repository-link {
+  text-decoration: none;
 }
 
 /* Statistics Panel Styles */

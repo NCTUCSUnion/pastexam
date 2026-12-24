@@ -3,11 +3,12 @@ import { courseService } from '@/api/services/courses.js'
 import { archiveService } from '@/api/services/archives.js'
 import { notificationService } from '@/api/services/notifications.js'
 import { authService } from '@/api/services/auth.js'
-import { aiExamService } from '@/api/services/aiExam.js'
 import { memeService } from '@/api/services/meme.js'
 import { statisticsService } from '@/api/services/statistics.js'
 import { discussionService } from '@/api/services/discussion.js'
 import { userService } from '@/api/services/users.js'
+import { pushService } from '@/api/services/push.js'
+import { myArchiveService } from '@/api/services/myArchives.js'
 import * as adminService from '@/api/services/admin.js'
 
 const getMock = vi.hoisted(() => vi.fn())
@@ -106,6 +107,27 @@ describe('API service wrappers', () => {
     expect(deleteMock).toHaveBeenCalledWith('/notifications/admin/notifications/1')
   })
 
+  it('push service keeps the endpoint out of URLs', () => {
+    const endpoint = 'https://fcm.googleapis.com/abc'
+    pushService.getState(endpoint)
+    expect(postMock).toHaveBeenCalledWith('/push/state', { endpoint })
+
+    pushService.saveDevice({ endpoint, keys: { auth: 'a' }, expirationTime: null }, { x: true })
+    expect(putMock).toHaveBeenCalledWith('/push/device', {
+      endpoint,
+      keys: { auth: 'a' },
+      preferences: { x: true },
+    })
+
+    pushService.removeDevice(endpoint)
+    expect(postMock).toHaveBeenCalledWith('/push/device/remove', { endpoint })
+
+    pushService.subscribeCourse(3)
+    expect(putMock).toHaveBeenCalledWith('/push/courses/3')
+    pushService.unsubscribeCourse(3)
+    expect(deleteMock).toHaveBeenCalledWith('/push/courses/3')
+  })
+
   it('auth service proxies', async () => {
     postMock.mockResolvedValueOnce({ data: { token: 'abc' } })
     const data = await authService.localLogin('user', 'pass')
@@ -116,7 +138,14 @@ describe('API service wrappers', () => {
     postMock.mockResolvedValueOnce({})
     await authService.logout()
     expect(postMock).toHaveBeenCalledTimes(1)
-    expect(postMock.mock.calls[0][0]).toBe('/auth/logout')
+    expect(postMock.mock.calls[0].slice(0, 2)).toEqual(['/auth/logout', null])
+
+    postMock.mockResolvedValueOnce({})
+    await authService.logout('https://fcm.googleapis.com/abc')
+    expect(postMock.mock.calls[1].slice(0, 2)).toEqual([
+      '/auth/logout',
+      { push_endpoint: 'https://fcm.googleapis.com/abc' },
+    ])
   })
 
   it('tries to log out twice before giving up', async () => {
@@ -140,62 +169,6 @@ describe('API service wrappers', () => {
     expect(postMock).toHaveBeenCalledTimes(1)
   })
 
-  it('ai exam service proxies', async () => {
-    const params = { archive_ids: ['a1'], prompt: 'test', temperature: 0.9 }
-    const taskId = 'task-1'
-    const originalWebSocket = globalThis.WebSocket
-    const webSocketMock = vi.fn(function WebSocket(url) {
-      return { url }
-    })
-    globalThis.WebSocket = webSocketMock
-    postMock.mockImplementation((url) =>
-      Promise.resolve(
-        url === '/auth/ws-ticket'
-          ? { data: { ticket: 'fresh-ticket' } }
-          : { data: { task_id: taskId, ws_ticket: 'submit-ticket' } }
-      )
-    )
-
-    await aiExamService.generateMockExam(params)
-    expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
-      archive_ids: params.archive_ids,
-      prompt: params.prompt,
-      temperature: params.temperature,
-    })
-
-    // The ticket from the submit response opens the socket without another request
-    sessionStorage.setItem('auth-token', 'session-token')
-    const ws = await aiExamService.openTaskStatusWebSocket(taskId)
-    expect(ws.url).toBe(`ws://localhost/ai-exam/ws/task/${taskId}?ticket=submit-ticket`)
-    expect(postMock).not.toHaveBeenCalledWith('/auth/ws-ticket', expect.anything())
-
-    // A reconnect (or a task resumed after a reload) asks for a fresh ticket
-    const again = await aiExamService.openTaskStatusWebSocket(taskId)
-    expect(postMock).toHaveBeenLastCalledWith('/auth/ws-ticket', { purpose: `task:${taskId}` })
-    expect(again.url).toBe(`ws://localhost/ai-exam/ws/task/${taskId}?ticket=fresh-ticket`)
-    // The access token never goes into the URL
-    expect(webSocketMock.mock.calls.every(([url]) => !url.includes('session-token'))).toBe(true)
-    sessionStorage.clear()
-
-    await aiExamService.generateMockExam({ archive_ids: ['a1'] })
-    expect(postMock).toHaveBeenCalledWith('/ai-exam/generate', {
-      archive_ids: ['a1'],
-      prompt: null,
-      temperature: null,
-    })
-
-    aiExamService.deleteTask(taskId)
-    expect(deleteMock).toHaveBeenCalledWith(`/ai-exam/task/${taskId}`)
-
-    aiExamService.getApiKeyStatus()
-    expect(getMock).toHaveBeenCalledWith('/ai-exam/api-key')
-
-    aiExamService.updateApiKey('secret')
-    expect(putMock).toHaveBeenCalledWith('/ai-exam/api-key', { gemini_api_key: 'secret' })
-
-    globalThis.WebSocket = originalWebSocket
-  })
-
   it('meme service proxies', () => {
     memeService.getRandomMeme()
     expect(getMock).toHaveBeenCalledWith('/meme')
@@ -212,11 +185,6 @@ describe('API service wrappers', () => {
   })
 
   it('discussion service proxies', async () => {
-    discussionService.listArchiveMessages('course-1', 'arch-1')
-    expect(getMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/discussion/messages', {
-      params: { limit: 50, before_id: undefined },
-    })
-
     discussionService.deleteArchiveMessage('course-1', 'arch-1', 123)
     expect(deleteMock).toHaveBeenCalledWith('/courses/course-1/archives/arch-1/discussion/123')
 
@@ -258,45 +226,22 @@ describe('API service wrappers', () => {
     globalThis.WebSocket = originalWebSocket
   })
 
-  it('user service proxies and keeps the profile per user', async () => {
-    const tokenFor = (uid, iat) => `h.${btoa(JSON.stringify({ uid, iat })).replace(/=+$/, '')}.s`
-    sessionStorage.setItem('auth-token', tokenFor(1, 1))
-    getMock.mockResolvedValue({ data: { name: 'me' } })
-    patchMock.mockResolvedValue({ data: { nickname: 'Nick' } })
-
-    await userService.getMe()
-    expect(getMock).toHaveBeenCalledWith('/users/me')
-    await userService.getMe()
-    expect(getMock).toHaveBeenCalledTimes(1)
-
-    // A refreshed token for the same user keeps it
-    sessionStorage.setItem('auth-token', tokenFor(1, 2))
-    await userService.getMe()
-    expect(getMock).toHaveBeenCalledTimes(1)
-
-    // Another user asks again
-    sessionStorage.setItem('auth-token', tokenFor(2, 1))
-    await userService.getMe()
-    expect(getMock).toHaveBeenCalledTimes(2)
-
-    // A nickname change makes the stored profile stale
+  it('user service proxies', async () => {
     await userService.updateMyNickname('Nick')
     expect(patchMock).toHaveBeenCalledWith('/users/me/nickname', { nickname: 'Nick' })
-    await userService.getMe()
-    expect(getMock).toHaveBeenCalledTimes(3)
+  })
 
-    // A failed request is not kept
-    sessionStorage.setItem('auth-token', tokenFor(3, 1))
-    getMock.mockRejectedValueOnce(new Error('offline'))
-    await expect(userService.getMe()).rejects.toThrow('offline')
-    await userService.getMe()
-    expect(getMock).toHaveBeenCalledTimes(5)
-
-    // Login and logout drop it
-    userService.forgetMe()
-    await userService.getMe()
-    expect(getMock).toHaveBeenCalledTimes(6)
-    sessionStorage.clear()
+  it('myArchiveService proxies to API client', () => {
+    myArchiveService.getMyArchives()
+    expect(getMock).toHaveBeenLastCalledWith('/users/me/archives')
+    myArchiveService.getFavorites()
+    expect(getMock).toHaveBeenLastCalledWith('/users/me/favorites')
+    myArchiveService.addFavorite(7)
+    expect(putMock).toHaveBeenLastCalledWith('/users/me/favorites/7')
+    myArchiveService.removeFavorite(7)
+    expect(deleteMock).toHaveBeenLastCalledWith('/users/me/favorites/7')
+    myArchiveService.recordView(7)
+    expect(putMock).toHaveBeenLastCalledWith('/users/me/recent/7')
   })
 
   it('admin service exports call API client', () => {

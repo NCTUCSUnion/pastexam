@@ -21,9 +21,7 @@ test.describe('Admin Dashboard › Notifications', () => {
     await page.goto('/admin', { waitUntil: 'networkidle' })
     await expect(page).toHaveURL(/\/admin$/)
 
-    const tabs = page.getByRole('tab')
-    await expect(tabs).toHaveCount(3)
-    await clickWhenVisible(tabs.nth(2))
+    await clickWhenVisible(page.getByRole('tab', { name: '公告管理' }))
 
     const maintenanceRow = page.getByRole('row', { name: /系統維護公告/ })
     await expect(maintenanceRow).toBeVisible()

@@ -10,6 +10,8 @@ engine = create_async_engine(
     future=True,
     # Check pooled connections before use so a database restart does not fail requests
     pool_pre_ping=True,
+    # Keep values such as push endpoints out of the log when a query fails
+    hide_parameters=True,
 )
 
 AsyncSessionLocal = sessionmaker(
@@ -19,7 +21,4 @@ AsyncSessionLocal = sessionmaker(
 
 async def get_session() -> AsyncSession:
     async with AsyncSessionLocal() as session:
-        try:
-            yield session
-        finally:
-            await session.close()
+        yield session

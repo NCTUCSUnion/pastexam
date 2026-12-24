@@ -42,10 +42,11 @@ export function getCurrentUser() {
     email: decoded.email,
     name: decoded.name,
     is_admin: decoded.is_admin || false,
-    avatar: decoded.avatar_url,
-    roles: decoded.realm_roles || {},
   }
 }
+
+// For what is kept per user, not per token: a refreshed token is still the same user's
+export const getCurrentUserId = () => getCurrentUser()?.id ?? null
 
 export function isAuthenticated() {
   const token = getSessionItem(TOKEN_KEY)

@@ -67,10 +67,6 @@ updates:
         update-types:
           - "minor"
           - "patch"
-    ignore:
-      # marked-katex-extension (latest 5.1.13) supports katex <0.19 only
-      - dependency-name: "katex"
-        versions: [">=0.19.0"]
 
   - package-ecosystem: "docker"
     directory: "/backend"
@@ -100,6 +96,27 @@ updates:
       prefix: "chore"
     groups:
       docker-frontend-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/docker"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "07:00"
+      timezone: "Asia/Taipei"
+    commit-message:
+      prefix: "chore"
+    ignore:
+      # A new major version cannot read the data of the old one
+      - dependency-name: "postgres"
+        update-types:
+          - "version-update:semver-major"
+    groups:
+      docker-compose-minor-patch:
         update-types:
           - "minor"
           - "patch"

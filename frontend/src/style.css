@@ -11,8 +11,6 @@
   --code-text: #212529;
   --title-gradient-start: #495057;
   --title-gradient-end: #6c757d;
-  /* Tile of the drifting code background */
-  --code-bg-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300' viewBox='0 0 300 300'><text x='20' y='30' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>{}</text><text x='170' y='80' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>for()</text><text x='60' y='150' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>if()</text><text x='200' y='200' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>while</text><text x='120' y='240' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>;</text><text x='40' y='100' font-family='monospace' font-size='10' fill='rgba(60,60,60,0.16)'>==</text></svg>");
 
   /* Code highlighting - Light theme */
   --code-keyword: #d73a49;
@@ -40,7 +38,6 @@
   --code-text: #f8f8f2;
   --title-gradient-start: #a2a9b0;
   --title-gradient-end: #d5d9e0;
-  --code-bg-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300' viewBox='0 0 300 300'><text x='20' y='30' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>{}</text><text x='170' y='80' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>for()</text><text x='60' y='150' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>if()</text><text x='200' y='200' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>while</text><text x='120' y='240' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>;</text><text x='40' y='100' font-family='monospace' font-size='10' fill='rgba(255,255,255,0.12)'>==</text></svg>");
 
   /* Code highlighting - Dark theme (brighter) */
   --code-keyword: #ff92df;
@@ -80,10 +77,7 @@ html.dark {
   height: 64px !important;
 }
 
-/* Drifting code-pattern background (Home, NotFound, LoginCallback). The pattern is drawn on
-   a pseudo-element that moves with transform, so the browser only moves a layer each frame
-   instead of repainting the whole page. The tile is 300px, so moving by whole tiles loops
-   seamlessly. */
+/* Code symbols behind the page (Home, NotFound, LoginCallback), drawn by CodeBackground.vue */
 .code-background {
   position: relative;
   isolation: isolate;
@@ -97,45 +91,31 @@ html.dark {
   z-index: -1;
 }
 
-.code-background-layer::before {
-  content: '';
-  position: absolute;
-  top: -300px;
-  left: -600px;
-  right: 0;
-  bottom: 0;
-  background-image: var(--code-bg-image);
-  will-change: transform;
-  animation: codeBackgroundDrift 21s linear infinite;
-}
-
-@keyframes codeBackgroundDrift {
-  to {
-    transform: translate(600px, 300px);
-  }
-}
-
-/* Narrow screens drifted almost straight down before, so keep that */
-@media (max-width: 767px) {
-  .code-background-layer::before {
-    animation: codeBackgroundDriftDown 25s linear infinite;
-  }
-}
-
-@keyframes codeBackgroundDriftDown {
-  to {
-    transform: translate(0, 300px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .code-background-layer::before {
-    animation: none;
-  }
+.code-background-layer canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 /* Disable PrimeVue component transitions (prevents theme-switch fade effects) */
 .p-component,
 .p-component * {
   transition: none !important;
+}
+
+/* iPhones zoom the page in when a text field smaller than 16px gets the focus */
+@media (pointer: coarse) {
+  .p-inputtext,
+  .p-textarea,
+  .p-select-label {
+    font-size: 16px !important;
+  }
+}
+
+/* Deleting stands out in the menu of an archive card */
+.card-menu-delete {
+  --p-menu-item-color: var(--p-red-500);
+  --p-menu-item-focus-color: var(--p-red-500);
+  --p-menu-item-icon-color: var(--p-red-500);
+  --p-menu-item-icon-focus-color: var(--p-red-500);
 }

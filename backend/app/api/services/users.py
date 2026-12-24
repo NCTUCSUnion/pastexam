@@ -2,13 +2,14 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import or_
 from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.db.session import get_session
 from app.models.models import (
+    LogAction,
     User,
     UserCreate,
     UserNicknameUpdate,
@@ -23,6 +24,7 @@ from app.utils.auth import (
     get_password_hash,
     require_admin,
 )
+from app.utils.operation_log import list_changes, log_change, user_target
 from app.utils.sessions import revoke_user_sessions
 
 router = APIRouter()
@@ -81,14 +83,11 @@ async def get_users(
     elif status_filter == "suspended":
         filters.append(User.deleted_at.is_not(None))
     if search and search.strip():
-        escaped = (
-            search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        )
-        pattern = f"%{escaped}%"
+        text = search.strip()
         filters.append(
             or_(
-                User.name.ilike(pattern, escape="\\"),
-                User.email.ilike(pattern, escape="\\"),
+                User.name.icontains(text, autoescape=True),
+                User.email.icontains(text, autoescape=True),
             )
         )
     if is_admin is not None:
@@ -113,14 +112,13 @@ async def get_users(
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
-    return UserPage(
-        items=result.scalars().all(), total=total, page=page, page_size=page_size
-    )
+    return UserPage(items=result.scalars().all(), total=total)
 
 
 @router.post("/admin/users", response_model=UserRead)
 async def create_user(
     user_data: UserCreate,
+    request: Request = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
@@ -152,6 +150,15 @@ async def create_user(
     )
 
     db.add(user)
+    await db.flush()
+    await log_change(
+        db,
+        request,
+        current_user.user_id,
+        LogAction.CREATE_USER,
+        user_target(user),
+        is_admin=user.is_admin,
+    )
     await db.commit()
     await db.refresh(user)
 
@@ -178,6 +185,7 @@ async def get_me(
 @router.patch("/me/nickname", response_model=UserRead)
 async def update_my_nickname(
     payload: UserNicknameUpdate,
+    request: Request = None,
     current_user: UserRoles = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ):
@@ -196,16 +204,32 @@ async def update_my_nickname(
             detail=f"暱稱超出 {NICKNAME_MAX_LENGTH} 字",
         )
 
+    before = {"nickname": user.nickname}
     user.nickname = nickname
+    if changes := list_changes(before, {"nickname": nickname}):
+        await log_change(
+            db,
+            request,
+            user.id,
+            LogAction.UPDATE_USER,
+            user_target(user),
+            changes=changes,
+        )
     await db.commit()
     await db.refresh(user)
     return user
+
+
+def _user_fields(user: User) -> dict:
+    """What the operation log compares before and after an edit."""
+    return {"name": user.name, "email": user.email, "is_admin": user.is_admin}
 
 
 @router.put("/admin/users/{user_id}", response_model=UserRead)
 async def update_user(
     user_id: int,
     user_data: UserUpdate,
+    request: Request = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
@@ -221,6 +245,7 @@ async def update_user(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
 
+    before = _user_fields(user)
     if user_data.name is not None:
         result = await db.execute(
             select(User).where(User.name == user_data.name, User.id != user_id)
@@ -251,6 +276,19 @@ async def update_user(
     if user_data.is_admin is not None:
         user.is_admin = user_data.is_admin
 
+    changes = list_changes(before, _user_fields(user))
+    if user_data.password is not None:
+        # That it was changed, never a value
+        changes.append({"field": "password"})
+    if changes:
+        await log_change(
+            db,
+            request,
+            current_user.user_id,
+            LogAction.UPDATE_USER,
+            user_target(user),
+            changes=changes,
+        )
     await db.commit()
     await db.refresh(user)
     if user_data.password is not None:
@@ -263,6 +301,7 @@ async def update_user(
 @router.delete("/admin/users/{user_id}")
 async def delete_user(
     user_id: int,
+    request: Request = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
@@ -286,6 +325,13 @@ async def delete_user(
     user.deleted_at = datetime.now(UTC)
     # Restoring brings the account back as a regular user
     user.is_admin = False
+    await log_change(
+        db,
+        request,
+        current_user.user_id,
+        LogAction.SUSPEND_USER,
+        user_target(user),
+    )
     await db.commit()
     # Restoring the account later must not bring old logins back
     await revoke_user_sessions(user_id)
@@ -296,6 +342,7 @@ async def delete_user(
 @router.post("/admin/users/{user_id}/restore", response_model=UserRead)
 async def restore_user(
     user_id: int,
+    request: Request = None,
     current_user: UserRoles = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
@@ -316,6 +363,13 @@ async def restore_user(
     user.deleted_at = None
     # Users deleted before suspensions existed may still carry is_admin
     user.is_admin = False
+    await log_change(
+        db,
+        request,
+        current_user.user_id,
+        LogAction.RESTORE_USER,
+        user_target(user),
+    )
     await db.commit()
     await db.refresh(user)
 

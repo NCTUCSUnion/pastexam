@@ -43,3 +43,16 @@ export const deleteUser = (userId) => {
 export const restoreUser = (userId) => {
   return api.post(`/users/admin/users/${userId}/restore`)
 }
+
+export const getOperationLogs = (params) => {
+  return api.get('/operation-logs', { params })
+}
+
+export const getSystemStatus = () => {
+  return api.get('/system-status')
+}
+
+// Checks everything now; answers like getSystemStatus
+export const checkSystem = () => {
+  return api.post('/system-status/check')
+}

@@ -10,11 +10,31 @@
     :dismissableMask="true"
     :maximizable="true"
     :autoFocus="false"
-    @maximize="handleMaximize"
-    @unmaximize="handleUnmaximize"
     @hide="onHide"
   >
     <template #maximizebutton="{ maximized, maximizeCallback }">
+      <Button
+        v-if="courseId && archiveId"
+        :icon="favorite ? 'pi pi-star-fill' : 'pi pi-star'"
+        severity="secondary"
+        text
+        rounded
+        :aria-label="favorite ? '取消收藏' : '收藏'"
+        :title="favorite ? '取消收藏' : '收藏'"
+        style="width: 2.5rem; height: 2.5rem; padding: 0"
+        @click="emit('toggle-favorite')"
+      />
+      <Button
+        v-if="courseId && archiveId"
+        icon="pi pi-share-alt"
+        severity="secondary"
+        text
+        rounded
+        aria-label="分享"
+        title="複製連結"
+        style="width: 2.5rem; height: 2.5rem; padding: 0"
+        @click="copyLink"
+      />
       <Button
         v-if="discussionEnabled"
         :icon="discussionOpen ? 'pi pi-comments' : 'pi pi-comment'"
@@ -25,7 +45,9 @@
         style="width: 2.5rem; height: 2.5rem; padding: 0"
         @click="handleDiscussionClick"
       />
+      <!-- A phone has no room for it, and the dialog fills nearly all of it anyway -->
       <Button
+        v-if="!isMobile"
         :icon="maximized ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"
         severity="secondary"
         text
@@ -36,10 +58,10 @@
       />
     </template>
     <template #header>
-      <div class="flex align-items-center gap-2.5">
+      <div class="flex align-items-center gap-2.5 min-w-0">
         <i class="pi pi-file-pdf text-2xl" />
-        <div class="flex flex-column">
-          <div class="text-xl leading-tight">
+        <div class="flex flex-column min-w-0">
+          <div class="text-xl leading-tight truncate" :title="title">
             {{ title }}
           </div>
           <div
@@ -103,6 +125,7 @@
             v-if="discussionPanelMounted"
             :courseId="courseId"
             :archiveId="archiveId"
+            :enabled="discussionReady"
             width="100%"
             @desktop-default-open-change="handleDesktopDefaultOpenChange"
           />
@@ -111,6 +134,39 @@
     </div>
 
     <template #footer>
+      <div class="flex gap-2 mr-auto">
+        <Button
+          v-if="courseId && archiveId"
+          label="回報"
+          icon="pi pi-flag"
+          severity="secondary"
+          aria-haspopup="dialog"
+          @click="showReport = true"
+        />
+        <Button
+          v-if="attachments.length"
+          :label="`附件 (${attachments.length})`"
+          icon="pi pi-paperclip"
+          severity="secondary"
+          aria-haspopup="dialog"
+          @click="attachmentsPopover.toggle($event)"
+        />
+        <Popover ref="attachmentsPopover" class="w-80 max-w-[90vw]" aria-label="附件">
+          <AttachmentList :files="attachments" class="max-h-[50vh] overflow-y-auto">
+            <template #action="{ file }">
+              <Button
+                icon="pi pi-download"
+                severity="secondary"
+                size="small"
+                text
+                rounded
+                :aria-label="`下載 ${file.name}`"
+                @click="emit('download-attachment', file)"
+              />
+            </template>
+          </AttachmentList>
+        </Popover>
+      </div>
       <Button
         v-if="showDownload"
         label="下載"
@@ -121,6 +177,13 @@
       />
     </template>
   </Dialog>
+
+  <ReportArchiveDialog
+    v-if="reportMounted"
+    v-model:visible="showReport"
+    :archiveId="archiveId"
+    :archiveTitle="[courseName, displayYear, archiveTypeLabel].filter(Boolean).join(' ')"
+  />
 
   <Dialog
     v-if="discussionEnabled"
@@ -165,10 +228,10 @@
         ref="discussionPanelRef"
         :courseId="courseId"
         :archiveId="archiveId"
+        :enabled="discussionReady"
         width="100%"
         class="discussion-modal-panel"
         :showHeader="false"
-        :showSettings="false"
         @desktop-default-open-change="handleDesktopDefaultOpenChange"
       />
     </div>
@@ -176,9 +239,18 @@
 </template>
 
 <script setup>
+import { useToast } from 'primevue/usetoast'
 import { useBreakpoint } from '../utils/useBreakpoint'
 import { ARCHIVE_TYPES } from '../constants/archive'
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue'
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 // No '@tato30/vue-pdf/style.css': it only styles the text and annotation layers,
@@ -186,8 +258,14 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { VuePDF } from '@tato30/vue-pdf/minimal'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
+import AttachmentList from './AttachmentList.vue'
+import { useMountOnce } from '../utils/useMountOnce'
 import { getBooleanPreference } from '../utils/usePreferences'
 import { STORAGE_KEYS } from '../utils/storage'
+import { sharedArchiveLink } from '../utils/sharedArchive'
+import { trackEvent, EVENTS } from '../utils/analytics'
+
+const ReportArchiveDialog = defineAsyncComponent(() => import('./ReportArchiveDialog.vue'))
 
 // The minimal build leaves the worker to us; serve the version-matched file ourselves
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl
@@ -239,17 +317,29 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
-  showDownload: {
+  favorite: {
     type: Boolean,
-    default: true,
+    default: false,
   },
-  showDiscussion: {
+  // As { id, name, size }
+  attachments: {
+    type: Array,
+    default: () => [],
+  },
+  showDownload: {
     type: Boolean,
     default: true,
   },
 })
 
-const emit = defineEmits(['update:visible', 'hide', 'load', 'error', 'download'])
+const emit = defineEmits([
+  'update:visible',
+  'hide',
+  'error',
+  'download',
+  'download-attachment',
+  'toggle-favorite',
+])
 
 useUnauthorizedEvent(() => {
   emit('update:visible', false)
@@ -263,7 +353,6 @@ const localVisible = computed({
 const defaultDiscussionOpen = (mobile) =>
   mobile ? false : getBooleanPreference(DESKTOP_DEFAULT_OPEN_KEY, true)
 
-const isMaximized = ref(false)
 const { isMobile } = useBreakpoint()
 const discussionOpen = ref(defaultDiscussionOpen(isMobile.value))
 // The side panel opens a WebSocket and loads the history, so it is only created once
@@ -274,23 +363,23 @@ watch(discussionOpen, (open) => {
 })
 const discussionModalVisible = ref(false)
 const discussionPanelRef = ref(null)
-const discussionEnabled = computed(
-  () => props.showDiscussion && Boolean(props.courseId) && Boolean(props.archiveId)
-)
+const discussionEnabled = computed(() => Boolean(props.courseId) && Boolean(props.archiveId))
 
 const archiveTypeLabel = computed(() => {
   const archiveTypeKey = (props.archiveType || '').trim().toLowerCase()
   return ARCHIVE_TYPES[archiveTypeKey] || (props.archiveType || '').trim()
 })
 
-const metaTextItems = computed(() => {
-  let year = ''
-  if (props.academicYear instanceof Date) {
-    year = String(props.academicYear.getFullYear())
-  } else if (props.academicYear !== null && props.academicYear !== undefined) {
-    year = String(props.academicYear).trim()
-  }
+const displayYear = computed(() => {
+  if (props.academicYear instanceof Date) return String(props.academicYear.getFullYear())
+  return String(props.academicYear ?? '').trim()
+})
 
+const showReport = ref(false)
+const reportMounted = useMountOnce(showReport)
+
+const metaTextItems = computed(() => {
+  const year = displayYear.value
   const courseName = (props.courseName || '').trim()
   const professorName = (props.professorName || '').trim()
   const typeLabel = (archiveTypeLabel.value || '').trim()
@@ -303,13 +392,17 @@ const metaTextItems = computed(() => {
   ].filter(Boolean)
 })
 
+const attachmentsPopover = ref(null)
 const downloading = ref(false)
 const pdfLoading = ref(false)
 const pdfError = ref(false)
 const renderPdf = ref(false)
+// Whether the first page is on screen. The discussion connects after that, so the two
+// do not compete for a slow connection.
+const pdfShown = ref(false)
+const discussionReady = computed(() => pdfShown.value || pdfError.value || props.error)
 let resizeObserver = null
 let resizeDebounceTimer = null
-const ResizeObserverCtor = typeof ResizeObserver !== 'undefined' ? ResizeObserver : null
 const pdfContainerRef = ref(null)
 const resizeKey = ref(0)
 
@@ -325,6 +418,7 @@ watch(
   (url, _previous, onCleanup) => {
     pdf.value = null
     pages.value = 0
+    pdfShown.value = false
     pdfError.value = false
     pdfLoading.value = !!url
     if (!url) return
@@ -377,7 +471,6 @@ watch(
       clearTimeout(resizeDebounceTimer)
       resizeDebounceTimer = null
     }
-    if (!ResizeObserverCtor) return
     if (!el) return
 
     const scheduleResizeKeyUpdate = (nextWidth) => {
@@ -390,7 +483,7 @@ watch(
       }, 80)
     }
 
-    resizeObserver = new ResizeObserverCtor((entries) => {
+    resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0]
       if (!entry) return
       if (!renderPdf.value) return
@@ -428,19 +521,10 @@ onBeforeUnmount(() => {
 function onHide() {
   pdfLoading.value = false
   pdfError.value = false
-  isMaximized.value = false
   discussionOpen.value = defaultDiscussionOpen(isMobile.value)
   discussionPanelMounted.value = discussionOpen.value
   discussionModalVisible.value = false
   emit('hide')
-}
-
-function handleMaximize() {
-  isMaximized.value = true
-}
-
-function handleUnmaximize() {
-  isMaximized.value = false
 }
 
 function toggleDiscussion() {
@@ -482,9 +566,32 @@ function handlePdfError(err) {
 }
 
 function handlePdfLoaded() {
+  pdfShown.value = true
   pdfLoading.value = false
   pdfError.value = false
-  emit('load')
+}
+
+const toast = useToast()
+
+async function copyLink() {
+  trackEvent(EVENTS.SHARE_ARCHIVE, { archiveId: props.archiveId })
+  try {
+    await navigator.clipboard.writeText(sharedArchiveLink(props.courseId, props.archiveId))
+    toast.add({
+      severity: 'success',
+      summary: '複製成功',
+      detail: '連結已複製到剪貼簿',
+      life: 3000,
+    })
+  } catch (error) {
+    console.error('Copy link error:', error)
+    toast.add({
+      severity: 'error',
+      summary: '複製失敗',
+      detail: '瀏覽器不允許複製到剪貼簿',
+      life: 3000,
+    })
+  }
 }
 
 // The bytes of the PDF shown, or null when none has loaded, so the parent can save
@@ -579,17 +686,5 @@ function handleDownload() {
   height: 100%;
   max-width: none;
   border-radius: 0;
-}
-
-/* Mobile responsive adjustments */
-@media (max-width: 768px) {
-  :deep(.p-dialog .p-dialog-header) {
-    font-size: 1rem;
-  }
-
-  :deep(.p-dialog .p-dialog-footer .p-button) {
-    font-size: 0.875rem;
-    padding: 0.5rem 0.75rem;
-  }
 }
 </style>

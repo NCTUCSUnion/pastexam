@@ -1,6 +1,6 @@
 <template>
   <div class="login-callback code-background h-full flex align-items-center justify-content-center">
-    <span class="code-background-layer" aria-hidden="true"></span>
+    <CodeBackground />
     <div class="text-center px-4 w-full max-w-md" :style="{ color: 'var(--text-secondary)' }">
       <div v-if="errorMessage">
         <Card class="border-round shadow-2" :style="{ backgroundColor: 'var(--bg-secondary)' }">
@@ -31,6 +31,7 @@
 <script>
 import { setToken } from '../utils/auth'
 import { authService } from '../api'
+import CodeBackground from '../components/CodeBackground.vue'
 
 // Error codes sent by the backend OAuth callback
 const LOGIN_ERROR_MESSAGES = {
@@ -44,6 +45,7 @@ const LOGIN_ERROR_MESSAGES = {
 const DEFAULT_ERROR_MESSAGE = '驗證失敗，請重試或聯絡管理員。'
 
 export default {
+  components: { CodeBackground },
   data() {
     return {
       errorMessage: '',

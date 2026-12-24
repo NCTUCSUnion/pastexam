@@ -60,6 +60,9 @@ vi.mock('@tato30/vue-pdf/minimal', () => ({
   VuePDF: { template: '<div class="vue-pdf"></div>' },
 }))
 
+const toastAddMock = vi.hoisted(() => vi.fn())
+vi.mock('primevue/usetoast', () => ({ useToast: () => ({ add: toastAddMock }) }))
+
 const stubComponent = { template: '<div><slot /></div>' }
 
 describe('PdfPreviewModal', () => {
@@ -71,10 +74,18 @@ describe('PdfPreviewModal', () => {
   beforeEach(() => {
     unauthorizedCallbacks.length = 0
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
     pdfTasks.length = 0
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     consoleErrorSpy.mockRestore()
   })
 
@@ -102,7 +113,6 @@ describe('PdfPreviewModal', () => {
 
     vm.handlePdfLoaded()
     expect(vm.pdfError).toBe(false)
-    expect(wrapper.emitted('load')).toBeTruthy()
 
     vm.onHide()
     expect(wrapper.emitted('hide')).toBeTruthy()
@@ -128,6 +138,29 @@ describe('PdfPreviewModal', () => {
     unauthorizedCallbacks.forEach((cb) => cb())
     expect(wrapper.emitted('update:visible')).toBeTruthy()
 
+    wrapper.unmount()
+  })
+
+  it('lists the attachments and asks for the one to download', async () => {
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: '' },
+      global: {
+        stubs: {
+          Dialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          ProgressSpinner: stubComponent,
+          Popover: stubComponent,
+          Button: { props: ['label'], template: '<button>{{ label }}</button>' },
+        },
+      },
+    })
+    expect(wrapper.text()).not.toContain('附件')
+
+    const attachment = { id: 1, name: 'midterm.pka', size: 2048 }
+    await wrapper.setProps({ attachments: [attachment] })
+    expect(wrapper.text()).toContain('附件 (1)')
+    expect(wrapper.text()).toContain('2 KB')
+    await wrapper.find('[aria-label="下載 midterm.pka"]').trigger('click')
+    expect(wrapper.emitted('download-attachment')).toEqual([[attachment]])
     wrapper.unmount()
   })
 
@@ -207,14 +240,11 @@ describe('PdfPreviewModal', () => {
     expect(pdfTasks[4].destroy).toHaveBeenCalled()
   })
 
-  it('can disable discussion panel explicitly', async () => {
+  it('has no discussion for a file that is not in the system', async () => {
     const wrapper = mount(PdfPreviewModal, {
       props: {
         visible: true,
         previewUrl: '',
-        courseId: 1,
-        archiveId: 2,
-        showDiscussion: false,
       },
       global: {
         stubs: {
@@ -263,14 +293,13 @@ describe('PdfPreviewModal', () => {
     wrapper.unmount()
   })
 
-  it('renders discussion panel when enabled and ids present', async () => {
+  it('renders the discussion panel of an exam', async () => {
     const wrapper = mount(PdfPreviewModal, {
       props: {
         visible: true,
         previewUrl: '',
         courseId: 1,
         archiveId: 2,
-        showDiscussion: true,
       },
       global: {
         stubs: {
@@ -283,6 +312,91 @@ describe('PdfPreviewModal', () => {
     })
 
     expect(wrapper.find('.discussion-panel-stub').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('connects the discussion once the first page shows, or the PDF failed', async () => {
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: 'https://files/a.pdf', courseId: 1, archiveId: 2 },
+      global: {
+        stubs: {
+          Dialog: stubComponent,
+          ProgressSpinner: stubComponent,
+          Button: stubComponent,
+          ArchiveDiscussionPanel: { name: 'Panel', props: ['enabled'], template: '<div />' },
+        },
+      },
+    })
+    const enabled = () => wrapper.findComponent({ name: 'Panel' }).props('enabled')
+    expect(enabled()).toBe(false)
+    pdfTasks[0].load()
+    await flushPromises()
+    expect(enabled()).toBe(false)
+    wrapper.vm.handlePdfLoaded()
+    await nextTick()
+    expect(enabled()).toBe(true)
+
+    await wrapper.setProps({ previewUrl: 'https://files/b.pdf' })
+    expect(enabled()).toBe(false)
+    pdfTasks[1].fail(new Error('gone'))
+    await flushPromises()
+    expect(enabled()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('copies a link that opens this exam', async () => {
+    const writeText = vi.fn().mockResolvedValueOnce()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: '', courseId: 3, archiveId: 42 },
+      global: {
+        stubs: {
+          Dialog: stubComponent,
+          ProgressSpinner: stubComponent,
+          Button: stubComponent,
+          ArchiveDiscussionPanel: true,
+        },
+      },
+    })
+    await wrapper.vm.copyLink()
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}/archive?course=3&archive=42`)
+    expect(toastAddMock).toHaveBeenLastCalledWith(expect.objectContaining({ severity: 'success' }))
+
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    await wrapper.vm.copyLink()
+    expect(toastAddMock).toHaveBeenLastCalledWith(expect.objectContaining({ severity: 'error' }))
+    vi.unstubAllGlobals()
+    wrapper.unmount()
+  })
+
+  it('offers to add the exam to the favorites or to remove it', async () => {
+    const wrapper = mount(PdfPreviewModal, {
+      props: { visible: true, previewUrl: '', courseId: 3, archiveId: 42 },
+      global: {
+        stubs: {
+          Dialog: {
+            template: '<div><slot name="maximizebutton" :maximizeCallback="() => {}" /></div>',
+          },
+          Button: { props: ['icon'], template: '<button :data-icon="icon"></button>' },
+          ArchiveDiscussionPanel: true,
+        },
+      },
+    })
+    const star = () => wrapper.find('button')
+    expect(star().attributes()).toMatchObject({
+      'data-icon': 'pi pi-star',
+      'aria-label': '收藏',
+      title: '收藏',
+    })
+    await star().trigger('click')
+    expect(wrapper.emitted('toggle-favorite')).toHaveLength(1)
+
+    await wrapper.setProps({ favorite: true })
+    expect(star().attributes()).toMatchObject({
+      'data-icon': 'pi pi-star-fill',
+      'aria-label': '取消收藏',
+      title: '取消收藏',
+    })
     wrapper.unmount()
   })
 })

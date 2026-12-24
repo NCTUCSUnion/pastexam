@@ -46,7 +46,13 @@ jobs:
               echo "proxy/nginx.conf failed nginx -t; nothing was restarted"
               exit 1
             fi
-            # Let a running AI job finish (up to 75 s) while the site is still up. `up` alone
+            # The same for the settings in backend/.env. The error names the wrong setting
+            # but not its value (hide_input_in_errors), as CI logs are public
+            if ! docker compose run --rm --no-deps -T backend python -c "import app.core.config"; then
+              echo "backend/.env has a missing or invalid setting; nothing was restarted"
+              exit 1
+            fi
+            # Let a running job finish (up to 75 s) while the site is still up. `up` alone
             # would stop the database and Redis first and keep the site down meanwhile.
             docker compose stop worker
             docker compose up -d

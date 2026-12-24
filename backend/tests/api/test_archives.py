@@ -1,18 +1,24 @@
+import hashlib
 import io
 import uuid
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pikepdf
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from starlette.datastructures import UploadFile
 
 from app.api.services.archives import upload_archive
+from app.core.config import settings
 from app.main import app
 from app.models.models import Archive, Course, CourseCategory, User, UserRoles
+from app.utils.archive_processing import set_step
 from app.utils.auth import get_current_user
 from app.utils.pdf_safety import PdfCheckBusyError
+from app.utils.virus_scan import VirusScanUnavailableError
 
 
 def _make_pdf(open_action=None) -> bytes:
@@ -26,6 +32,14 @@ def _make_pdf(open_action=None) -> bytes:
 
 
 SAMPLE_PDF = _make_pdf()
+
+
+@pytest.fixture(autouse=True)
+def queued_jobs(monkeypatch):
+    """Uploads only queue their processing here; a running worker must not see it."""
+    pool = AsyncMock()
+    monkeypatch.setattr("app.utils.jobs.get_redis_pool", AsyncMock(return_value=pool))
+    return pool.enqueue_job
 
 
 async def _course_exists(session_maker, name: str) -> bool:
@@ -73,7 +87,9 @@ async def test_upload_archive_creates_course_and_archive(
     session_maker,
     make_user,
     monkeypatch,
+    queued_jobs,
 ):
+    monkeypatch.setattr(settings, "VAPID_PRIVATE_KEY", "enabled")
     unique = uuid.uuid4().hex[:8]
     user = await make_user()
     user_id = user.id
@@ -111,7 +127,6 @@ async def test_upload_archive_creates_course_and_archive(
         )
         assert response.status_code == 200
         body = response.json()
-        assert body["success"] is True
         archive_data = body["archive"]
         assert archive_data["name"] == f"Final Exam {unique}"
         assert archive_data["professor"] == "Prof. Test"
@@ -140,6 +155,7 @@ async def test_upload_archive_creates_course_and_archive(
             assert archive.course_id == course.id
             assert archive.uploader_id == user_id
             assert body["course"]["id"] == course.id
+        queued_jobs.assert_any_await("push_exam_task", archive_data["id"])
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 
@@ -420,8 +436,6 @@ async def test_upload_archive_function_covers_creation_and_reuse(
         first = await _call("Direct Subject", "Direct Archive.pdf")
         second = await _call("Direct Subject", "Second Archive.pdf")
 
-        assert first["success"] is True
-        assert second["success"] is True
         assert first["archive"]["name"] == "Direct Archive.pdf"
         assert second["archive"]["name"] == "Second Archive.pdf"
 
@@ -811,3 +825,142 @@ async def test_upload_rejects_blank_names(client, make_user, monkeypatch):
 
     assert response.status_code == 400
     assert response.json()["detail"] == "Professor cannot be empty"
+
+
+async def _upload(client: AsyncClient, subject: str):
+    return await client.post(
+        "/archives/upload",
+        files={"file": ("sample.pdf", io.BytesIO(SAMPLE_PDF), "application/pdf")},
+        data={
+            "subject": subject,
+            "category": CourseCategory.GENERAL.value,
+            "professor": "Prof",
+            "archive_type": "final",
+            "filename": "final",
+            "academic_year": 2024,
+        },
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scan", "status_code"),
+    [
+        (AsyncMock(return_value=True), 400),
+        (AsyncMock(side_effect=VirusScanUnavailableError), 503),
+    ],
+)
+async def test_upload_needs_a_clean_virus_scan(
+    client, session_maker, make_user, monkeypatch, scan, status_code
+):
+    user = await make_user()
+    monkeypatch.setattr("app.api.services.archives.is_infected", scan)
+    app.dependency_overrides[get_current_user] = lambda: UserRoles(
+        user_id=user.id, is_admin=False
+    )
+    try:
+        response = await _upload(client, "Never Scanned")
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert response.status_code == status_code
+    assert not await _course_exists(session_maker, "Never Scanned")
+
+
+@pytest.mark.asyncio
+async def test_processing_status_follows_the_worker(client, session_maker, make_user):
+    user = await make_user()
+    subject = f"Processing {uuid.uuid4().hex[:8]}"
+    app.dependency_overrides[get_current_user] = lambda: UserRoles(
+        user_id=user.id, is_admin=False
+    )
+    try:
+        archive_id = (await _upload(client, subject)).json()["archive"]["id"]
+        url = f"/archives/{archive_id}/processing"
+
+        assert (await client.get(url)).json() == {"step": "waiting", "file_size": None}
+        await set_step(archive_id, "compressing")
+        assert (await client.get(url)).json()["step"] == "compressing"
+
+        async with session_maker() as session:
+            archive = await session.get(Archive, archive_id)
+            archive.processed_at = datetime.now(UTC)
+            await session.commit()
+        assert (await client.get(url)).json() == {
+            "step": "done",
+            "file_size": len(SAMPLE_PDF),
+        }
+
+        async with session_maker() as session:
+            archive = await session.get(Archive, archive_id)
+            archive.deleted_at = datetime.now(UTC)
+            await session.commit()
+        assert (await client.get(url)).status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.uploader_id == user.id))
+            await session.execute(delete(Course).where(Course.name == subject))
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_same_file_is_found_by_the_picked_and_the_stored_file(
+    client, session_maker, make_user
+):
+    user = await make_user()
+    subject = f"Same file {uuid.uuid4().hex[:8]}"
+    # Unlike any other upload, as every test sends the same PDF
+    content = SAMPLE_PDF + b"\n%" + uuid.uuid4().hex.encode()
+    picked = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+    stored = hashlib.sha256(content).hexdigest()
+
+    async def find(sha256):
+        app.dependency_overrides[get_current_user] = lambda: UserRoles(
+            user_id=user.id, is_admin=False
+        )
+        try:
+            return await client.get("/archives/same-file", params={"sha256": sha256})
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
+
+    try:
+        assert (await find(picked)).json() is None
+
+        response = await _post_upload(
+            client, user.id, content, subject=subject, original_sha256=picked
+        )
+        assert response.status_code == 200
+        archive_id = response.json()["archive"]["id"]
+        for sha256 in (picked, stored):
+            found = (await find(sha256)).json()
+            assert found["id"] == archive_id
+            assert found["course_name"] == subject
+            assert "uploader_id" not in found
+
+        # The same file can still be uploaded
+        again = await _post_upload(
+            client, user.id, content, subject=subject, original_sha256=picked
+        )
+        assert again.status_code == 200
+
+        async with session_maker() as session:
+            await session.execute(
+                update(Archive)
+                .where(Archive.uploader_id == user.id)
+                .values(deleted_at=datetime.now(UTC))
+            )
+            await session.commit()
+        assert (await find(picked)).json() is None
+        assert (await find("not a hash")).status_code == 422
+    finally:
+        async with session_maker() as session:
+            await session.execute(delete(Archive).where(Archive.uploader_id == user.id))
+            await session.execute(delete(Course).where(Course.name == subject))
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_same_file_requires_a_login(client):
+    response = await client.get("/archives/same-file", params={"sha256": "0" * 64})
+    assert response.status_code == 401

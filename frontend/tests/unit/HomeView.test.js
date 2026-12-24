@@ -34,6 +34,9 @@ vi.mock('@/utils/highlight', () => ({
   highlightCode: vi.fn(() => memeResponse.content),
 }))
 
+// The background keeps asking for the next frame, so running every timer would never end
+vi.mock('@/utils/letterField', () => ({ createLetterField: vi.fn(() => null) }))
+
 describe('HomeView', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -41,13 +44,29 @@ describe('HomeView', () => {
     memeServiceMock.getRandomMeme.mockResolvedValue({ data: memeResponse })
     statisticsServiceMock.getSystemStatistics.mockReset()
     statisticsServiceMock.getSystemStatistics.mockResolvedValue({
-      data: { data: statisticsPayload },
+      data: { success: true, data: statisticsPayload },
     })
   })
 
   afterEach(() => {
     vi.clearAllMocks()
     vi.useRealTimers()
+  })
+
+  it('links to the repository with the version it was built from', async () => {
+    const version = async () => {
+      vi.resetModules()
+      const { default: View } = await import('@/views/Home.vue')
+      const wrapper = mount(View)
+      await flushPromises()
+      const link = wrapper.get('a.repository-link')
+      expect(link.attributes('href')).toBe('https://github.com/NCTUCSUnion/pastexam')
+      return link.text()
+    }
+    expect(await version()).toBe('dev')
+    vi.stubEnv('VITE_APP_VERSION', 'v3.0.0')
+    expect(await version()).toBe('v3.0.0')
+    vi.unstubAllEnvs()
   })
 
   it('renders fetched meme text and statistics', async () => {
@@ -147,8 +166,8 @@ describe('HomeView', () => {
     vi.runAllTimers()
     await flushPromises()
 
-    expect(wrapper.vm.animatedValues.totalUsers).toBe('NaN')
-    expect(wrapper.vm.statisticsData.totalDownloads).toBeNaN()
+    expect(wrapper.vm.statisticValues.totalUsers).toBe('NaN')
+    expect(wrapper.vm.statisticValues.totalDownloads).toBe('NaN')
     expect(wrapper.vm.statsLoaded).toBe(true)
     expect(consoleErrorSpy).toHaveBeenLastCalledWith(
       'Error fetching statistics:',

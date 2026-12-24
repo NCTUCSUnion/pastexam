@@ -1,6 +1,8 @@
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
+import urllib3
 from minio import Minio
 from minio.error import S3Error
 
@@ -25,6 +27,15 @@ def _get_client() -> Minio:
             # A known region lets URLs be signed locally; without one every new
             # client first asks the server for the bucket's location
             region=settings.RUSTFS_REGION,
+            # By default requests wait for minutes, and with a few of them the threads
+            # that logins and course pages need as well are all taken
+            http_client=urllib3.PoolManager(
+                # Sending a file counts as connecting, so a short stall must fit in there
+                timeout=urllib3.Timeout(connect=12, read=15),
+                retries=urllib3.Retry(
+                    total=1, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504]
+                ),
+            ),
         )
     return _storage_client
 
@@ -51,10 +62,15 @@ def object_exists(object_name: str) -> bool:
     return True
 
 
+def get_object_size(object_name: str) -> int:
+    return _get_client().stat_object(settings.RUSTFS_BUCKET_NAME, object_name).size
+
+
 def _attachment(file_name: str) -> str:
     # The plain name is only for clients without RFC 6266 support
+    extension = re.search(r"\.[A-Za-z0-9]+$", file_name)
     return (
-        'attachment; filename="archive.pdf"; '
+        f'attachment; filename="archive{extension[0] if extension else ""}"; '
         f"filename*=UTF-8''{quote(file_name, safe='')}"
     )
 

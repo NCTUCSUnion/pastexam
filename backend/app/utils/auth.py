@@ -85,10 +85,8 @@ def _seconds_until_expiry(token: str) -> int:
     return max(int(exp - datetime.now(UTC).timestamp()), 1)
 
 
-async def blacklist_token(token: str, expire_seconds: int | None = None):
-    if expire_seconds is None:
-        expire_seconds = _seconds_until_expiry(token)
-    await get_redis().setex(f"blacklist:{token}", expire_seconds, "1")
+async def blacklist_token(token: str):
+    await get_redis().setex(f"blacklist:{token}", _seconds_until_expiry(token), "1")
 
 
 async def is_token_blacklisted(token: str) -> bool:
@@ -160,14 +158,13 @@ async def decode_access_token(token: str) -> dict:
         raise _unauthorized("Token has been invalidated")
     try:
         payload = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            options={"require": ["exp"]},
         )
     except PyJWTError:
         raise _unauthorized("Cannot validate credentials")
-
-    exp = payload.get("exp")
-    if exp is None or exp < datetime.now(UTC).timestamp():
-        raise _unauthorized("Token has expired")
     if payload.get("uid") is None:
         raise _unauthorized("Cannot validate credentials")
     return payload

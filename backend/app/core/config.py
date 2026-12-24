@@ -3,6 +3,8 @@ import logging
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.utils.vapid import load_private_key
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,11 +51,22 @@ class Settings(BaseSettings):
 
     REDIS_URL: str
 
-    GEMINI_MODEL: str = "gemini-3.8-flash"
+    # ClamAV service that scans uploads. Empty skips the scan.
+    CLAMAV_HOST: str = ""
+    CLAMAV_PORT: int = 3310
+
+    # Push notifications. Disabled while VAPID_PRIVATE_KEY, 32 bytes in base64, is empty.
+    # The public key browsers need is derived from it.
+    VAPID_PRIVATE_KEY: str = ""
+    # Contact for the push services, a mailto: or https: address. Defaults to FRONTEND_URL
+    VAPID_SUBJECT: str = ""
 
     # Rate limits (per user, or per login name for failed logins)
     UPLOAD_LIMIT_PER_HOUR: int = 30
+    ATTACHMENT_LIMIT_PER_HOUR: int = 100
+    REPORT_LIMIT_PER_HOUR: int = 20
     DISCUSSION_MESSAGE_LIMIT_PER_MINUTE: int = 10
+    PUSH_DEVICE_LIMIT_PER_HOUR: int = 60
     LOGIN_FAILURE_LIMIT: int = 10
     LOGIN_FAILURE_WINDOW_SECONDS: int = 15 * 60
     # Per login session; restoring a window with many tabs refreshes once per tab
@@ -73,6 +86,27 @@ class Settings(BaseSettings):
             logger.warning("SECRET_KEY is shorter than 32 characters")
         return value
 
+    @field_validator("VAPID_PRIVATE_KEY")
+    @classmethod
+    def _check_vapid_private_key(cls, value: str) -> str:
+        if value:
+            try:
+                load_private_key(value)
+            except ValueError:
+                raise ValueError(
+                    "VAPID_PRIVATE_KEY must be 32 bytes in base64 "
+                    "(e.g. `openssl rand -base64 32`)"
+                ) from None
+        return value
+
+    @property
+    def push_enabled(self) -> bool:
+        return bool(self.VAPID_PRIVATE_KEY)
+
+    @property
+    def vapid_subject(self) -> str:
+        return self.VAPID_SUBJECT or self.FRONTEND_URL
+
     @property
     def google_login_enabled(self) -> bool:
         return bool(self.GOOGLE_CLIENT_ID and self.GOOGLE_CLIENT_SECRET)
@@ -84,7 +118,8 @@ class Settings(BaseSettings):
             or f"{self.FRONTEND_URL.rstrip('/')}/api/auth/google/callback"
         )
 
-    model_config = SettingsConfigDict(env_file=".env")
+    # Errors about a setting must not print its value, which may be a secret
+    model_config = SettingsConfigDict(env_file=".env", hide_input_in_errors=True)
 
 
 settings = Settings()

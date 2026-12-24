@@ -16,9 +16,7 @@ services:
     # ports:
     #   - "5173:80"
     networks:
-      app_network:
-        aliases:
-          - frontend
+      - app_network
 
   backend:
     image: ghcr.io/nctucsunion/pastexam:backend
@@ -51,17 +49,16 @@ services:
       retries: 3
       start_period: 60s
     networks:
-      app_network:
-        aliases:
-          - backend
+      - app_network
 
   worker:
     image: ghcr.io/nctucsunion/pastexam:backend
     container_name: pastexam-worker
     logging: *logging
     restart: always
-    command: arq app.worker.WorkerSettings
-    # Lets running AI jobs finish (job_completion_wait in app/worker.py) before a kill
+    # Waits for the migrations that the backend may be running, or runs them itself
+    command: sh -c "python -m app.db.init_db && exec arq app.worker.WorkerSettings"
+    # Lets a running job finish (job_completion_wait in app/worker.py) before a kill
     stop_grace_period: 75s
     depends_on:
       db:
@@ -115,9 +112,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      app_network:
-        aliases:
-          - rustfs
+      - app_network
 
   redis:
     image: redis:7.4.5-alpine3.21
@@ -152,6 +147,22 @@ services:
     networks:
       - app_network
 
+  clamav:
+    image: clamav/clamav:1.5.5
+    container_name: pastexam-clamav
+    logging: *logging
+    restart: always
+    environment:
+      # The signatures take about 1 GB. By default every daily update loads them a
+      # second and a third time next to the ones in use.
+      CLAMD_CONF_ConcurrentDatabaseReload: "no"
+      FRESHCLAM_CONF_TestDatabases: "no"
+      CLAMD_CONF_MaxThreads: "2"
+    volumes:
+      - clamav_data:/var/lib/clamav
+    networks:
+      - app_network
+
   nginx:
     image: nginx:1.30.9
     container_name: pastexam-nginx
@@ -181,3 +192,5 @@ volumes:
     name: pastexam-rustfs-data
   redis_data:
     name: pastexam-redis-data
+  clamav_data:
+    name: pastexam-clamav-data

@@ -1,314 +1,25 @@
 import asyncio
+import hashlib
+import uuid
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
-from arq.worker import JobExecutionFailed
+from minio.error import S3Error
+from sqlalchemy import delete, select, update
 
 from app import worker
-from app.utils.crypto import encrypt_secret
-
-
-class FakeSession:
-    def __init__(self, results):
-        self._results = results
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, tb):
-        return False
-
-    async def execute(self, _query):
-        if not self._results:
-            raise AssertionError("No more results configured")
-        return self._results.pop(0)
-
-
-class FakeObject:
-    def __init__(self, data: bytes):
-        self._data = data
-        self.closed = False
-        self.released = False
-
-    def read(self):
-        return self._data
-
-    def close(self):
-        self.closed = True
-
-    def release_conn(self):
-        self.released = True
-
-
-class FakeStorage:
-    def __init__(self):
-        self.requests: list[tuple[str, str]] = []
-
-    def get_object(self, bucket_name, object_name):
-        self.requests.append((bucket_name, object_name))
-        return FakeObject(b"%PDF-1.4 fake data")
-
-
-class FakeGenAIClient:
-    def __init__(self, should_fail: bool = False):
-        self.should_fail = should_fail
-        self.uploads: list[bytes] = []
-        self.deleted: list[str] = []
-        self.last_contents = None
-
-        client = self
-
-        class Files:
-            def upload(self, *, file, config):
-                data = file.read()
-                client.uploads.append(data)
-                return SimpleNamespace(name=f"uploaded-{len(client.uploads)}")
-
-            def delete(self, *, name):
-                client.deleted.append(name)
-
-        class Models:
-            def generate_content(self, *, model, contents, config):
-                client.last_model = model
-                client.last_config = config
-                client.last_contents = contents
-                if client.should_fail:
-                    raise RuntimeError("generation failed")
-                return SimpleNamespace(text="Generated exam content")
-
-        self.files = Files()
-        self.models = Models()
-
-
-def _user_result(user):
-    return SimpleNamespace(scalar_one_or_none=lambda: user)
-
-
-def _archives_result(items):
-    return SimpleNamespace(all=lambda: items)
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_success(monkeypatch):
-    user = SimpleNamespace(gemini_api_key="API_KEY")
-    archive = SimpleNamespace(
-        id=1,
-        name="Midterm",
-        object_name="archives/1.pdf",
-        professor="Prof X",
-        academic_year=2024,
-        archive_type="final",
-        deleted_at=None,
-    )
-    course = SimpleNamespace(name="Algorithms", deleted_at=None)
-    fake_session = FakeSession(
-        [_user_result(user), _archives_result([(archive, course)])]
-    )
-
-    monkeypatch.setattr(
-        worker,
-        "AsyncSession",
-        lambda *_args, **_kwargs: fake_session,
-    )
-    monkeypatch.setattr(
-        worker,
-        "load_default_prompt_template",
-        lambda: "Prompt {professor} {course_name} "
-        "{archives_count} {archives_details}",
-    )
-
-    fake_storage = FakeStorage()
-    monkeypatch.setattr(worker, "get_storage_client", lambda: fake_storage)
-
-    fake_client = FakeGenAIClient()
-    monkeypatch.setattr(worker.genai, "Client", lambda api_key: fake_client)
-
-    result = await worker.generate_exam_content(
-        archive_ids=[1],
-        user_id=7,
-        prompt=None,
-        temperature=0.5,
-    )
-
-    assert result["success"] is True
-    # The disclaimer is a Markdown callout above the exam
-    assert result["generated_content"].startswith("> ⚠️ **注意事項 / NOTICE**")
-    assert len(result["archives_used"]) == 1
-    assert fake_client.uploads
-    assert fake_client.deleted == ["uploaded-1"]
-    assert fake_storage.requests == [
-        (worker.settings.RUSTFS_BUCKET_NAME, "archives/1.pdf")
-    ]
-    assert fake_client.last_model == worker.settings.GEMINI_MODEL
-    assert fake_client.last_config == {"temperature": 0.5}
-
-    # Without an explicit temperature the model's own default is used
-    fake_client.uploads.clear()
-    fake_client.deleted.clear()
-    fake_session._results = [_user_result(user), _archives_result([(archive, course)])]
-    await worker.generate_exam_content(archive_ids=[1], user_id=7)
-    assert fake_client.last_config is None
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_closes_the_session_before_slow_calls(
-    monkeypatch,
-):
-    user = SimpleNamespace(gemini_api_key="API_KEY")
-    archive = SimpleNamespace(
-        id=1,
-        name="Midterm",
-        object_name="archives/1.pdf",
-        professor="Prof X",
-        academic_year=2024,
-        archive_type="final",
-    )
-    course = SimpleNamespace(name="Algorithms")
-
-    class TrackedSession(FakeSession):
-        open = False
-
-        async def __aenter__(self):
-            TrackedSession.open = True
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb):
-            TrackedSession.open = False
-            return False
-
-    fake_session = TrackedSession(
-        [_user_result(user), _archives_result([(archive, course)])]
-    )
-    monkeypatch.setattr(worker, "AsyncSession", lambda *_a, **_k: fake_session)
-    monkeypatch.setattr(
-        worker,
-        "load_default_prompt_template",
-        lambda: "{professor} {course_name} {archives_count} {archives_details}",
-    )
-
-    class CheckingStorage(FakeStorage):
-        def get_object(self, bucket_name, object_name):
-            # An open session here keeps a transaction idle for the whole job
-            assert not TrackedSession.open
-            return super().get_object(bucket_name, object_name)
-
-    monkeypatch.setattr(worker, "get_storage_client", lambda: CheckingStorage())
-
-    fake_client = FakeGenAIClient()
-    original_generate = fake_client.models.generate_content
-
-    def checking_generate(**kwargs):
-        assert not TrackedSession.open
-        return original_generate(**kwargs)
-
-    fake_client.models.generate_content = checking_generate
-    monkeypatch.setattr(worker.genai, "Client", lambda api_key: fake_client)
-
-    result = await worker.generate_exam_content(archive_ids=[1], user_id=7)
-
-    assert result["success"] is True
-    assert result["archives_used"][0]["course"] == "Algorithms"
-    assert result["archives_used"][0]["archive_type"] == "final"
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_missing_user(monkeypatch):
-    fake_session = FakeSession([_user_result(None)])
-    monkeypatch.setattr(
-        worker,
-        "AsyncSession",
-        lambda *_args, **_kwargs: fake_session,
-    )
-
-    with pytest.raises(ValueError, match="API key not found"):
-        await worker.generate_exam_content(
-            archive_ids=[1],
-            user_id=99,
-            prompt=None,
-            temperature=0.7,
-        )
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_missing_archives(monkeypatch):
-    user = SimpleNamespace(gemini_api_key="KEY")
-    fake_session = FakeSession([_user_result(user), _archives_result([])])
-    monkeypatch.setattr(
-        worker,
-        "AsyncSession",
-        lambda *_args, **_kwargs: fake_session,
-    )
-
-    with pytest.raises(ValueError, match="Archives not found"):
-        await worker.generate_exam_content(
-            archive_ids=[1],
-            user_id=8,
-            prompt=None,
-            temperature=0.7,
-        )
-
-
-@pytest.mark.asyncio
-async def test_generate_exam_content_cleans_up_on_failure(monkeypatch):
-    user = SimpleNamespace(gemini_api_key="KEY")
-    archive = SimpleNamespace(
-        id=1,
-        name="Midterm",
-        object_name="archives/1.pdf",
-        professor="Prof",
-        academic_year=2024,
-        archive_type="final",
-        deleted_at=None,
-    )
-    course = SimpleNamespace(name="Algorithms", deleted_at=None)
-    fake_session = FakeSession(
-        [_user_result(user), _archives_result([(archive, course)])]
-    )
-    monkeypatch.setattr(
-        worker,
-        "AsyncSession",
-        lambda *_args, **_kwargs: fake_session,
-    )
-    monkeypatch.setattr(
-        worker,
-        "load_default_prompt_template",
-        lambda: "Prompt {professor}",
-    )
-    monkeypatch.setattr(worker, "get_storage_client", FakeStorage)
-
-    failing_client = FakeGenAIClient(should_fail=True)
-    monkeypatch.setattr(worker.genai, "Client", lambda api_key: failing_client)
-
-    with pytest.raises(RuntimeError, match="generation failed"):
-        await worker.generate_exam_content(
-            archive_ids=[1],
-            user_id=1,
-            prompt=None,
-            temperature=1.0,
-        )
-
-    assert failing_client.deleted == ["uploaded-1"]
-
-
-@pytest.mark.asyncio
-async def test_generate_ai_exam_task_calls_generate(monkeypatch):
-    called = {}
-
-    async def fake_generate(**kwargs):
-        called["kwargs"] = kwargs
-        return {"success": True}
-
-    monkeypatch.setattr(worker, "generate_exam_content", fake_generate)
-
-    result = await worker.generate_ai_exam_task(
-        None,
-        {"archive_ids": [1, 2], "user_id": 3, "temperature": 0.9},
-    )
-
-    assert result == {"success": True}
-    assert called["kwargs"]["archive_ids"] == [1, 2]
-    assert called["kwargs"]["user_id"] == 3
-    assert called["kwargs"]["temperature"] == 0.9
+from app.models.models import (
+    Archive,
+    ArchiveAttachment,
+    ArchiveType,
+    Course,
+    OperationLog,
+    ReviewItem,
+)
+from app.utils import jobs
+from app.utils.activity import TAIPEI
 
 
 @pytest.mark.asyncio
@@ -316,117 +27,471 @@ async def test_get_redis_pool(monkeypatch):
     async def fake_create_pool(settings):
         return f"pool-for-{settings}"
 
-    monkeypatch.setattr(worker, "create_pool", fake_create_pool)
-    pool = await worker.get_redis_pool()
+    monkeypatch.setattr(jobs, "create_pool", fake_create_pool)
+    pool = await jobs.get_redis_pool()
     assert pool == f"pool-for-{worker.WorkerSettings.redis_settings}"
 
 
 @pytest.mark.asyncio
 async def test_get_redis_pool_is_reused_within_an_event_loop():
-    first = await worker.get_redis_pool()
-    second = await worker.get_redis_pool()
+    first = await jobs.get_redis_pool()
+    second = await jobs.get_redis_pool()
     assert first is second
     assert await first.ping()
 
 
-async def test_generate_exam_content_decrypts_the_stored_key(monkeypatch):
-    user = SimpleNamespace(gemini_api_key=encrypt_secret("REAL_KEY"))
-    archive = SimpleNamespace(
-        id=1,
-        name="Midterm",
-        object_name="archives/1.pdf",
-        professor="Prof X",
-        academic_year=2024,
-        archive_type="final",
-        deleted_at=None,
-    )
-    course = SimpleNamespace(name="Algorithms", deleted_at=None)
-    fake_session = FakeSession(
-        [_user_result(user), _archives_result([(archive, course)])]
-    )
-    monkeypatch.setattr(worker, "AsyncSession", lambda *_a, **_k: fake_session)
-    monkeypatch.setattr(worker, "get_storage_client", lambda: FakeStorage())
+class FakeObject:
+    def __init__(self, data: bytes):
+        self._data = data
 
-    used_keys = []
-    fake_client = FakeGenAIClient()
+    def read(self):
+        return self._data
 
-    def make_client(api_key):
-        used_keys.append(api_key)
-        return fake_client
+    def close(self):
+        pass
 
-    monkeypatch.setattr(worker.genai, "Client", make_client)
-
-    await worker.generate_exam_content(archive_ids=[1], user_id=7)
-
-    assert used_keys == ["REAL_KEY"]
+    def release_conn(self):
+        pass
 
 
-class RecordingStreamRedis:
-    def __init__(self):
-        self.events = []
+class ProcessingStorage:
+    def __init__(self, objects):
+        self.objects = objects
 
-    async def xadd(self, name, fields):
-        self.events.append(fields)
+    def get_object(self, bucket_name, object_name):
+        return FakeObject(self.objects[object_name])
 
-    async def expire(self, name, seconds):
-        return None
+    def put_object(self, *, bucket_name, object_name, data, length, content_type):
+        self.objects[object_name] = data.read(length)
+
+    def remove_object(self, *, bucket_name, object_name):
+        del self.objects[object_name]
+
+
+@pytest.fixture
+async def uploaded(session_maker, make_user, monkeypatch):
+    """An uploaded archive that waits for the worker, and what storage holds."""
+    monkeypatch.setattr(worker, "engine", session_maker.kw["bind"])
+    user = await make_user()
+    name = f"archives/1/{uuid.uuid4()}.pdf"
+    storage = ProcessingStorage({name: b"original"})
+    monkeypatch.setattr(worker, "get_storage_client", lambda: storage)
+    monkeypatch.setattr(worker, "check_pdf", AsyncMock(return_value="safe"))
+    async with session_maker() as session:
+        # Anything left waiting by other tests would come first
+        await session.execute(
+            update(Archive)
+            .where(Archive.processed_at.is_(None))
+            .values(processed_at=datetime.now(UTC))
+        )
+        course = Course(name=f"Worker {uuid.uuid4().hex[:8]}", category="general")
+        session.add(course)
+        await session.flush()
+        archive = Archive(
+            name="final",
+            academic_year=2024,
+            archive_type=ArchiveType.FINAL,
+            professor="Prof",
+            object_name=name,
+            course_id=course.id,
+            uploader_id=user.id,
+        )
+        session.add(archive)
+        await session.commit()
+        ids = archive.id, course.id
+    yield SimpleNamespace(id=ids[0], name=name, storage=storage)
+    async with session_maker() as session:
+        await session.execute(delete(ReviewItem).where(ReviewItem.archive_id == ids[0]))
+        await session.execute(delete(Archive).where(Archive.id == ids[0]))
+        await session.execute(delete(Course).where(Course.id == ids[1]))
+        await session.commit()
+
+
+async def _items(session_maker, archive_id):
+    async with session_maker() as session:
+        rows = await session.execute(
+            select(ReviewItem.type, ReviewItem.details)
+            .where(ReviewItem.archive_id == archive_id)
+            .order_by(ReviewItem.id)
+        )
+        return [tuple(row) for row in rows]
+
+
+async def _stored(session_maker, archive_id):
+    async with session_maker() as session:
+        return await session.get(Archive, archive_id)
 
 
 @pytest.mark.asyncio
-async def test_generate_ai_exam_task_reports_interruptions(monkeypatch):
-    async def cancelled(**kwargs):
-        # ARQ cancels the job coroutine when job_timeout is reached
-        raise asyncio.CancelledError
+async def test_processing_replaces_the_file(uploaded, session_maker, monkeypatch):
+    monkeypatch.setattr(
+        worker, "_improve", AsyncMock(return_value=(b"smaller", [], []))
+    )
+    redis = AsyncMock()
 
-    monkeypatch.setattr(worker, "generate_exam_content", cancelled)
-    redis = RecordingStreamRedis()
+    await worker.process_archive_task({"redis": redis})
+
+    archive = await _stored(session_maker, uploaded.id)
+    assert archive.processed_at is not None
+    assert archive.object_name != uploaded.name
+    assert uploaded.storage.objects[archive.object_name] == b"smaller"
+    assert archive.file_sha256 == hashlib.sha256(b"smaller").hexdigest()
+    # Links to the old file work for up to two hours, so it is deleted later
+    assert uploaded.name in uploaded.storage.objects
+    removal = redis.enqueue_job.await_args_list[0]
+    assert removal.args == ("remove_object_task", uploaded.name)
+    assert removal.kwargs["_defer_by"] > timedelta(hours=2)
+    # Then looks for the next file
+    assert redis.enqueue_job.await_args_list[1].args == ("process_archive_task",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", ["unsafe", "unreadable"])
+async def test_a_worse_result_is_not_used(
+    uploaded, session_maker, monkeypatch, verdict
+):
+    monkeypatch.setattr(worker, "_improve", AsyncMock(return_value=(b"broken", [], [])))
+    monkeypatch.setattr(worker, "check_pdf", AsyncMock(return_value=verdict))
+
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    archive = await _stored(session_maker, uploaded.id)
+    assert archive.processed_at is not None
+    assert archive.object_name == uploaded.name
+    assert uploaded.storage.objects == {uploaded.name: b"original"}
+    ((item_type, details),) = await _items(session_maker, uploaded.id)
+    assert item_type == "processing_failed"
+    assert details == {"failed": ["check"], "kept_original": True}
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_keeps_failing_is_left_alone(
+    uploaded, session_maker, monkeypatch
+):
+    improve = AsyncMock(side_effect=RuntimeError("crash"))
+    monkeypatch.setattr(worker, "_improve", improve)
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            await worker.process_archive_task({"redis": AsyncMock()})
+        assert (await _stored(session_maker, uploaded.id)).processed_at is None
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    archive = await _stored(session_maker, uploaded.id)
+    assert improve.await_count == 2
+    assert archive.processed_at is not None
+    assert archive.object_name == uploaded.name
+    ((item_type, details),) = await _items(session_maker, uploaded.id)
+    assert item_type == "processing_failed"
+    assert details["failed"] == ["interrupted"]
+
+
+@pytest.mark.asyncio
+async def test_problems_are_left_to_an_admin_once(uploaded, session_maker, monkeypatch):
+    improve = AsyncMock(return_value=(b"smaller", ["ocr"], [2, 3]))
+    monkeypatch.setattr(worker, "_improve", improve)
+    for pages in ([2, 3], [3]):
+        improve.return_value = (b"smaller", ["ocr"], pages)
+        async with session_maker() as session:
+            (await session.get(Archive, uploaded.id)).processed_at = None
+            await session.commit()
+        await worker.process_archive_task({"redis": AsyncMock()})
+
+    assert await _items(session_maker, uploaded.id) == [
+        ("processing_failed", {"failed": ["ocr"], "kept_original": True}),
+        ("orientation", {"pages": [3]}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_problems_are_noted_even_when_redis_stops(
+    uploaded, session_maker, monkeypatch
+):
+    monkeypatch.setattr(
+        worker, "_improve", AsyncMock(return_value=(b"smaller", ["ocr"], [2]))
+    )
+    redis = AsyncMock()
+    redis.enqueue_job.side_effect = ConnectionError
+
+    with pytest.raises(ConnectionError):  # from looking for the next file
+        await worker.process_archive_task({"redis": redis})
+
+    assert (await _stored(session_maker, uploaded.id)).processed_at is not None
+    assert await _items(session_maker, uploaded.id) == [
+        ("processing_failed", {"failed": ["ocr"], "kept_original": False}),
+        ("orientation", {"pages": [2]}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_pages_with_a_waiting_correction_are_not_asked_about_again(
+    uploaded, session_maker
+):
+    await _corrected(session_maker, uploaded.id)
+    async with session_maker() as session:
+        await worker.add_archive_item(
+            session, worker.ReviewItemType.ORIENTATION, uploaded.id, {"pages": [3]}
+        )
+        await session.commit()
+    assert await _items(session_maker, uploaded.id) == [
+        ("orientation", {"pages": [2, 3], "turns": {"3": 1}})
+    ]
+
+
+async def _corrected(session_maker, archive_id):
+    async with session_maker() as session:
+        session.add(
+            ReviewItem(
+                type="orientation",
+                title="Exam",
+                archive_id=archive_id,
+                details={"pages": [2, 3], "turns": {"3": 1}},
+                handled_at=datetime.now(UTC),
+            )
+        )
+        (await session.get(Archive, archive_id)).processed_at = datetime.now(UTC)
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_corrected_pages_are_turned_once(uploaded, session_maker, monkeypatch):
+    turn = AsyncMock(return_value=b"turned")
+    monkeypatch.setattr(worker, "_turn_pages", turn)
+    await _corrected(session_maker, uploaded.id)
+
+    redis = AsyncMock()
+    for _ in range(2):
+        await worker.process_archive_task({"redis": redis})
+
+    turn.assert_awaited_once_with(b"original", {"3": 1})
+    archive = await _stored(session_maker, uploaded.id)
+    assert uploaded.storage.objects[archive.object_name] == b"turned"
+    assert archive.file_sha256 == hashlib.sha256(b"turned").hexdigest()
+    jobs = [call.args[0] for call in redis.enqueue_job.await_args_list]
+    assert jobs == ["remove_object_task", "process_archive_task"]
+
+
+@pytest.mark.asyncio
+async def test_pages_that_cannot_be_turned_are_reported(
+    uploaded, session_maker, monkeypatch
+):
+    monkeypatch.setattr(
+        worker, "_turn_pages", AsyncMock(side_effect=worker.PdfStepError("rotate"))
+    )
+    await _corrected(session_maker, uploaded.id)
+
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    assert (await _stored(session_maker, uploaded.id)).object_name == uploaded.name
+    assert await _items(session_maker, uploaded.id) == [
+        ("orientation", {"pages": [2, 3]}),
+        ("processing_failed", {"failed": ["rotate"], "kept_original": True}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_interrupted_correction_is_tried_again(
+    uploaded, session_maker, monkeypatch
+):
+    # A deploy cancels the running job
+    turn = AsyncMock(side_effect=[asyncio.CancelledError, b"turned"])
+    monkeypatch.setattr(worker, "_turn_pages", turn)
+    await _corrected(session_maker, uploaded.id)
 
     with pytest.raises(asyncio.CancelledError):
-        await worker.generate_ai_exam_task(
-            {"redis": redis, "job_id": "job-1"},
-            {"archive_ids": [1], "user_id": 1},
+        await worker.process_archive_task({"redis": AsyncMock()})
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    archive = await _stored(session_maker, uploaded.id)
+    assert uploaded.storage.objects[archive.object_name] == b"turned"
+    assert await _items(session_maker, uploaded.id) == [
+        ("orientation", {"pages": [2, 3]})
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_correction_that_is_always_interrupted_is_reported(
+    uploaded, session_maker, monkeypatch
+):
+    turn = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(worker, "_turn_pages", turn)
+    await _corrected(session_maker, uploaded.id)
+
+    for _ in range(2):
+        with pytest.raises(asyncio.CancelledError):
+            await worker.process_archive_task({"redis": AsyncMock()})
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    assert turn.await_count == 2
+    assert await _items(session_maker, uploaded.id) == [
+        ("orientation", {"pages": [2, 3]}),
+        ("processing_failed", {"failed": ["rotate"], "kept_original": True}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_files_without_a_hash_get_one(uploaded, session_maker):
+    async with session_maker() as session:
+        # Those of other tests are not in this storage
+        await session.execute(
+            update(Archive)
+            .where(Archive.file_sha256.is_(None), Archive.id != uploaded.id)
+            .values(file_sha256="")
         )
+        await session.commit()
 
-    assert [e["status"] for e in redis.events] == ["in_progress", "failed"]
-    assert redis.events[-1]["error"] == "interrupted"
-
-
-def test_classify_generation_error():
-    from google.genai import errors as genai_errors
-
-    def client_error(code, message):
-        return genai_errors.ClientError(code, {"error": {"message": message}})
-
-    classify = worker.classify_generation_error
-    assert classify(asyncio.CancelledError()) == "interrupted"
-    assert classify(TimeoutError()) == "timeout"
-    assert classify(JobExecutionFailed("max 1 retries exceeded")) == "interrupted"
-    assert classify(worker.EmptyGenerationError()) == "empty_response"
-    assert (
-        classify(ValueError("User API key not found. Please configure it"))
-        == "api_key_missing"
-    )
-    assert classify(client_error(429, "Resource exhausted")) == "quota_exceeded"
-    assert classify(client_error(400, "API key not valid.")) == "api_key_invalid"
-    assert classify(client_error(403, "Permission denied")) == "api_key_invalid"
-    assert classify(RuntimeError("boom")) == "failed"
+    await worker.hash_files_task({})
+    archive = await _stored(session_maker, uploaded.id)
+    assert archive.file_sha256 == hashlib.sha256(b"original").hexdigest()
 
 
-def test_classify_generation_error_after_result_round_trip():
-    import pickle
+@pytest.mark.asyncio
+async def test_a_missing_file_does_not_stop_the_hashing(
+    uploaded, session_maker, monkeypatch
+):
+    missing = S3Error(None, "NoSuchKey", "", "", "", "")
+    monkeypatch.setattr(uploaded.storage, "get_object", Mock(side_effect=missing))
+    await worker.hash_files_task({})
+    assert (await _stored(session_maker, uploaded.id)).file_sha256 == ""
 
-    from google.genai import errors as genai_errors
 
-    # ARQ stores a failed job's exception pickled; it comes back as APIError
-    stored = pickle.loads(
-        pickle.dumps(
-            genai_errors.ClientError(429, {"error": {"message": "Resource exhausted"}})
+@pytest.mark.asyncio
+async def test_an_unreadable_file_does_not_stop_the_hashing(
+    uploaded, session_maker, monkeypatch
+):
+    async with session_maker() as session:
+        archive = await session.get(Archive, uploaded.id)
+        await session.execute(
+            update(Archive)
+            .where(Archive.file_sha256.is_(None), Archive.id != uploaded.id)
+            .values(file_sha256="")
         )
-    )
-    assert worker.classify_generation_error(stored) == "quota_exceeded"
+        broken = Archive(
+            **archive.model_dump(exclude={"id", "object_name"}), object_name="broken"
+        )
+        session.add(broken)
+        await session.commit()
+        broken_id = broken.id
+    read = worker._read_object
+
+    def read_object(storage_client, object_name):
+        if object_name == "broken":
+            raise S3Error(None, "InternalError", "", "", "", "")
+        return read(storage_client, object_name)
+
+    monkeypatch.setattr(worker, "_read_object", read_object)
+    await worker.hash_files_task({})
+
+    assert (await _stored(session_maker, uploaded.id)).file_sha256
+    async with session_maker() as session:
+        broken = await session.get(Archive, broken_id)
+        assert broken.file_sha256 is None  # tried again an hour later
+        await session.delete(broken)
+        await session.commit()
 
 
-def test_interrupted_jobs_are_not_retried():
-    assert worker.WorkerSettings.retry_jobs is False
-    assert worker.WorkerSettings.max_tries == 1
-    assert 0 < worker.WorkerSettings.job_completion_wait
+@pytest.mark.asyncio
+async def test_removing_a_file_checks_that_it_is_unused(uploaded):
+    uploaded.storage.objects["archives/1/old.pdf"] = b"old"
+
+    await worker.remove_object_task({}, uploaded.name)
+    await worker.remove_object_task({}, "archives/1/old.pdf")
+
+    assert uploaded.storage.objects == {uploaded.name: b"original"}
+
+
+@pytest.mark.asyncio
+async def test_attachments_that_no_archive_took_are_removed(
+    uploaded, session_maker, monkeypatch
+):
+    old = datetime.now(UTC) - timedelta(days=2)
+    rows = {
+        "forgotten": {"created_at": old},
+        "just added": {},
+        "used": {"created_at": old, "archive_id": uploaded.id},
+    }
+    names = {name: f"attachments/{uuid.uuid4()}.c" for name in rows}
+    uploaded.storage.objects.update({names[name]: b"x" for name in rows})
+    async with session_maker() as session:
+        session.add_all(
+            ArchiveAttachment(name="a.c", size=1, object_name=names[name], **values)
+            for name, values in rows.items()
+        )
+        await session.commit()
+
+    # A file that cannot be deleted now is left for the next run
+    monkeypatch.setattr(uploaded.storage, "remove_object", Mock(side_effect=OSError))
+    await worker.remove_unused_attachments_task({})
+    monkeypatch.undo()
+    monkeypatch.setattr(worker, "engine", session_maker.kw["bind"])
+    monkeypatch.setattr(worker, "get_storage_client", lambda: uploaded.storage)
+    assert names["forgotten"] in uploaded.storage.objects
+    await worker.remove_unused_attachments_task({})
+
+    kept = {names["just added"], names["used"]}
+    assert set(uploaded.storage.objects) == {uploaded.name, *kept}
+    ours = ArchiveAttachment.object_name.in_(names.values())
+    async with session_maker() as session:
+        left = await session.execute(select(ArchiveAttachment.object_name).where(ours))
+        assert set(left.scalars()) == kept
+        await session.execute(delete(ArchiveAttachment).where(ours))
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_many_downloads_are_listed_once_a_day(session_maker, make_user):
+    user = await make_user()
+    today = datetime.now(TAIPEI).date()
+
+    async def download(count):
+        async with session_maker() as session:
+            session.add(
+                OperationLog(user_id=user.id, action="download", file_count=count)
+            )
+            await session.commit()
+
+    async def listed():
+        async with session_maker() as session:
+            rows = await session.execute(
+                select(ReviewItem).where(
+                    ReviewItem.type == "downloads", ReviewItem.title == user.name
+                )
+            )
+            return rows.scalars().all()
+
+    try:
+        await download(100)
+        await worker.flag_downloads_task({})
+        assert await listed() == []
+
+        for total in (101, 102):
+            await download(1)
+            await worker.flag_downloads_task({})
+            (item,) = await listed()
+            assert item.details == {
+                "user_id": user.id,
+                "day": today.isoformat(),
+                "count": total,
+            }
+
+        # Handled: not again on the same day
+        async with session_maker() as session:
+            await session.execute(
+                update(ReviewItem)
+                .where(ReviewItem.id == item.id)
+                .values(handled_at=datetime.now(UTC))
+            )
+            await session.commit()
+        await download(50)
+        await worker.flag_downloads_task({})
+        (item,) = await listed()
+        assert item.details["count"] == 102
+    finally:
+        async with session_maker() as session:
+            await session.execute(
+                delete(ReviewItem).where(ReviewItem.type == "downloads")
+            )
+            await session.execute(
+                delete(OperationLog).where(OperationLog.user_id == user.id)
+            )
+            await session.commit()

@@ -10,13 +10,8 @@
  */
 export const trackEvent = (eventName, eventData = {}) => {
   try {
-    // Check if umami is available
-    if (typeof window !== 'undefined' && window.umami) {
-      window.umami.track(eventName, eventData)
-      //   console.log('Event tracked:', eventName, eventData)
-    } else {
-      //   console.warn('Umami not loaded, event not tracked:', eventName, eventData)
-    }
+    // Missing when a content blocker stopped it
+    window.umami?.track(eventName, eventData)
   } catch (error) {
     console.error('Error tracking event:', error, eventName, eventData)
   }
@@ -30,7 +25,6 @@ export const EVENTS = {
   // Auth events
   LOGIN: 'login',
   LOGOUT: 'logout',
-  LOGIN_OAUTH: 'login-oauth',
   LOGIN_LOCAL: 'login-local',
 
   // Navigation events
@@ -43,11 +37,10 @@ export const EVENTS = {
   UPLOAD_ARCHIVE: 'upload-archive',
   EDIT_ARCHIVE: 'edit-archive',
   DELETE_ARCHIVE: 'delete-archive',
-  GENERATE_AI_EXAM: 'generate-ai-exam',
-  DOWNLOAD_AI_EXAM: 'download-ai-exam',
+  DOWNLOAD_ARCHIVES_ZIP: 'download-archives-zip',
+  SHARE_ARCHIVE: 'share-archive',
   SEARCH_COURSE: 'search-course',
   SELECT_COURSE: 'select-course',
-  FILTER_ARCHIVES: 'filter-archives',
 
   // Admin events
   CREATE_COURSE: 'create-course',

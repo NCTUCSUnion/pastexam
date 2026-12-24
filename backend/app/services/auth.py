@@ -83,7 +83,6 @@ async def oauth_callback(
         "sub": userinfo.get("username"),
         "email": userinfo.get("email"),
         "name": userinfo.get("username"),
-        "avatar_url": None,
     }
 
 
@@ -112,5 +111,4 @@ async def google_callback(
         "email": (userinfo.get("email") or "").strip().lower(),
         "email_verified": userinfo.get("email_verified") is True,
         "hd": userinfo.get("hd"),
-        "name": userinfo.get("name"),
     }

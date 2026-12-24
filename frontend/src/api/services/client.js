@@ -8,7 +8,7 @@ const apiBaseUrl = import.meta.env.VITE_API_BASE_URL
 let unauthorizedToastActive = false
 let unauthorizedToastTimer = null
 
-export const handleUnauthorized = ({ redirect = true } = {}) => {
+export const handleUnauthorized = () => {
   try {
     removeToken()
   } catch {
@@ -34,19 +34,14 @@ export const handleUnauthorized = ({ redirect = true } = {}) => {
   }
 
   try {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('app:unauthorized'))
-    }
+    window.dispatchEvent(new CustomEvent('app:unauthorized'))
   } catch {
     // ignore
   }
 
-  if (!redirect) return
   try {
     if (router.currentRoute.value.path !== '/') {
-      const navigate = typeof router.replace === 'function' ? router.replace : router.push
-      const result = navigate.call(router, '/')
-      result?.catch?.(() => {
+      router.replace('/').catch(() => {
         window.location.href = '/'
       })
     }
@@ -60,20 +55,8 @@ export const api = axios.create({
   withCredentials: true,
 })
 
-export const buildWebSocketUrl = (path, { baseURL, queryParams = {} } = {}) => {
-  const base =
-    baseURL ||
-    api?.defaults?.baseURL ||
-    apiBaseUrl ||
-    (typeof window !== 'undefined' ? `${window.location.origin}/api` : null)
-  if (!base) return null
-
-  let resolvedBase
-  try {
-    resolvedBase = new URL(base, typeof window !== 'undefined' ? window.location.origin : undefined)
-  } catch {
-    return null
-  }
+export const buildWebSocketUrl = (path, { queryParams = {} } = {}) => {
+  const resolvedBase = new URL(apiBaseUrl || '/api', window.location.origin)
 
   if (resolvedBase.pathname === '/') {
     resolvedBase.pathname = '/api/'
@@ -88,7 +71,7 @@ export const buildWebSocketUrl = (path, { baseURL, queryParams = {} } = {}) => {
   const normalizedPath = String(path || '').replace(/^\//, '')
   const wsUrl = new URL(normalizedPath, resolvedBase)
 
-  Object.entries(queryParams || {}).forEach(([key, value]) => {
+  Object.entries(queryParams).forEach(([key, value]) => {
     if (value === undefined || value === null) return
     const str = String(value)
     if (!str) return

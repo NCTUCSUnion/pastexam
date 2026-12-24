@@ -10,6 +10,11 @@ ENV FORWARDED_ALLOW_IPS="*"
 
 ENV UV_LINK_MODE=copy
 
+# Reads the text of scanned exams (app/utils/pdf_processing.py)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-chi-tra \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \

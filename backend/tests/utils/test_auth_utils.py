@@ -89,7 +89,7 @@ async def test_blacklist_and_check_token(monkeypatch):
     monkeypatch.setattr(auth_utils, "get_redis", lambda: fake_redis)
 
     token = "token-abc"
-    await auth_utils.blacklist_token(token, expire_seconds=10)
+    await auth_utils.blacklist_token(token)
     assert await auth_utils.is_token_blacklisted(token) is True
     assert await auth_utils.is_token_blacklisted("other") is False
 

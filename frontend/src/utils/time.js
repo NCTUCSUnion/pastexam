@@ -2,7 +2,7 @@ const DATE_OPTIONS = { year: 'numeric', month: '2-digit', day: '2-digit' }
 const DATE_TIME_OPTIONS = { ...DATE_OPTIONS, hour: '2-digit', minute: '2-digit' }
 
 // Formats a date in Traditional Chinese; empty values show as a dash and unreadable ones as given
-export function formatZhTw(value, options) {
+function formatZhTw(value, options) {
   if (!value) return '—'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value

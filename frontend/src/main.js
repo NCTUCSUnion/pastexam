@@ -7,7 +7,9 @@ import './styles/primeflex-legacy.css'
 
 import App from './App.vue'
 import router from './router'
+import { PRIMEVUE_TEXTS } from './constants/locale'
 import { keepSessionAlive } from './utils/session'
+import { registerServiceWorker } from './utils/webPush'
 import ToastService from 'primevue/toastservice'
 import ConfirmationService from 'primevue/confirmationservice'
 
@@ -31,6 +33,7 @@ const app = createApp(App)
 app.use(router)
 app.use(PrimeVue, {
   license: import.meta.env.VITE_PRIMEUI_LICENSE_KEY,
+  locale: PRIMEVUE_TEXTS,
   theme: {
     preset: Aura,
     options: {
@@ -45,3 +48,4 @@ app.use(ConfirmationService)
 
 app.mount('#app')
 keepSessionAlive()
+registerServiceWorker({ onOpen: (url) => router.push(url) })

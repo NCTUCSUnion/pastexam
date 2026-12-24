@@ -5,7 +5,6 @@
     modal
     :style="{ width: '480px', maxWidth: '90vw' }"
     :draggable="false"
-    :showHeader="true"
     :blockScroll="true"
     :pt="{ root: { 'aria-label': '系統公告', 'aria-labelledby': null } }"
   >
@@ -15,7 +14,7 @@
         <div class="text-xl leading-tight font-semibold">系統公告</div>
       </div>
     </template>
-    <NotificationDetail v-if="notification" :notification="notification">
+    <NotificationDetail :notification="notification">
       <div class="flex justify-content-between align-items-center">
         <Button
           label="不再顯示"
@@ -27,7 +26,6 @@
         <Button label="顯示全部" severity="secondary" size="small" @click="openCenter" />
       </div>
     </NotificationDetail>
-    <div v-else class="p-3 text-sm text-500 text-center">目前沒有新的公告</div>
   </Dialog>
 </template>
 
@@ -41,7 +39,7 @@ const props = defineProps({
   },
   notification: {
     type: Object,
-    default: null,
+    required: true,
   },
 })
 
@@ -53,7 +51,6 @@ const handleVisibility = (value) => {
 
 // The store decides whether the next unread notice replaces this one or the popup closes
 const handleDismiss = () => {
-  if (!props.notification?.id) return
   emit('dismiss', props.notification)
 }
 

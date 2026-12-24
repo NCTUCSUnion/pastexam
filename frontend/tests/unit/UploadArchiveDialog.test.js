@@ -12,6 +12,10 @@ const courseServiceMock = vi.hoisted(() => ({
 
 const archiveServiceMock = vi.hoisted(() => ({
   uploadArchive: vi.fn(),
+  getProcessingStatus: vi.fn(),
+  uploadAttachment: vi.fn(),
+  findSameFile: vi.fn(async () => ({ data: null })),
+  getArchivePreviewUrl: vi.fn(),
 }))
 
 const trackEventMock = vi.hoisted(() => vi.fn())
@@ -141,7 +145,7 @@ function mountDialog() {
 
 const uploadResult = {
   success: true,
-  archive: { id: 'a9', name: 'Final', is_mine: true, download_count: 0 },
+  archive: { id: 'a9', name: 'Final', is_mine: true, download_count: 0, file_size: 4096 },
   course: { id: 'c1', name: 'Calculus', category: 'freshman' },
   course_created: false,
 }
@@ -156,6 +160,9 @@ describe('UploadArchiveDialog', () => {
     trackEventMock.mockReset()
     toastAddMock.mockReset()
     archiveServiceMock.uploadArchive.mockResolvedValue({ data: uploadResult })
+    archiveServiceMock.getProcessingStatus.mockResolvedValue({
+      data: { step: 'done', file_size: 1024 },
+    })
     courseServiceMock.getCourseArchives.mockResolvedValue({
       data: [{ professor: 'Prof. Lin' }, { professor: 'Prof. Chen' }, { professor: 'Prof. Lin' }],
     })
@@ -194,7 +201,6 @@ describe('UploadArchiveDialog', () => {
     expect(vm.availableSubjects.length).toBe(1)
 
     vm.onSubjectSelect({ value: { name: 'Calculus I', code: 'c1' } })
-    expect(vm.form.subjectId).toBe('c1')
 
     await vm.fetchProfessorsForSubject('c1')
     expect(courseServiceMock.getCourseArchives).toHaveBeenCalledWith('c1')
@@ -222,12 +228,97 @@ describe('UploadArchiveDialog', () => {
 
     expect(pdfLoadMock).toHaveBeenCalled()
     expect(archiveServiceMock.uploadArchive).toHaveBeenCalled()
-    expect(toastAddMock).toHaveBeenCalledWith(
-      expect.objectContaining({ severity: 'success', summary: '上傳成功' })
-    )
+    expect(vm.progress).toEqual({ step: 'done', sizeBefore: 4096, sizeAfter: 1024 })
     // The page adds the new archive from the response instead of reloading
     expect(wrapper.emitted('upload-success')).toEqual([[uploadResult]])
 
+    wrapper.unmount()
+  })
+
+  it('sums up the entries before uploading and jumps back to the step to change', async () => {
+    const activate = vi.fn()
+    const wrapper = mount(UploadArchiveDialog, {
+      props: { modelValue: true, coursesList: sampleCourses },
+      global: {
+        stubs: {
+          ...componentStubs,
+          Button: { props: ['label'], template: '<button>{{ label }}</button>' },
+          StepPanel: {
+            setup: () => ({ activate }),
+            template: '<div><slot :activateCallback="activate" /></div>',
+          },
+        },
+      },
+    })
+    // Another category empties the course, another course the professor
+    for (const [field, value] of [
+      ['category', 'freshman'],
+      ['subject', 'Calculus I'],
+    ]) {
+      wrapper.vm.form[field] = value
+      await flushPromises()
+    }
+    Object.assign(wrapper.vm.form, {
+      professor: 'Prof. Lin',
+      filename: 'midterm1',
+      type: 'midterm',
+      academicYear: new Date(2023, 0, 1),
+      hasAnswers: true,
+      file: { name: 'scan.pdf', size: 2 * 1024 * 1024 },
+    })
+    await flushPromises()
+
+    const parts = wrapper.findAll('.upload-summary section')
+    const values = (part) => part.findAll('dd').map((field) => field.text())
+    expect(values(parts[0])).toEqual(['大一課程', 'Calculus I', 'Prof. Lin'])
+    expect(values(parts[1])).toEqual(['2023', '期中考', 'midterm1', '是'])
+    expect(parts[2].text()).toContain('scan.pdf')
+    expect(parts[2].text()).toContain('2 MB')
+
+    for (const part of parts) await part.get('button').trigger('click')
+    expect(activate.mock.calls).toEqual([['1'], ['2'], ['3']])
+    wrapper.unmount()
+  })
+
+  it('tells when the site already has the file, and still uploads it', async () => {
+    const same = {
+      id: 7,
+      name: 'midterm',
+      academic_year: 2024,
+      archive_type: 'midterm',
+      professor: 'Prof. Chen',
+      course_id: 3,
+      course_name: 'Physics',
+    }
+    const pdf = (text) => new File([text], 'exam.pdf', { type: 'application/pdf' })
+    archiveServiceMock.findSameFile.mockResolvedValueOnce({ data: same })
+    const wrapper = mountDialog()
+    const { vm } = wrapper
+
+    vm.form.file = pdf('abc')
+    await vi.waitFor(() => expect(vm.sameFile).toEqual(same))
+    const hash = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    expect(archiveServiceMock.findSameFile).toHaveBeenLastCalledWith(hash)
+    expect(wrapper.text().replace(/\s+/g, ' ')).toContain('已有相同的檔案：Physics 2024 期中考')
+
+    archiveServiceMock.getArchivePreviewUrl.mockResolvedValueOnce({ data: { url: 'https://x/a' } })
+    await vm.previewSameFile()
+    expect(archiveServiceMock.getArchivePreviewUrl).toHaveBeenCalledWith(3, 7)
+    expect(vm.showUploadPreview).toBe(true)
+    expect(vm.uploadPreviewUrl).toBe('https://x/a')
+    expect(vm.uploadPreviewDetails.courseName).toBe('Physics')
+    vm.closeUploadPreview()
+
+    vm.form.academicYear = new Date('2023-01-01')
+    await vm.handleUpload()
+    const formData = archiveServiceMock.uploadArchive.mock.calls.at(-1)[0]
+    expect(formData.get('original_sha256')).toBe(hash)
+
+    // Another file clears the notice; a failed check leaves none
+    archiveServiceMock.findSameFile.mockRejectedValueOnce(new Error('offline'))
+    vm.form.file = pdf('other')
+    await flushPromises()
+    expect(vm.sameFile).toBeNull()
     wrapper.unmount()
   })
 
@@ -279,7 +370,6 @@ describe('UploadArchiveDialog', () => {
     expect(vm.form.subject).toBeNull()
 
     vm.form.subject = 'Calculus I'
-    vm.form.subjectId = 'c1'
     await flushPromises()
     vm.form.subject = null
     await flushPromises()
@@ -294,6 +384,102 @@ describe('UploadArchiveDialog', () => {
     wrapper.unmount()
   })
 
+  it('starts every step at the top', async () => {
+    const wrapper = mount(UploadArchiveDialog, {
+      props: { modelValue: true, coursesList: sampleCourses },
+      global: {
+        stubs: {
+          ...componentStubs,
+          Dialog: { template: '<div><div class="p-dialog-content"><slot /></div></div>' },
+        },
+      },
+    })
+    const content = wrapper.get('.p-dialog-content').element
+    wrapper.vm.uploadStep = '3'
+    await flushPromises()
+
+    // Scrolled down a long list of attachments
+    content.scrollTop = 400
+    wrapper.vm.goToStep(1)
+    await flushPromises()
+    expect(content.scrollTop).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('stops the upload and keeps the form when it is cancelled', async () => {
+    const wrapper = mount(UploadArchiveDialog, {
+      props: { modelValue: true, coursesList: sampleCourses },
+      global: {
+        stubs: {
+          ...componentStubs,
+          Dialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          Button: { props: ['label'], template: '<button>{{ label }}</button>' },
+        },
+      },
+    })
+    const vm = wrapper.vm
+    const file = { name: 'a.pdf', size: 9, arrayBuffer: async () => new ArrayBuffer(8) }
+    Object.assign(vm.form, { academicYear: new Date('2024-01-01'), file, attachments: [] })
+    archiveServiceMock.uploadArchive.mockImplementationOnce(
+      (_data, onProgress, signal) =>
+        new Promise((_resolve, reject) => {
+          onProgress(100)
+          signal.addEventListener('abort', () => reject(new Error('canceled')))
+        })
+    )
+    vm.uploadStep = '4'
+    const upload = vm.handleUpload()
+    await flushPromises()
+    const cancel = wrapper.findAll('button').find((button) => button.text() === '取消上傳')
+    await cancel.trigger('click')
+    await upload
+
+    expect(vm.progress).toBeNull()
+    expect(vm.uploadStep).toBe('4')
+    expect(vm.form.file).toEqual(file)
+    expect(toastAddMock).not.toHaveBeenCalled()
+    expect(wrapper.emitted('upload-success')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('uploads the exam only when every attachment is fine', async () => {
+    const wrapper = mountDialog()
+    const vm = wrapper.vm
+    archiveServiceMock.uploadArchive.mockResolvedValue({
+      data: { archive: { id: 7, file_size: 10 }, course: { id: 'c1' } },
+    })
+    archiveServiceMock.getProcessingStatus.mockResolvedValue({ data: { step: 'done' } })
+    archiveServiceMock.uploadAttachment
+      .mockResolvedValueOnce({ data: { id: 1, name: 'q1.c', size: 5 } })
+      .mockRejectedValueOnce({ response: { data: { detail: 'File contains malware' } } })
+    Object.assign(vm.form, {
+      category: 'freshman',
+      academicYear: new Date('2024-01-01'),
+      file: { name: 'midterm.pdf', size: 9, arrayBuffer: async () => new ArrayBuffer(8) },
+      attachments: [
+        { name: 'q1.c', size: 5 },
+        { name: 'q2.c', size: 5 },
+      ],
+    })
+    vm.uploadStep = '4'
+    await vm.handleUpload()
+    expect(archiveServiceMock.uploadArchive).not.toHaveBeenCalled()
+    expect(vm.uploadStep).toBe('3')
+    expect(vm.canGoOn).toBe(false)
+    expect(vm.form.attachments[0]).toMatchObject({ name: 'q2.c', problem: '未通過安全性掃描' })
+
+    vm.form.attachments = vm.form.attachments.slice(1)
+    expect(vm.canGoOn).toBe(true)
+    await vm.handleUpload()
+    await flushPromises()
+    // Not sent a second time
+    expect(archiveServiceMock.uploadAttachment).toHaveBeenCalledTimes(2)
+    const [sent] = archiveServiceMock.uploadArchive.mock.calls[0]
+    expect(sent.get('attachment_ids')).toBe('[1]')
+    expect(wrapper.emitted('upload-success')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('handles upload failures and unauthorized responses', async () => {
     const wrapper = mountDialog()
     const vm = wrapper.vm
@@ -301,7 +487,6 @@ describe('UploadArchiveDialog', () => {
     Object.assign(vm.form, {
       category: 'freshman',
       subject: 'Calculus I',
-      subjectId: 'c1',
       professor: 'Prof. Lin',
       filename: 'midterm1',
       type: 'midterm',
@@ -406,7 +591,6 @@ describe('UploadArchiveDialog', () => {
       vm.form.subject = 'Calculus II (new)'
       await flushPromises()
       expect(courseServiceMock.getCourseArchives).toHaveBeenCalledTimes(1)
-      expect(vm.form.subjectId).toBeNull()
       expect(vm.uploadFormProfessors).toEqual([])
 
       wrapper.unmount()
@@ -429,7 +613,6 @@ describe('UploadArchiveDialog', () => {
       resolveFirst({ data: [{ professor: 'Prof. First' }] })
       await flushPromises()
 
-      expect(vm.form.subjectId).toBe('p1')
       expect(vm.uploadFormProfessors.map((p) => p.name)).toEqual(['Prof. Second'])
 
       wrapper.unmount()
@@ -442,7 +625,7 @@ describe('UploadArchiveDialog', () => {
       // professor, so let those watchers run before filling the rest
       vm.form.category = 'freshman'
       await flushPromises()
-      Object.assign(vm.form, { subject: '  Calculus I ', subjectId: 'c1' })
+      Object.assign(vm.form, { subject: '  Calculus I ' })
       await flushPromises()
       Object.assign(vm.form, {
         professor: ' Prof. Lin  ',
@@ -537,6 +720,89 @@ describe('UploadArchiveDialog', () => {
         expect.objectContaining({ detail: expect.stringContaining(shown) })
       )
       wrapper.unmount()
+    })
+  })
+
+  describe('progress', () => {
+    const upload = async (vm) => {
+      Object.assign(vm.form, {
+        category: 'freshman',
+        subject: 'Calculus I',
+        professor: 'Prof. Lin',
+        filename: 'midterm1',
+        type: 'midterm',
+        academicYear: new Date('2023-01-01'),
+        file: {
+          name: 'midterm.pdf',
+          size: 2048,
+          arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+        },
+      })
+      const done = vm.handleUpload()
+      await flushPromises()
+      return done
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      archiveServiceMock.getProcessingStatus.mockReset()
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it('shows the upload, then the scan', async () => {
+      const wrapper = mountDialog()
+      let report
+      let finish
+      archiveServiceMock.uploadArchive.mockImplementationOnce((_, onProgress) => {
+        report = onProgress
+        return new Promise((resolve) => (finish = resolve))
+      })
+      archiveServiceMock.getProcessingStatus.mockResolvedValue({ data: { step: 'done' } })
+      const done = upload(wrapper.vm)
+      await flushPromises()
+
+      report(40)
+      expect(wrapper.vm.progress).toEqual({ step: 'uploading', percent: 40 })
+      report(100)
+      expect(wrapper.vm.progress.step).toBe('checking')
+
+      finish({ data: uploadResult })
+      await done
+      wrapper.unmount()
+    })
+
+    it('follows the server until it is done, also after a failed request', async () => {
+      const wrapper = mountDialog()
+      const status = archiveServiceMock.getProcessingStatus
+      status
+        .mockResolvedValueOnce({ data: { step: 'compressing', file_size: null } })
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ data: { step: 'reading_text', file_size: null } })
+        .mockResolvedValueOnce({ data: { step: 'done', file_size: 1024 } })
+
+      await upload(wrapper.vm)
+      expect(status).toHaveBeenCalledWith('a9')
+      expect(wrapper.vm.progress.step).toBe('compressing')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(wrapper.vm.progress.step).toBe('compressing')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(wrapper.vm.progress.step).toBe('reading_text')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(wrapper.vm.progress.step).toBe('done')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(status).toHaveBeenCalledTimes(4)
+      wrapper.unmount()
+    })
+
+    it('stops asking when the dialog goes away', async () => {
+      const wrapper = mountDialog()
+      const status = archiveServiceMock.getProcessingStatus
+      status.mockResolvedValue({ data: { step: 'waiting', file_size: null } })
+
+      await upload(wrapper.vm)
+      wrapper.unmount()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(status).toHaveBeenCalledTimes(1)
     })
   })
 })

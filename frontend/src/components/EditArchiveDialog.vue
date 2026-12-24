@@ -5,6 +5,7 @@
     :modal="true"
     :draggable="false"
     :closeOnEscape="false"
+    :closable="!editLoading"
     header="編輯考古題"
     :style="{ width: '600px', maxWidth: '90vw' }"
     :autoFocus="false"
@@ -32,18 +33,13 @@
           completeOnFocus
           :minLength="0"
           autoHighlight="true"
-        >
-          <template #item="{ item }">
-            <div>{{ item.name }}</div>
-          </template>
-        </AutoComplete>
+        />
       </div>
 
       <div class="flex flex-column gap-2 mt-3">
         <label>考試年份</label>
         <DatePicker
           v-model="editForm.academicYear"
-          @update:modelValue="(val) => (editForm.academicYear = val)"
           view="year"
           dateFormat="yy"
           :showIcon="true"
@@ -70,6 +66,8 @@
         <Checkbox v-model="editForm.hasAnswers" :binary="true" inputId="edit-has-answers" />
         <label for="edit-has-answers">附解答</label>
       </div>
+
+      <AttachmentPicker v-model="editForm.attachments" :disabled="editLoading" class="mt-3" />
 
       <Divider class="mt-3" />
 
@@ -108,25 +106,31 @@
             completeOnFocus
             :minLength="0"
             autoHighlight="true"
-          >
-            <template #item="{ item }">
-              <div>{{ item.label }}</div>
-            </template>
-          </AutoComplete>
+          />
         </div>
       </div>
     </div>
-    <div class="flex pt-6 justify-end gap-2.5">
-      <Button label="取消" icon="pi pi-times" severity="secondary" @click="closeDialog" />
+    <template #footer>
+      <Button
+        label="取消"
+        icon="pi pi-times"
+        severity="secondary"
+        :disabled="editLoading"
+        @click="closeDialog"
+      />
       <Button
         :label="editForm.shouldTransfer ? '儲存並轉移' : '儲存'"
         :icon="editForm.shouldTransfer ? 'pi pi-arrow-right-arrow-left' : 'pi pi-check'"
         severity="success"
         @click="handleEdit"
         :loading="editLoading"
-        :disabled="editForm.shouldTransfer && !hasTransferTarget"
+        :disabled="
+          !isComplete ||
+          hasProblem(editForm.attachments) ||
+          (editForm.shouldTransfer && !hasTransferTarget)
+        "
       />
-    </div>
+    </template>
   </Dialog>
 </template>
 
@@ -136,7 +140,9 @@ import { ref, computed, watch } from 'vue'
 import { archiveService } from '../api'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
+import { attachmentIds, hasProblem, uploadAttachments } from '../utils/attachments'
 import { ARCHIVE_TYPE_OPTIONS } from '../constants/archive'
+import AttachmentPicker from './AttachmentPicker.vue'
 
 // Admin-only, so it is loaded on demand together with its DatePicker and AutoComplete
 const visible = defineModel('visible', { type: Boolean, default: false })
@@ -148,7 +154,7 @@ const props = defineProps({
   categoryOptions: { type: Array, required: true },
   // Professors of the current course, as { name, code }
   professors: { type: Array, default: () => [] },
-  // Reloads the page data after a save; awaited before the dialog closes
+  // Told what was saved
   refresh: { type: Function, default: null },
 })
 
@@ -156,11 +162,14 @@ const toast = useToast()
 
 const emptyForm = () => ({
   id: null,
+  // The page may open another course while this one is edited
+  courseId: null,
   name: '',
   professor: '',
   type: '',
   hasAnswers: false,
   academicYear: null,
+  attachments: [],
   shouldTransfer: false,
   targetCategory: null,
   targetCourse: null,
@@ -176,11 +185,13 @@ function fillForm(archive) {
   editForm.value = {
     ...emptyForm(),
     id: archive.id,
+    courseId: props.courseId,
     name: archive.name,
     professor: archive.professor,
     type: archive.type,
     hasAnswers: archive.hasAnswers,
     academicYear: archive.year ? new Date(parseInt(archive.year), 0, 1) : null,
+    attachments: [...(archive.attachments ?? [])],
   }
   availableEditProfessors.value = props.professors
 }
@@ -209,12 +220,18 @@ const allAvailableCoursesForTransfer = computed(() => {
   }
 
   return categoryData
-    .filter((course) => course.id !== props.courseId)
+    .filter((course) => course.id !== editForm.value.courseId)
     .map((course) => ({
       id: course.id,
       label: course.name,
     }))
     .sort((a, b) => a.label.localeCompare(b.label))
+})
+
+// The server keeps the old value of an empty field, which would look saved
+const isComplete = computed(() => {
+  const { name, professor, academicYear } = editForm.value
+  return Boolean(name.trim() && professor?.trim() && academicYear)
 })
 
 // "Transfer" needs a category and a course; otherwise saving would not move anything
@@ -227,35 +244,51 @@ const hasTransferTarget = computed(
 const handleEdit = async () => {
   try {
     editLoading.value = true
-    const courseId = props.courseId
+    // The upload takes a while, and the dialog may show another exam by then
+    const form = editForm.value
+
+    // Nothing is saved unless every file is fine
+    form.attachments = await uploadAttachments(form.attachments, {
+      archive_id: form.id,
+    })
+    if (hasProblem(form.attachments)) {
+      toast.add({
+        severity: 'error',
+        summary: '更新失敗',
+        detail: '有附件未通過，請移除後再儲存',
+        life: 5000,
+      })
+      return
+    }
 
     // Details and an optional move to another course are saved together
     const changes = {
-      name: editForm.value.name,
-      professor: editForm.value.professor,
-      archive_type: editForm.value.type,
-      has_answers: editForm.value.hasAnswers,
-      academic_year: editForm.value.academicYear ? editForm.value.academicYear.getFullYear() : null,
+      name: form.name,
+      professor: form.professor,
+      archive_type: form.type,
+      has_answers: form.hasAnswers,
+      academic_year: form.academicYear ? form.academicYear.getFullYear() : null,
+      attachment_ids: attachmentIds(form.attachments),
     }
     let transferred = false
-    if (editForm.value.shouldTransfer && editForm.value.targetCategory) {
-      if (editForm.value.targetCourseId) {
-        changes.target_course_id = editForm.value.targetCourseId
+    if (form.shouldTransfer && form.targetCategory) {
+      if (form.targetCourseId) {
+        changes.target_course_id = form.targetCourseId
         transferred = true
-      } else if (editForm.value.targetCourse) {
+      } else if (form.targetCourse) {
         // Moved to the course with this name, created if missing
-        changes.target_course_name = editForm.value.targetCourse
-        changes.target_course_category = editForm.value.targetCategory
+        changes.target_course_name = form.targetCourse
+        changes.target_course_category = form.targetCategory
         transferred = true
       }
     }
 
-    const { data: saved } = await archiveService.updateArchive(courseId, editForm.value.id, changes)
+    const { data: saved } = await archiveService.updateArchive(form.courseId, form.id, changes)
 
     trackEvent(EVENTS.EDIT_ARCHIVE, {
       action: 'submit',
       transferred,
-      targetCategory: transferred ? editForm.value.targetCategory : null,
+      targetCategory: transferred ? form.targetCategory : null,
     })
 
     props.refresh?.(saved)

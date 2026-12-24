@@ -3,10 +3,9 @@
 A session (token family) starts at login and holds a chain of refresh tokens, of
 which only the newest is usable. Redis stores SHA-256 hashes, never the tokens:
 
-- `refresh_token:<hash>`: the session (`sid`) and user (`uid`) of a token, when it
-  was `created` and, once rotated, `used_at`, `nonce` and `next` (its successor's
-  hash). Kept until the session's end so that a reused token is recognised.
-- `session:<sid>`: `uid`, `created` and the absolute end (`expires`). It expires when
+- `refresh_token:<hash>`: the session (`sid`) and user (`uid`) of a token and, once
+  rotated, `used_at`, `nonce` and `next` (its successor's hash). Kept until the session's end so that a reused token is recognised.
+- `session:<sid>`: `uid` and the absolute end (`expires`). It expires when
   idle; no refresh token works without it.
 - `user_sessions:<uid>`: the user's sessions, to end them all at once.
 - `session_revoked:<sid>`: makes the access tokens of an ended session (their `sid`
@@ -94,12 +93,10 @@ async def create_session(user_id: int) -> RefreshToken:
     async with get_redis().pipeline(transaction=True) as pipe:
         pipe.hset(
             session_key,
-            mapping={"uid": user_id, "created": now, "expires": now + lifetime},
+            mapping={"uid": user_id, "expires": now + lifetime},
         )
         pipe.pexpire(session_key, ttl)
-        pipe.hset(
-            token_key, mapping={"sid": session_id, "uid": user_id, "created": now}
-        )
+        pipe.hset(token_key, mapping={"sid": session_id, "uid": user_id})
         pipe.pexpire(token_key, ttl)
         pipe.zremrangebyscore(_user_key(user_id), "-inf", now)
         pipe.zadd(_user_key(user_id), {session_id: now + lifetime})
@@ -149,7 +146,7 @@ end
 
 redis.call('HSET', KEYS[1], 'used_at', now, 'nonce', ARGV[4], 'next', ARGV[5])
 redis.call('PEXPIRE', KEYS[1], expires - now)
-redis.call('HSET', KEYS[2], 'sid', sid, 'uid', info[2], 'created', now)
+redis.call('HSET', KEYS[2], 'sid', sid, 'uid', info[2])
 redis.call('PEXPIRE', KEYS[2], ttl)
 redis.call('PEXPIRE', session, ttl)
 return {'rotated', sid, ARGV[4], ttl}

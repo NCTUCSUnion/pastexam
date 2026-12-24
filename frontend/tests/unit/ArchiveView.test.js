@@ -3,6 +3,9 @@ import { getIssueContext } from '@/utils/issueContext.js'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref, nextTick } from 'vue'
 import ArchiveView from '@/views/Archive.vue'
+import { keepSharedArchive } from '@/utils/sharedArchive'
+import { usePush } from '@/utils/usePush'
+import { useMyArchives } from '@/utils/useMyArchives'
 
 const trackEventMock = vi.hoisted(() => vi.fn())
 const isUnauthorizedErrorMock = vi.hoisted(() => vi.fn())
@@ -18,10 +21,17 @@ const isAuthenticatedMock = vi.hoisted(() => vi.fn(() => true))
 const peekCourseArchivesMock = vi.hoisted(() => vi.fn(() => null))
 const listCoursesMock = vi.hoisted(() => vi.fn())
 const getCourseArchivesMock = vi.hoisted(() => vi.fn())
+const searchArchivesMock = vi.hoisted(() => vi.fn(async () => ({ data: { items: [] } })))
 const getArchiveDownloadUrlMock = vi.hoisted(() => vi.fn())
 const getArchivePreviewUrlMock = vi.hoisted(() => vi.fn())
+const getArchiveDownloadLinksMock = vi.hoisted(() => vi.fn())
 const deleteArchiveMock = vi.hoisted(() => vi.fn())
 const updateArchiveMock = vi.hoisted(() => vi.fn())
+
+const getMyArchivesMock = vi.hoisted(() => vi.fn())
+const getFavoritesMock = vi.hoisted(() => vi.fn())
+const addFavoriteMock = vi.hoisted(() => vi.fn())
+const recordViewMock = vi.hoisted(() => vi.fn())
 
 const toastAddMock = vi.hoisted(() => vi.fn())
 const confirmRequireMock = vi.hoisted(() => vi.fn())
@@ -72,6 +82,25 @@ const updatedArchives = baseArchives.map((archive, index) => ({
   download_count: archive.download_count + index + 1,
 }))
 
+const pushServiceMock = vi.hoisted(() => ({
+  getState: vi.fn(),
+  saveDevice: vi.fn(),
+  subscribeCourse: vi.fn(),
+  unsubscribeCourse: vi.fn(),
+}))
+const requestPushPermissionMock = vi.hoisted(() => vi.fn())
+const pushSubscriptionMock = vi.hoisted(() => ({
+  endpoint: 'https://fcm.googleapis.com/abc',
+  toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/abc', keys: {} }),
+  unsubscribe: async () => true,
+}))
+vi.mock('@/utils/webPush', () => ({
+  getPushSubscription: async () => pushSubscriptionMock,
+  isSubscribedWith: () => true,
+  requestPushPermission: requestPushPermissionMock,
+  subscribeBrowser: async () => pushSubscriptionMock,
+}))
+
 vi.mock('primevue/usetoast', () => ({
   useToast: () => ({ add: toastAddMock }),
 }))
@@ -81,15 +110,27 @@ vi.mock('@/api', () => ({
     listCourses: listCoursesMock,
     getCourseArchives: getCourseArchivesMock,
     peekCourseArchives: peekCourseArchivesMock,
+    searchArchives: searchArchivesMock,
     forgetCourses: vi.fn(),
   },
   archiveService: {
     getArchiveDownloadUrl: getArchiveDownloadUrlMock,
     getArchivePreviewUrl: getArchivePreviewUrlMock,
+    getArchiveDownloadLinks: getArchiveDownloadLinksMock,
     deleteArchive: deleteArchiveMock,
     updateArchive: updateArchiveMock,
   },
+  pushService: pushServiceMock,
+  myArchiveService: {
+    getMyArchives: getMyArchivesMock,
+    getFavorites: getFavoritesMock,
+    addFavorite: addFavoriteMock,
+    recordView: recordViewMock,
+  },
 }))
+
+const downloadAsZipMock = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/zipDownload', () => ({ downloadAsZip: downloadAsZipMock }))
 
 vi.mock('@/components/PdfPreviewModal.vue', () => ({
   __esModule: true,
@@ -126,7 +167,6 @@ vi.mock('@/utils/auth', () => ({
 vi.mock('@/utils/analytics', () => ({
   trackEvent: trackEventMock,
   EVENTS: {
-    FILTER_ARCHIVES: 'filter-archives',
     SEARCH_COURSE: 'search-course',
     SELECT_COURSE: 'select-course',
     DOWNLOAD_ARCHIVE: 'download-archive',
@@ -175,6 +215,16 @@ describe('ArchiveView', () => {
     trackEventMock.mockReset()
     isUnauthorizedErrorMock.mockReturnValue(false)
     listCoursesMock.mockResolvedValue({ data: sampleCourses })
+    usePush().reset()
+    pushServiceMock.getState.mockResolvedValue({
+      data: { public_key: null, preferences: null, courses: [] },
+    })
+    useMyArchives().resetMyArchives()
+    getMyArchivesMock.mockResolvedValue({
+      data: { favorites: { items: [], ids: [] }, recent: [] },
+    })
+    getFavoritesMock.mockResolvedValue({ data: [] })
+    recordViewMock.mockResolvedValue({ data: [] })
     getCourseArchivesMock.mockReset()
     peekCourseArchivesMock.mockReset()
     peekCourseArchivesMock.mockReturnValue(null)
@@ -361,6 +411,15 @@ describe('ArchiveView', () => {
     })
     expect(vm.archives.find((a) => a.id === remaining.id).name).toBe('Renamed')
 
+    // Moved into the course that is shown by now
+    vm.refreshAfterEdit({
+      ...remaining,
+      id: 'a6',
+      course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+      course_created: false,
+    })
+    expect(vm.archives[0].id).toBe('a6')
+
     // Moved to a new course: gone from this list, the course joins the menu
     vm.refreshAfterEdit({
       ...remaining,
@@ -388,10 +447,6 @@ describe('ArchiveView', () => {
     expect(vm.coursesList.junior.map((c) => c.id)).toEqual(['c9', 'c10'])
     expect(listCoursesMock.mock.calls.length).toBe(coursesRequestsBefore)
     expect(getCourseArchivesMock.mock.calls.length).toBe(archiveRequestsBeforeEdits)
-
-    expect(vm.getCategoryTag('大一課程')).toBe('大一')
-    expect(vm.formatDownloadCount(0)).toBe('0')
-    expect(vm.formatDownloadCount(12)).toBe('12')
 
     wrapper.unmount()
   })
@@ -597,6 +652,14 @@ describe('ArchiveView', () => {
   })
 
   describe('mobile course drawer', () => {
+    const drawerStates = []
+    const DrawerStub = {
+      props: ['visible'],
+      created() {
+        drawerStates.push(this.visible)
+      },
+      template: slotDivTemplate,
+    }
     // The layout follows the desktop media query; answer it from the test's window width
     const originalMatchMedia = window.matchMedia
     beforeEach(() => {
@@ -610,7 +673,7 @@ describe('ArchiveView', () => {
       window.matchMedia = originalMatchMedia
     })
 
-    const mountWithSidebar = (sidebarVisible) =>
+    const mountWithSidebar = (sidebarVisible, stubs = {}) =>
       mount(ArchiveView, {
         global: {
           provide: {
@@ -618,9 +681,51 @@ describe('ArchiveView', () => {
             confirm: { require: confirmRequireMock },
             sidebarVisible,
           },
-          stubs: componentStubs,
+          stubs: { ...componentStubs, ...stubs },
         },
       })
+
+    it('is added closed, with the group of the saved course open', async () => {
+      window.innerWidth = 390
+      drawerStates.length = 0
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const PanelMenu = { props: ['model', 'expandedKeys'], template: '<div />' }
+      const wrapper = mountWithSidebar(ref(true), { Drawer: DrawerStub, PanelMenu })
+      await flushPromises()
+
+      // Added open and closed right away, it would leave its dim layer on the page
+      expect(drawerStates).toEqual([false])
+      const menu = wrapper.findComponent(DrawerStub).findComponent(PanelMenu)
+      const group = menu.props('model').find((item) => menu.props('expandedKeys')[item.key])
+      expect(group.items.map((item) => item.label)).toContain('Calculus I')
+      wrapper.unmount()
+    })
+
+    it('offers editing and deleting in the menu of a card, by what the user may do', async () => {
+      window.innerWidth = 390
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      const toggle = vi.fn()
+      const Menu = { props: ['model'], methods: { toggle }, template: '<div />' }
+      const wrapper = mountWithSidebar(ref(true), { Menu })
+      await flushPromises()
+
+      const offered = async (isAdmin, archive) => {
+        wrapper.vm.isAdmin = isAdmin
+        wrapper.vm.openCardMenu({}, archive)
+        await wrapper.vm.$nextTick()
+        const { model } = wrapper.findComponent(Menu).props()
+        return model.filter((item) => item.visible)
+      }
+      const own = { id: 'a1', name: 'Final', isMine: true }
+      expect((await offered(true, own)).map((item) => item.label)).toEqual(['編輯', '刪除'])
+      const items = await offered(false, own)
+      expect(items.map((item) => item.label)).toEqual(['刪除'])
+      expect(toggle).toHaveBeenCalledTimes(2)
+
+      items[0].command()
+      expect(confirmRequireMock).toHaveBeenCalled()
+      wrapper.unmount()
+    })
 
     it('stays closed on a phone when a saved course is shown', async () => {
       window.innerWidth = 390
@@ -658,6 +763,403 @@ describe('ArchiveView', () => {
       expect(sidebarVisible.value).toBe(true)
       wrapper.unmount()
     })
+  })
+
+  describe('batch download and shared links', () => {
+    const mountView = (sidebarVisible = ref(true)) =>
+      mount(ArchiveView, {
+        global: {
+          provide: { confirm: { require: confirmRequireMock }, sidebarVisible },
+          stubs: componentStubs,
+        },
+      })
+
+    beforeEach(() => {
+      downloadAsZipMock.mockReset().mockResolvedValue([])
+      getArchiveDownloadLinksMock.mockReset().mockImplementation(async (_course, ids) => ({
+        data: ids.map((id) => ({ id, url: `https://files/${id}` })),
+      }))
+    })
+
+    it('packs the ticked archives and counts them', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+
+      wrapper.vm.startPicking()
+      // 全選 follows the filters and keeps what was ticked before
+      wrapper.vm.filters.year = '2022'
+      await nextTick()
+      wrapper.vm.toggleAllPicked()
+      expect([...wrapper.vm.pickedIds]).toEqual(['a2'])
+      wrapper.vm.filters.year = null
+      await nextTick()
+      expect(wrapper.vm.allPicked).toBe(false)
+      wrapper.vm.toggleAllPicked()
+      expect(wrapper.vm.pickedIds.size).toBe(2)
+      expect(wrapper.vm.allPicked).toBe(true)
+
+      await wrapper.vm.downloadPicked()
+      expect(getArchiveDownloadLinksMock).toHaveBeenCalledWith('c1', ['a1', 'a2'])
+      expect(downloadAsZipMock).toHaveBeenCalledWith(
+        [
+          {
+            archiveId: 'a1',
+            url: 'https://files/a1',
+            name: '2023_Calculus I_Prof. Chen_Midterm.pdf',
+          },
+          {
+            archiveId: 'a2',
+            url: 'https://files/a2',
+            name: '2022_Calculus I_Prof. Wang_Final.pdf',
+          },
+        ],
+        'Calculus I_考古題.zip',
+        expect.anything()
+      )
+      expect(wrapper.vm.archives.map((archive) => archive.downloadCount)).toEqual([4, 2])
+      expect(wrapper.vm.picking).toBe(false)
+      expect(wrapper.vm.zipping).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('says so when some or all archives cannot be downloaded', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+
+      wrapper.vm.startPicking()
+      wrapper.vm.toggleAllPicked()
+      downloadAsZipMock.mockImplementationOnce(async (files) => files)
+      await wrapper.vm.downloadPicked()
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ severity: 'error', summary: '下載失敗' })
+      )
+      // Still ticked, to try again
+      expect(wrapper.vm.pickedIds.size).toBe(2)
+
+      downloadAsZipMock.mockImplementationOnce(async (files) => files.slice(1))
+      await wrapper.vm.downloadPicked()
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          severity: 'warn',
+          detail: '已下載 1 份考古題，另外 1 份無法下載',
+        })
+      )
+      wrapper.unmount()
+    })
+
+    it('adds the attachments in a folder of their own', async () => {
+      getArchiveDownloadLinksMock.mockImplementation(async (_course, ids) => ({
+        data: ids.map((id) => ({
+          id,
+          url: `https://files/${id}`,
+          attachments: id === 'a1' ? [{ name: 'q1.c', url: 'https://files/q1' }] : [],
+        })),
+      }))
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+
+      wrapper.vm.startPicking()
+      wrapper.vm.toggleAllPicked()
+      // The PDF of one exam and the attachment of the other
+      downloadAsZipMock.mockImplementationOnce(async (files) => files.slice(1))
+      await wrapper.vm.downloadPicked()
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          detail: '已下載 1 份考古題，其中 1 份的附件不完整，另外 1 份無法下載',
+        })
+      )
+
+      wrapper.vm.startPicking()
+      wrapper.vm.toggleAllPicked()
+      downloadAsZipMock.mockImplementationOnce(async (files) => [files[1]])
+      await wrapper.vm.downloadPicked()
+      const [files] = downloadAsZipMock.mock.calls.at(-1)
+      expect(files).toHaveLength(3)
+      expect(files[1]).toEqual({
+        archiveId: 'a1',
+        url: 'https://files/q1',
+        name: 'q1.c',
+        folder: '2023_Calculus I_Prof. Chen_Midterm_附件',
+      })
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ detail: '已下載 2 份考古題，其中 1 份的附件不完整' })
+      )
+      wrapper.unmount()
+    })
+
+    it('cancels a running download when another course is opened', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+
+      wrapper.vm.startPicking()
+      wrapper.vm.togglePicked('a1')
+      downloadAsZipMock.mockImplementationOnce(
+        (_files, _name, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason))
+          })
+      )
+      const download = wrapper.vm.downloadPicked()
+      await flushPromises()
+      expect(wrapper.vm.zipping).toBe(true)
+      toastAddMock.mockClear()
+      wrapper.vm.filterBySubject({ label: 'Linear Algebra', id: 'c2' })
+      await download
+      expect(wrapper.vm.zipping).toBe(false)
+      expect(wrapper.vm.picking).toBe(false)
+      expect(toastAddMock).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('opens the exam of a shared link once', async () => {
+      const shared = JSON.stringify({ courseId: 'c2', archiveId: 'a2' })
+      sessionStorage.setItem('shared-archive', shared)
+      const wrapper = mountView()
+      await flushPromises()
+      expect(wrapper.vm.selectedSubject).toBe('Linear Algebra')
+      expect(wrapper.vm.showPreview).toBe(true)
+      expect(wrapper.vm.selectedArchive.id).toBe('a2')
+      expect(sessionStorage.getItem('shared-archive')).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('opens the latest three years of each course', async () => {
+      const inYears = (...years) =>
+        years.map((year) => ({ ...baseArchives[0], id: `a${year}`, academic_year: year }))
+      const wrapper = mountView()
+      await flushPromises()
+      const { vm } = wrapper
+      getCourseArchivesMock.mockReset()
+      const open = async (id, ...years) => {
+        getCourseArchivesMock.mockResolvedValueOnce({ data: inYears(...years) })
+        vm.filterBySubject({ label: id, id })
+        await flushPromises()
+        return vm.expandedPanels
+      }
+      expect(await open('c1', 2023, 2021, 2020, 2019)).toEqual(['2023', '2021', '2020'])
+      expect(await open('c2', 2025, 2024, 2023, 2022)).toEqual(['2025', '2024', '2023'])
+      expect(await open('c3', 2018, 2017)).toEqual(['2018', '2017'])
+      wrapper.unmount()
+    })
+
+    it('keeps the years open that were open when an exam is edited or deleted', async () => {
+      const exams = [2023, 2022, 2021, 2020, 2019].map((year) => ({
+        ...baseArchives[0],
+        id: `a${year}`,
+        academic_year: year,
+      }))
+      getCourseArchivesMock.mockReset()
+      getCourseArchivesMock.mockResolvedValue({ data: exams })
+      const wrapper = mountView()
+      await flushPromises()
+      const { vm } = wrapper
+      vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+      vm.expandedPanels = ['2019', '2020']
+
+      vm.refreshAfterEdit({
+        ...exams[4],
+        name: 'Renamed',
+        course: { id: 'c1', name: 'Calculus I', category: 'freshman' },
+        course_created: false,
+      })
+      await flushPromises()
+      expect(vm.archives.at(-1).name).toBe('Renamed')
+      expect(vm.expandedPanels).toEqual(['2019', '2020'])
+
+      await vm.deleteArchive(vm.archives.at(-1), 'c1')
+      await flushPromises()
+      expect(vm.expandedPanels).toEqual(['2020'])
+      wrapper.unmount()
+    })
+
+    it('closes the open exam when the notification of another one is clicked', async () => {
+      listCoursesMock.mockResolvedValue({
+        data: { ...sampleCourses, junior: [{ id: 7, name: 'Physics' }] },
+      })
+      const wrapper = mountView()
+      await flushPromises()
+      const { vm } = wrapper
+      vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+      await vm.previewArchive(vm.archives[0])
+      vm.confirmDelete(vm.archives[0])
+      let answer
+      getCourseArchivesMock.mockReset()
+      getCourseArchivesMock.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+
+      keepSharedArchive({ course: '7', archive: '70' })
+      await flushPromises()
+      // The course is open already, and the exam of the previous one must not be in it
+      expect(vm.selectedCourse).toBe(7)
+      expect(vm.selectedArchive).toBeNull()
+      expect(vm.showPreview).toBe(false)
+
+      // A question that was still open is about the exam it was asked for
+      await confirmRequireMock.mock.calls.at(-1)[0].accept()
+      expect(deleteArchiveMock).toHaveBeenLastCalledWith('c1', baseArchives[0].id)
+
+      answer({ data: [{ ...baseArchives[0], id: 70 }] })
+      await flushPromises()
+      expect(vm.selectedArchive.id).toBe(70)
+      expect(vm.showPreview).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('opens an exam whose notification is clicked while the page is open', async () => {
+      listCoursesMock.mockResolvedValue({
+        data: { ...sampleCourses, junior: [{ id: 7, name: 'Physics' }] },
+      })
+      const wrapper = mountView()
+      await flushPromises()
+      const { vm } = wrapper
+      vm.filters.year = '1999'
+      vm.showFavorites()
+      getCourseArchivesMock.mockReset()
+      getCourseArchivesMock.mockResolvedValue({ data: [{ ...baseArchives[0], id: 70 }] })
+
+      keepSharedArchive({ course: '7', archive: '70' })
+      await flushPromises()
+
+      expect(vm.selectedSubject).toBe('Physics')
+      expect(vm.showingFavorites).toBe(false)
+      expect(vm.filters.year).toBeNull()
+      expect(vm.showPreview).toBe(true)
+      expect(vm.selectedArchive.id).toBe(70)
+      expect(sessionStorage.getItem('shared-archive')).toBeNull()
+      wrapper.unmount()
+    })
+
+    describe('course subscription', () => {
+      const button = (wrapper) => wrapper.find('[aria-pressed]')
+
+      async function openCourse(pushState) {
+        pushServiceMock.getState.mockResolvedValue({
+          data: { public_key: 'key', preferences: null, courses: [], ...pushState },
+        })
+        const wrapper = mountView()
+        await flushPromises()
+        wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+        await flushPromises()
+        return wrapper
+      }
+
+      it('subscribes, turns notifications on, and unsubscribes', async () => {
+        requestPushPermissionMock.mockResolvedValue('granted')
+        const wrapper = await openCourse()
+        expect(button(wrapper).attributes('label')).toBe('訂閱')
+
+        await button(wrapper).trigger('click')
+        await flushPromises()
+        expect(pushServiceMock.subscribeCourse).toHaveBeenCalledWith('c1')
+        expect(pushServiceMock.saveDevice).toHaveBeenCalledWith(pushSubscriptionMock.toJSON(), {
+          announcement: true,
+          course_exam: true,
+          report_result: true,
+        })
+        expect(button(wrapper).attributes('label')).toBe('已訂閱')
+        expect(toastAddMock).not.toHaveBeenCalled()
+
+        await button(wrapper).trigger('click')
+        await flushPromises()
+        expect(pushServiceMock.unsubscribeCourse).toHaveBeenCalledWith('c1')
+        expect(button(wrapper).attributes('label')).toBe('訂閱')
+        // Only asked for by the first click
+        expect(requestPushPermissionMock).toHaveBeenCalledTimes(1)
+        wrapper.unmount()
+      })
+
+      it('does not ask on a device that has notifications', async () => {
+        const wrapper = await openCourse({ preferences: { announcement: true } })
+        await button(wrapper).trigger('click')
+        await flushPromises()
+        expect(pushServiceMock.subscribeCourse).toHaveBeenCalledWith('c1')
+        expect(requestPushPermissionMock).not.toHaveBeenCalled()
+        wrapper.unmount()
+      })
+
+      it.each(['denied', 'default', 'unsupported'])(
+        'stays subscribed and says so when the permission is %s',
+        async (permission) => {
+          requestPushPermissionMock.mockResolvedValue(permission)
+          const wrapper = await openCourse()
+          await button(wrapper).trigger('click')
+          await flushPromises()
+          expect(button(wrapper).attributes('label')).toBe('已訂閱')
+          expect(pushServiceMock.saveDevice).not.toHaveBeenCalled()
+          expect(toastAddMock).toHaveBeenCalledWith(
+            expect.objectContaining({ detail: expect.stringContaining('通知設定') })
+          )
+          wrapper.unmount()
+        }
+      )
+
+      it('stays as it was when the server cannot be reached', async () => {
+        requestPushPermissionMock.mockResolvedValue('granted')
+        pushServiceMock.subscribeCourse.mockRejectedValueOnce(new Error('offline'))
+        const wrapper = await openCourse()
+        await button(wrapper).trigger('click')
+        await flushPromises()
+        expect(button(wrapper).attributes('label')).toBe('訂閱')
+        expect(pushServiceMock.saveDevice).not.toHaveBeenCalled()
+        expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '訂閱失敗' }))
+        wrapper.unmount()
+      })
+
+      it('is not offered while push notifications are disabled', async () => {
+        const wrapper = await openCourse({ public_key: null })
+        expect(button(wrapper).exists()).toBe(false)
+        wrapper.unmount()
+      })
+    })
+
+    it('says so when the shared exam is gone', async () => {
+      for (const shared of [
+        { courseId: 'c2', archiveId: 'gone' },
+        { courseId: 'gone', archiveId: 'a2' },
+      ]) {
+        sessionStorage.setItem('shared-archive', JSON.stringify(shared))
+        toastAddMock.mockClear()
+        const wrapper = mountView()
+        await flushPromises()
+        expect(wrapper.vm.showPreview).toBe(false)
+        expect(toastAddMock).toHaveBeenCalledWith(
+          expect.objectContaining({ summary: '找不到考古題' })
+        )
+        wrapper.unmount()
+      }
+    })
+  })
+
+  it('keeps the saved course when the courses cannot be loaded', async () => {
+    const saved = JSON.stringify({ label: 'Calculus I', id: 'c1' })
+    localStorage.setItem('selected-subject', saved)
+    sessionStorage.setItem('shared-archive', JSON.stringify({ courseId: 'c2', archiveId: 'a2' }))
+    listCoursesMock.mockReset()
+    listCoursesMock.mockRejectedValue(new Error('offline'))
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: { confirm: { require: confirmRequireMock }, sidebarVisible: ref(true) },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+
+    expect(localStorage.getItem('selected-subject')).toBe(saved)
+    // Not that the exam is gone as well, which nobody knows
+    expect(toastAddMock.mock.calls.map(([toast]) => toast.summary)).toEqual(['載入失敗'])
+    consoleErrorSpy.mockRestore()
+    wrapper.unmount()
   })
 
   it('drops a saved course that no longer exists', async () => {
@@ -912,7 +1414,7 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
-  it('covers authentication and mobile menu utilities', async () => {
+  it('builds the menu of the phone drawer', async () => {
     const sidebarInjected = ref(true)
 
     const wrapper = mount(ArchiveView, {
@@ -929,10 +1431,6 @@ describe('ArchiveView', () => {
     await flushPromises()
 
     const vm = wrapper.vm
-
-    vm.checkAuthentication()
-    expect(vm.isAuthenticatedRef).toBe(true)
-    expect(vm.userData?.id).toBe(10)
 
     const mobileMenu = vm.mobileMenuItems
     expect(Array.isArray(mobileMenu)).toBe(true)
@@ -956,10 +1454,6 @@ describe('ArchiveView', () => {
 
     await flushPromises()
 
-    // getCurrentCategory fallback when no course selected
-    wrapper.vm.selectedCourse = null
-    expect(wrapper.vm.getCurrentCategory).toBe('')
-
     // Unauthorized preview download branch
     wrapper.vm.selectedCourse = 'c1'
     wrapper.vm.selectedSubject = 'Calculus I'
@@ -978,13 +1472,6 @@ describe('ArchiveView', () => {
     wrapper.vm.isAdmin = true
     expect(wrapper.vm.canDeleteArchive({ isMine: false })).toBe(true)
 
-    // checkAuthentication when user missing
-    isAuthenticatedMock.mockReturnValueOnce(true)
-    getCurrentUserMock.mockReturnValueOnce(null)
-    wrapper.vm.checkAuthentication()
-    expect(wrapper.vm.isAuthenticatedRef).toBe(false)
-    expect(wrapper.vm.userData).toBeNull()
-
     // Mobile menu command toggles sidebar
     const menu = wrapper.vm.mobileMenuItems
     expect(menu.length).toBeGreaterThan(0)
@@ -996,5 +1483,228 @@ describe('ArchiveView', () => {
     }
 
     wrapper.unmount()
+  })
+
+  describe('search', () => {
+    const found = {
+      id: 'a2',
+      name: 'Final',
+      academic_year: 2022,
+      archive_type: 'final',
+      professor: 'Prof. Wang',
+      course_id: 'c1',
+      course_name: 'Calculus I',
+    }
+
+    const mountView = async () => {
+      const wrapper = mount(ArchiveView, {
+        global: {
+          provide: {
+            toast: { add: toastAddMock },
+            confirm: { require: confirmRequireMock },
+            sidebarVisible: ref(true),
+          },
+          stubs: componentStubs,
+        },
+      })
+      await flushPromises()
+      return wrapper
+    }
+
+    const search = async (wrapper, query) => {
+      wrapper.vm.searchQuery = query
+      await nextTick()
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+    }
+
+    it('lists matching courses and exams, and the courses of those exams', async () => {
+      const wrapper = await mountView()
+      searchArchivesMock.mockResolvedValueOnce({ data: { items: [found], has_more: false } })
+      await search(wrapper, ' wang 2022 ')
+
+      expect(searchArchivesMock).toHaveBeenLastCalledWith('wang 2022', expect.anything())
+      expect(wrapper.vm.foundArchives).toEqual([found])
+      expect(wrapper.vm.foundCourses).toEqual([{ id: 'c1', label: 'Calculus I' }])
+
+      // Words of a course name may be in any order, and full-width letters are the same
+      await search(wrapper, 'ａlgebra linear')
+      expect(wrapper.vm.foundCourses).toEqual([{ id: 'c2', label: 'Linear Algebra' }])
+
+      await search(wrapper, '  ')
+      expect(wrapper.vm.foundArchives).toEqual([])
+      expect(wrapper.vm.searchingArchives).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('ignores the answer to an older search', async () => {
+      const wrapper = await mountView()
+      let answerFirst
+      searchArchivesMock.mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      await search(wrapper, 'wang')
+      searchArchivesMock.mockResolvedValueOnce({ data: { items: [], has_more: false } })
+      await search(wrapper, 'wang 2030')
+      answerFirst({ data: { items: [found], has_more: false } })
+      await flushPromises()
+
+      expect(wrapper.vm.foundArchives).toEqual([])
+      wrapper.unmount()
+    })
+
+    it('says so when the search fails', async () => {
+      const wrapper = await mountView()
+      searchArchivesMock.mockRejectedValueOnce(new Error('offline'))
+      await search(wrapper, 'wang')
+      expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ summary: '搜尋失敗' }))
+      expect(wrapper.vm.searchingArchives).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('opens the course and the preview of an exam', async () => {
+      const wrapper = await mountView()
+      wrapper.vm.filters.year = '2023'
+      await wrapper.vm.openFoundArchive(found)
+      await flushPromises()
+
+      expect(wrapper.vm.selectedSubject).toBe('Calculus I')
+      expect(wrapper.vm.filters.year).toBeNull()
+      expect(wrapper.vm.showPreview).toBe(true)
+      expect(wrapper.vm.selectedArchive.id).toBe('a2')
+
+      wrapper.vm.showPreview = false
+      await wrapper.vm.openFoundArchive({ ...found, id: 'gone' })
+      expect(wrapper.vm.showPreview).toBe(false)
+      expect(toastAddMock).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '找不到考古題' })
+      )
+      wrapper.unmount()
+    })
+  })
+
+  describe('favorites and recently viewed', () => {
+    const exam = {
+      id: 'a2',
+      name: 'Final',
+      academic_year: '2022',
+      archive_type: 'final',
+      professor: 'Prof. Wang',
+      course_id: 'c1',
+      course_name: 'Calculus I',
+    }
+
+    const mountView = () =>
+      mount(ArchiveView, {
+        global: {
+          provide: {
+            toast: { add: toastAddMock },
+            confirm: { require: confirmRequireMock },
+            sidebarVisible: ref(true),
+          },
+          stubs: componentStubs,
+        },
+      })
+
+    it('does not wait for the lists to show the courses', async () => {
+      getMyArchivesMock.mockReturnValue(new Promise(() => {}))
+      const wrapper = mountView()
+      await flushPromises()
+      expect(getMyArchivesMock).toHaveBeenCalledTimes(1)
+      expect(wrapper.vm.coursesList).toEqual(sampleCourses)
+      expect(wrapper.vm.loading).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('records a preview that opens with the link of the list', async () => {
+      getCourseArchivesMock.mockReset()
+      getCourseArchivesMock.mockResolvedValue({
+        data: baseArchives.map((item) => ({ ...item, preview_url: 'https://files/a.pdf' })),
+      })
+      recordViewMock.mockReturnValue(new Promise(() => {}))
+      const wrapper = mountView()
+      await flushPromises()
+      await wrapper.vm.openFoundArchive(exam)
+      await flushPromises()
+
+      expect(wrapper.vm.showPreview).toBe(true)
+      expect(wrapper.vm.selectedArchive.previewUrl).toBe('https://files/a.pdf')
+      expect(getArchivePreviewUrlMock).not.toHaveBeenCalled()
+      expect(recordViewMock.mock.calls).toEqual([['a2']])
+      expect(useMyArchives().state.recent).toEqual([exam])
+
+      // A new link for the same preview is not another preview
+      wrapper.vm.handlePreviewError()
+      await flushPromises()
+      expect(getArchivePreviewUrlMock).toHaveBeenCalledTimes(1)
+      expect(recordViewMock).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+
+    it('changes the star at once and reports when that fails', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      await wrapper.vm.openFoundArchive(exam)
+      await flushPromises()
+
+      const limit = '最多只能收藏 500 份考古題'
+      addFavoriteMock.mockRejectedValueOnce({ response: { status: 409, data: { detail: limit } } })
+      wrapper.vm.togglePreviewFavorite()
+      expect(wrapper.vm.isFavorite('a2')).toBe(true)
+      await flushPromises()
+      expect(wrapper.vm.isFavorite('a2')).toBe(false)
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ severity: 'error', summary: '收藏失敗', detail: limit })
+      )
+
+      addFavoriteMock.mockResolvedValueOnce({ data: { items: [exam], ids: ['a2'] } })
+      wrapper.vm.togglePreviewFavorite()
+      await flushPromises()
+      expect(addFavoriteMock).toHaveBeenLastCalledWith('a2')
+      expect(useMyArchives().state.favorites).toEqual({ items: [exam], ids: ['a2'] })
+      wrapper.unmount()
+    })
+
+    it('shows all favorites in place of the course until one is opened', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      await wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      expect(wrapper.find('.subject-header').exists()).toBe(true)
+
+      wrapper.vm.filters.professor = 'Nobody'
+      await nextTick()
+      expect(wrapper.get('.archive-list').text()).toContain('沒有符合條件的考古題')
+
+      wrapper.vm.showFavorites()
+      await nextTick()
+      expect(wrapper.find('.subject-header').exists()).toBe(false)
+      expect(wrapper.find('.archive-list').exists()).toBe(false)
+
+      // Downloads from the exam's own course
+      wrapper.vm.downloadFavorite(exam)
+      await flushPromises()
+      expect(getArchiveDownloadUrlMock).toHaveBeenLastCalledWith('c1', 'a2')
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ detail: '正在下載 2022_Calculus I_Prof. Wang_Final.pdf' })
+      )
+
+      await wrapper.vm.openFoundArchive(exam)
+      await flushPromises()
+      expect(wrapper.find('.subject-header').exists()).toBe(true)
+      expect(wrapper.vm.showPreview).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('keeps what was opened while the courses were still loading', async () => {
+      localStorage.setItem('selected-subject', JSON.stringify({ label: 'Calculus I', id: 'c1' }))
+      let answerCourses
+      listCoursesMock.mockReturnValueOnce(new Promise((resolve) => (answerCourses = resolve)))
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.showFavorites()
+      answerCourses({ data: sampleCourses })
+      await flushPromises()
+      expect(wrapper.vm.showingFavorites).toBe(true)
+      expect(wrapper.vm.selectedSubject).toBeNull()
+      wrapper.unmount()
+    })
   })
 })

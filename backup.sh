@@ -11,6 +11,7 @@ set -e
 
 BACKUP_DIR="./backup"
 DATE=$(date +%Y%m%d-%H%M%S)
+STARTED_AT=$(date +%s)
 COMPOSE_FILE="${COMPOSE_FILE:-docker/docker-compose.yml}"
 RCLONE_IMAGE="rclone/rclone:1.75.1"
 
@@ -42,6 +43,10 @@ docker run --rm --network $NETWORK --user "$(id -u):$(id -g)" \
 tar cf $BACKUP_DIR/rustfs-$DATE.tar -C $BACKUP_DIR rustfs-$DATE
 rm -rf $BACKUP_DIR/rustfs-$DATE
 echo "RustFS backup completed"
+
+# The admin page shows this time (backend/app/utils/system_checks.py)
+docker compose -f $COMPOSE_FILE exec -T redis redis-cli SET backup:last_success "$STARTED_AT" > /dev/null \
+    || echo "Warning: could not record the backup for the system status page"
 
 echo "All backups completed! Backup files located at: $BACKUP_DIR"
 echo "Backup file list:"

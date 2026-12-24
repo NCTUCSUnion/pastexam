@@ -94,7 +94,10 @@ vi.mock('@/utils/analytics', () => ({
   },
 }))
 
+const getPendingCountMock = vi.hoisted(() => vi.fn(async () => ({ data: { count: 0 } })))
+
 vi.mock('@/api', () => ({
+  reportService: { getPendingCount: getPendingCountMock },
   getCourses: getCoursesMock,
   createCourse: createCourseMock,
   updateCourse: updateCourseMock,
@@ -112,8 +115,8 @@ vi.mock('@/api', () => ({
   },
 }))
 
-function createWrapper() {
-  return shallowMount(AdminView)
+function createWrapper(options) {
+  return shallowMount(AdminView, options)
 }
 
 let consoleErrorSpy
@@ -349,12 +352,9 @@ describe('AdminView', () => {
 
     expect(wrapper.vm.getCategoryName('freshman')).toBe('大一課程')
     expect(wrapper.vm.getCategorySeverity('graduate')).toBe('contrast')
-    expect(wrapper.vm.getNotificationSeverity('danger')).toBe('danger')
-    expect(wrapper.vm.getNotificationSeverityLabel('info')).toBe('一般')
+    expect(wrapper.vm.getCategorySeverity('junior')).toBe('warn')
     expect(wrapper.vm.isNotificationEffective(sampleNotifications[0])).toBe(true)
     expect(wrapper.vm.isNotificationEffective(sampleNotifications[1])).toBe(false)
-    expect(wrapper.vm.formatNotificationDate('invalid')).toBe('invalid')
-    expect(wrapper.vm.formatNotificationDate(now.toISOString())).not.toBe('—')
 
     wrapper.unmount()
   })
@@ -516,25 +516,6 @@ describe('AdminView', () => {
     await wrapper.vm.loadNotifications()
     expect(toastAddMock).toHaveBeenCalledWith(expect.objectContaining({ detail: '載入公告失敗' }))
 
-    expect(wrapper.vm.formatNotificationDate(null)).toBe('—')
-    expect(wrapper.vm.formatDateTime(null)).toBe('從未登入')
-    expect(wrapper.vm.formatDateTime(new Date(now.getTime() - 30_000).toISOString())).toBe('剛剛')
-    expect(wrapper.vm.formatDateTime(new Date(now.getTime() - 10 * 60_000).toISOString())).toBe(
-      '10 分鐘前'
-    )
-    expect(wrapper.vm.formatDateTime(new Date(now.getTime() - 2 * 60 * 60_000).toISOString())).toBe(
-      '2 小時前'
-    )
-    expect(
-      wrapper.vm.formatDateTime(new Date(now.getTime() - 24 * 60 * 60_000).toISOString())
-    ).toBe('昨天')
-    expect(
-      wrapper.vm.formatDateTime(new Date(now.getTime() - 3 * 24 * 60 * 60_000).toISOString())
-    ).toBe('3 天前')
-    expect(
-      wrapper.vm.formatDateTime(new Date(now.getTime() - 10 * 24 * 60 * 60_000).toISOString())
-    ).toMatch(/\d{4}\//)
-
     notificationGetAllMock.mockReset()
     notificationGetAllMock.mockResolvedValue({ data: sampleNotifications })
     trackEventMock.mockClear()
@@ -690,15 +671,6 @@ describe('AdminView', () => {
     expect(wrapper.vm.toDate('invalid')).toBeNull()
     expect(wrapper.vm.toDate(now.toISOString())).toBeInstanceOf(Date)
 
-    updateUserMock.mockClear()
-    wrapper.vm.openEditUserDialog(sampleUsers[0])
-    wrapper.vm.userForm.password = 'new-secret'
-    await wrapper.vm.saveUser()
-    expect(updateUserMock).toHaveBeenLastCalledWith(
-      sampleUsers[0].id,
-      expect.objectContaining({ password: 'new-secret' })
-    )
-
     toastAddMock.mockClear()
     deleteUserMock.mockRejectedValueOnce(new Error('forbidden'))
     isUnauthorizedErrorMock.mockReturnValueOnce(true)
@@ -719,6 +691,60 @@ describe('AdminView', () => {
     expect(wrapper.vm.showUserDialog).toBe(false)
     expect(wrapper.vm.showNotificationDialog).toBe(false)
 
+    wrapper.unmount()
+  })
+
+  it('shows what the operation log links to in its own tab', async () => {
+    const wrapper = createWrapper()
+    const { vm } = wrapper
+    vm.filterCategory = 'junior'
+    vm.filterUserType = true
+    vm.notificationSeverityFilter = 'info'
+    vm.handleTabChange('4')
+    await flushPromises()
+
+    vm.showDownloads({ title: 'Bob', details: { user_id: 2, day: '2026-12-21', count: 132 } })
+    expect(vm.logRequest).toEqual({
+      user: { id: 2, name: 'Bob' },
+      action: 'download',
+      day: '2026-12-21',
+    })
+    expect(vm.currentTab).toBe('4')
+
+    vm.showInItsTab('course', 'Calculus')
+    await flushPromises()
+    expect(vm.currentTab).toBe('0')
+    expect(vm.filteredCourses.map(({ id }) => id)).toEqual([2])
+
+    vm.showInItsTab('user', 'Bob')
+    await flushPromises()
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    expect(vm.currentTab).toBe('1')
+    // Also when the user is suspended
+    const params = getUsersMock.mock.lastCall[0]
+    expect(params).toMatchObject({ search: 'Bob', status: 'all', page: 1 })
+    expect(params).not.toHaveProperty('is_admin')
+
+    vm.showInItsTab('notification', '過期公告')
+    await flushPromises()
+    expect(vm.currentTab).toBe('2')
+    expect(vm.filteredNotifications.map(({ id }) => id)).toEqual([2])
+    wrapper.unmount()
+  })
+
+  it('scrolls to the open tab, which a phone may not show', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const wrapper = createWrapper({
+      global: { stubs: { Tabs: { template: '<div><i class="p-tab-active" /></div>' } } },
+    })
+    await flushPromises()
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    wrapper.vm.handleTabChange('5')
+    await flushPromises()
+    expect(scrollIntoView).toHaveBeenCalledTimes(2)
+    delete Element.prototype.scrollIntoView
     wrapper.unmount()
   })
 })

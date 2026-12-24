@@ -12,7 +12,7 @@ from app.utils.redis import get_redis
 # ticket in the URL instead of the access token: it opens one socket, for one
 # purpose, within a minute, so a URL that ends up in a log is worthless.
 WS_TICKET_TTL_SECONDS = 60
-_TICKET_PURPOSE = re.compile(r"^(discussion:\d+|task:[A-Za-z0-9_-]{1,64})$")
+_TICKET_PURPOSE = re.compile(r"^discussion:\d+$")
 
 
 def is_ws_ticket_purpose(purpose: str) -> bool:
@@ -26,9 +26,8 @@ def _ticket_key(ticket: str) -> str:
 async def issue_ws_ticket(token: str, user_id: int, purpose: str) -> str:
     """A ticket that lets this user open the socket named by `purpose` once.
 
-    `purpose` is `discussion:<archive_id>` or `task:<task_id>`. The ticket keeps the
-    access token it was issued for, so the socket still ends when that token
-    expires or is logged out.
+    `purpose` is `discussion:<archive_id>`. The ticket keeps the access token it was
+    issued for, so the socket still ends when that token expires or is logged out.
     """
     if not is_ws_ticket_purpose(purpose):
         raise ValueError(f"Invalid WebSocket ticket purpose: {purpose!r}")
@@ -69,17 +68,13 @@ async def get_ws_ticket_payload(websocket: WebSocket, purpose: str) -> dict | No
 def seconds_to_next_ws_check(payload: dict, interval: float) -> float:
     """How long an open socket may wait before is_ws_login_over: `interval`, or less
     when its access token expires sooner."""
-    exp = payload.get("exp")
-    if exp is None:
-        return interval
-    left = float(exp) - datetime.now(UTC).timestamp()
+    left = float(payload["exp"]) - datetime.now(UTC).timestamp()
     return min(interval, max(left, 0) + 0.05)
 
 
 async def is_ws_login_over(payload: dict) -> bool:
     """Whether the access token behind an open socket has expired or its session was
     logged out. `payload` comes from get_ws_ticket_payload."""
-    exp = payload.get("exp")
-    if exp is not None and float(exp) < datetime.now(UTC).timestamp():
+    if float(payload["exp"]) < datetime.now(UTC).timestamp():
         return True
     return await is_token_blacklisted(payload["token"])
