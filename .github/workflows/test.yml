@@ -29,6 +29,11 @@ jobs:
       - name: Prepare docker env
         run: cp docker/.env.example docker/.env
 
+      - name: Download and build the images
+        run: |
+          .github/scripts/retry.sh docker compose -f docker/docker-compose.dev.yml pull --quiet db redis rustfs
+          .github/scripts/retry.sh docker compose -f docker/docker-compose.dev.yml build backend
+
       - name: Start core services
         run: docker compose -f docker/docker-compose.dev.yml up -d db redis rustfs
 
@@ -139,6 +144,12 @@ jobs:
 
       - name: Prepare docker env
         run: cp docker/.env.example docker/.env
+
+      # The services without a build of their own; the worker uses the image of the backend
+      - name: Download and build the images
+        run: |
+          .github/scripts/retry.sh docker compose -f docker/docker-compose.dev.yml pull --quiet db redis rustfs nginx
+          .github/scripts/retry.sh docker compose -f docker/docker-compose.dev.yml build
 
       - name: Start application stack
         run: docker compose -f docker/docker-compose.dev.yml up -d
