@@ -1,18 +1,21 @@
 <template>
   <div class="flex flex-column gap-3">
-    <div class="flex justify-content-between align-items-start gap-3">
+    <div v-if="!bodyOnly" class="flex justify-content-between align-items-start gap-3">
       <div class="flex flex-column gap-1">
         <span class="text-lg font-semibold">{{ notification.title }}</span>
         <small class="text-500">
           更新於 {{ formatDateTime(notification.updated_at || notification.created_at) }}
         </small>
       </div>
-      <Tag :severity="getNotificationTagSeverity(notification.severity)">
+      <Tag
+        :severity="getNotificationTagSeverity(notification.severity)"
+        class="flex-none whitespace-nowrap"
+      >
         {{ getNotificationSeverityLabel(notification.severity) }}
       </Tag>
     </div>
 
-    <div class="notification-body" :class="{ scrollable }">
+    <div :class="['notification-body', { 'body-only': bodyOnly }]">
       <div class="markdown-content text-sm leading-normal" v-html="renderedBody"></div>
     </div>
 
@@ -22,7 +25,7 @@
 
 <script setup>
 // One notice with its title, date, importance and Markdown body; used by the popup that
-// announces a new notice and by the notification center's detail dialog
+// announces a new notice and by the notification center
 import { computed } from 'vue'
 import { renderMarkdown } from '@/utils/markdown'
 import { formatDateTime } from '@/utils/time'
@@ -36,8 +39,8 @@ const props = defineProps({
     type: Object,
     required: true,
   },
-  // Long notices scroll inside the body instead of growing the dialog
-  scrollable: {
+  // The list of notices shows the title and importance itself
+  bodyOnly: {
     type: Boolean,
     default: false,
   },
@@ -51,10 +54,8 @@ const renderedBody = computed(() => renderMarkdown(props.notification.body || ''
   min-height: 120px;
 }
 
-.notification-body.scrollable {
-  max-height: 55vh;
-  overflow-y: auto;
-  padding-right: 0.5rem;
+.notification-body.body-only {
+  min-height: 0;
 }
 
 .notification-body :deep(a) {

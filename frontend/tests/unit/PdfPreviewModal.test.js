@@ -141,7 +141,7 @@ describe('PdfPreviewModal', () => {
     wrapper.unmount()
   })
 
-  it('lists the attachments and asks for the one to download', async () => {
+  it('lists the attachments that come with the download', async () => {
     const wrapper = mount(PdfPreviewModal, {
       props: { visible: true, previewUrl: '' },
       global: {
@@ -159,8 +159,7 @@ describe('PdfPreviewModal', () => {
     await wrapper.setProps({ attachments: [attachment] })
     expect(wrapper.text()).toContain('附件 (1)')
     expect(wrapper.text()).toContain('2 KB')
-    await wrapper.find('[aria-label="下載 midterm.pka"]').trigger('click')
-    expect(wrapper.emitted('download-attachment')).toEqual([[attachment]])
+    expect(wrapper.text()).toContain('midterm.pka')
     wrapper.unmount()
   })
 

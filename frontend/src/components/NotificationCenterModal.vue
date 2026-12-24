@@ -55,70 +55,28 @@
           <i class="pi pi-megaphone text-4xl"></i>
           <span class="text-sm mt-2">目前沒有公告</span>
         </div>
-        <DataTable
-          v-else
-          :value="notifications"
-          :rows="5"
-          paginator
-          :rowsPerPageOptions="[5]"
-          paginatorTemplate="PrevPageLink NextPageLink"
-          class="notification-table"
-        >
-          <Column field="title" header="標題">
-            <template #body="{ data }">
-              <span class="font-medium">{{ data.title }}</span>
-            </template>
-          </Column>
-          <Column field="severity" header="重要程度" style="width: 120px">
-            <template #body="{ data }">
-              <Tag :severity="getNotificationTagSeverity(data.severity)" class="text-xs">
-                {{ getNotificationSeverityLabel(data.severity) }}
-              </Tag>
-            </template>
-          </Column>
-          <Column field="updated_at" header="最近更新" style="width: 140px">
-            <template #body="{ data }">
-              <span class="text-sm text-500">
-                {{ formatDate(data.updated_at || data.created_at) }}
+        <Accordion v-else v-model:value="openedId" lazy>
+          <AccordionPanel v-for="item in notifications" :key="item.id" :value="item.id">
+            <AccordionHeader>
+              <span class="flex flex-1 align-items-center gap-2.5 min-w-0 mr-3 text-left">
+                <Tag
+                  :severity="getNotificationTagSeverity(item.severity)"
+                  class="flex-none whitespace-nowrap text-xs"
+                >
+                  {{ getNotificationSeverityLabel(item.severity) }}
+                </Tag>
+                <span class="flex-1 min-w-0 text-sm font-medium">{{ item.title }}</span>
+                <span v-if="!isMobile" class="flex-none text-sm font-normal text-500">
+                  {{ formatDate(item.updated_at || item.created_at) }}
+                </span>
               </span>
-            </template>
-          </Column>
-          <Column header="操作" style="width: 100px">
-            <template #body="{ data }">
-              <Button
-                label="檢視"
-                size="small"
-                severity="secondary"
-                outlined
-                @click="openDetail(data)"
-              />
-            </template>
-          </Column>
-        </DataTable>
+            </AccordionHeader>
+            <AccordionContent>
+              <NotificationDetail :notification="item" bodyOnly />
+            </AccordionContent>
+          </AccordionPanel>
+        </Accordion>
       </div>
-    </Dialog>
-
-    <Dialog
-      v-if="detailVisible"
-      :visible="detailVisible"
-      @update:visible="handleDetailVisibility"
-      modal
-      :style="{ width: '520px', maxWidth: '90vw' }"
-      :draggable="false"
-      :blockScroll="true"
-      :pt="{ root: { 'aria-label': '公告內容', 'aria-labelledby': null } }"
-    >
-      <template #header>
-        <div class="flex align-items-center gap-2.5">
-          <i class="pi pi-bell text-2xl" />
-          <div class="text-xl leading-tight font-semibold">公告內容</div>
-        </div>
-      </template>
-      <NotificationDetail
-        v-if="selectedNotification"
-        :notification="selectedNotification"
-        scrollable
-      />
     </Dialog>
 
     <NotificationSettingsDialog v-if="settingsMounted" v-model:visible="settingsVisible" />
@@ -130,6 +88,7 @@ import { ref, watch } from 'vue'
 import NotificationDetail from './NotificationDetail.vue'
 import NotificationSettingsDialog from './NotificationSettingsDialog.vue'
 import { formatDate } from '@/utils/time'
+import { useBreakpoint } from '@/utils/useBreakpoint'
 import { useMountOnce } from '@/utils/useMountOnce'
 import {
   getNotificationTagSeverity,
@@ -158,8 +117,9 @@ const props = defineProps({
 
 const emit = defineEmits(['update:visible', 'mark-seen', 'retry'])
 
-const detailVisible = ref(false)
-const selectedNotification = ref(null)
+const { isMobile } = useBreakpoint()
+
+const openedId = ref(null)
 const settingsVisible = ref(false)
 const settingsMounted = useMountOnce(settingsVisible)
 
@@ -167,43 +127,18 @@ const handleVisibility = (value) => {
   emit('update:visible', value)
 }
 
-const openDetail = (notification) => {
-  selectedNotification.value = notification
-  detailVisible.value = true
-  emit('mark-seen', notification)
-}
-
-const handleDetailClose = () => {
-  detailVisible.value = false
-  selectedNotification.value = null
-}
+watch(openedId, (id) => {
+  const opened = props.notifications.find((item) => item.id === id)
+  if (opened) emit('mark-seen', opened)
+})
 
 watch(
   () => props.visible,
   (value) => {
     if (!value) {
-      handleDetailClose()
+      openedId.value = null
       settingsVisible.value = false
     }
   }
 )
-
-const handleDetailVisibility = (value) => {
-  if (!value) {
-    handleDetailClose()
-  } else {
-    detailVisible.value = true
-  }
-}
 </script>
-
-<style scoped>
-:deep(.notification-table) {
-  font-size: 0.875rem;
-  overflow-x: auto;
-}
-
-:deep(.notification-table .p-datatable-table) {
-  min-width: 640px;
-}
-</style>

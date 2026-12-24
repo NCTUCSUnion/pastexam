@@ -464,7 +464,7 @@ async def test_an_oauth_login_under_way_does_not_survive_a_suspension(
         start = await browser.get("/auth/oauth/login")
         state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
         callback = await browser.get(
-            "/auth/oauth/callback", params={"code": "c", "state": state}
+            "/auth/nycu/callback", params={"code": "c", "state": state}
         )
         code = parse_qs(urlparse(callback.headers["location"]).query)["code"][0]
         monkeypatch.setattr(auth_service, "create_session", suspended_first)

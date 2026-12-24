@@ -9,6 +9,7 @@ import App from './App.vue'
 import router from './router'
 import { PRIMEVUE_TEXTS } from './constants/locale'
 import { keepSessionAlive } from './utils/session'
+import { trackKeyboardFocus } from './utils/keyboardFocus'
 import { registerServiceWorker } from './utils/webPush'
 import ToastService from 'primevue/toastservice'
 import ConfirmationService from 'primevue/confirmationservice'
@@ -46,6 +47,7 @@ app.use(PrimeVue, {
 app.use(ToastService)
 app.use(ConfirmationService)
 
+trackKeyboardFocus()
 app.mount('#app')
 keepSessionAlive()
 registerServiceWorker({ onOpen: (url) => router.push(url) })
