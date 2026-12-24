@@ -103,6 +103,12 @@ html.dark {
   transition: none !important;
 }
 
+/* The focus outline is for the keyboard, see utils/keyboardFocus.js */
+html:not(.keyboard-focus) .p-button:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 /* The page numbers stay on one line on phones */
 @media (max-width: 767px) {
   .p-paginator .p-paginator-content {
