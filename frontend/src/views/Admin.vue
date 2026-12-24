@@ -570,6 +570,7 @@
               <label>生效時間 (選填)</label>
               <DatePicker
                 v-model="notificationForm.starts_at"
+                dateFormat="yy/mm/dd"
                 showTime
                 hourFormat="24"
                 :showIcon="true"
@@ -581,6 +582,7 @@
               <label>結束時間 (選填)</label>
               <DatePicker
                 v-model="notificationForm.ends_at"
+                dateFormat="yy/mm/dd"
                 showTime
                 hourFormat="24"
                 :showIcon="true"
