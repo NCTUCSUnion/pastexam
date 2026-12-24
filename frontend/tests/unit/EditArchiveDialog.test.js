@@ -134,7 +134,32 @@ describe('EditArchiveDialog', () => {
     await wrapper.vm.handleEdit()
     expect(uploadAttachmentMock).toHaveBeenCalledTimes(2)
     expect(uploadAttachmentMock.mock.lastCall[3]).toMatchObject({ archive_id: 'a1' })
-    expect(updateArchiveMock.mock.calls[0][2].attachment_ids).toBe('[2,3]')
+    expect(updateArchiveMock.mock.calls[0][2]).toMatchObject({
+      attachment_ids: '[2,3]',
+      known_attachment_ids: '[1,2]',
+    })
+  })
+
+  it('leaves attachments alone that were not changed here', async () => {
+    const wrapper = mountDialog({
+      archive: { ...archive, attachments: [{ id: 1, name: 'q1.c', size: 5 }] },
+    })
+    wrapper.vm.editForm.name = 'Midterm 2'
+    updateArchiveMock.mockResolvedValueOnce({ data: savedArchive })
+    await wrapper.vm.handleEdit()
+    const changes = updateArchiveMock.mock.calls[0][2]
+    expect(changes.name).toBe('Midterm 2')
+    expect(changes).not.toHaveProperty('attachment_ids')
+    expect(changes).not.toHaveProperty('known_attachment_ids')
+  })
+
+  it('says so when another admin changed the attachments meanwhile', async () => {
+    const wrapper = mountDialog()
+    updateArchiveMock.mockRejectedValueOnce({ response: { status: 409 } })
+    await wrapper.vm.handleEdit()
+    expect(toastAddMock).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: '這份考古題的附件已被更改，請重新整理後再編輯' })
+    )
   })
 
   it('saves the exam it was asked to, whatever the dialog shows by then', async () => {

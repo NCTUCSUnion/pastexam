@@ -143,12 +143,16 @@ async def list_attachments(
 
 
 async def set_attachments(
-    db: AsyncSession, archive_id: int, attachment_ids: list[int], user: UserRoles
+    db: AsyncSession,
+    archive_id: int,
+    attachment_ids: list[int],
+    user: UserRoles,
+    known_ids: list[int] | None = None,
 ) -> list[ArchiveAttachment]:
     """Make these the attachments of an archive, without committing.
 
     They are ones it has already, or files the user uploaded that wait for an archive.
-    Others that the archive has are deleted.
+    Others that the archive has are deleted. With `known_ids`, it must have just those.
     """
     wanted = set(attachment_ids)
     rows = await db.execute(
@@ -168,8 +172,16 @@ async def set_attachments(
         # Neither another archive nor the worker's cleanup may take them meanwhile
         .with_for_update()
     )
+    found = rows.scalars().all()
+    if known_ids is not None and set(known_ids) != {
+        attachment.id for attachment in found if attachment.archive_id == archive_id
+    }:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The attachments have been changed",
+        )
     kept = []
-    for attachment in rows.scalars():
+    for attachment in found:
         if attachment.id in wanted:
             attachment.archive_id = archive_id
             kept.append(attachment)

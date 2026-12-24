@@ -9,8 +9,9 @@
     :closeOnEscape="false"
     :dismissableMask="true"
     :maximizable="true"
-    :autoFocus="false"
+    tabindex="-1"
     @hide="onHide"
+    @keydown.esc="closeWithEscape"
   >
     <template #maximizebutton="{ maximized, maximizeCallback }">
       <Button
@@ -78,7 +79,14 @@
       </div>
     </template>
 
-    <div class="w-full h-full flex flex-column">
+    <!-- Takes the focus from the page behind, for the exam as soon as it is there -->
+    <div
+      ref="contentRef"
+      tabindex="-1"
+      autofocus
+      class="w-full h-full flex flex-column"
+      @focus="focusExam"
+    >
       <div class="flex-1 flex min-h-0">
         <div class="flex-1 flex flex-column min-w-0">
           <div
@@ -97,17 +105,30 @@
             <ProgressSpinner class="app-progress-spinner" :strokeWidth="8" aria-label="載入中" />
           </div>
 
-          <div v-else-if="pdf && renderPdf" class="flex-1 pdf-container" ref="pdfContainerRef">
-            <div class="pdf-pages">
-              <VuePDF
+          <div
+            v-else-if="pdf && renderPdf"
+            class="flex-1 pdf-container"
+            ref="pdfContainerRef"
+            tabindex="0"
+            role="region"
+            aria-label="考古題內容"
+            @scroll.passive="rememberPlace"
+          >
+            <div ref="pagesRef" class="pdf-pages">
+              <div
                 v-for="page in pages"
-                :key="`${page}-${resizeKey}`"
-                :pdf="pdf"
-                :page="page"
-                :fitParent="true"
+                :key="page"
                 class="pdf-page"
-                @loaded="handlePdfLoaded"
-              />
+                :style="{ aspectRatio: pageShapes[page] }"
+              >
+                <VuePDF
+                  :key="resizeKey"
+                  :pdf="pdf"
+                  :page="page"
+                  :fitParent="true"
+                  @loaded="handlePdfLoaded(page, $event)"
+                />
+              </div>
             </div>
           </div>
 
@@ -239,24 +260,21 @@ import {
   shallowRef,
   watch,
 } from 'vue'
-import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist'
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 // No '@tato30/vue-pdf/style.css': it only styles the text and annotation layers,
 // which are turned off here, so pages render the same without its 130 kB
 import { VuePDF } from '@tato30/vue-pdf/minimal'
 import { useUnauthorizedEvent } from '../utils/useUnauthorizedEvent'
 import ArchiveDiscussionPanel from './ArchiveDiscussionPanel.vue'
 import AttachmentList from './AttachmentList.vue'
+import { useBackToClose } from '../utils/useBackToClose'
 import { useMountOnce } from '../utils/useMountOnce'
 import { getBooleanPreference } from '../utils/usePreferences'
 import { STORAGE_KEYS } from '../utils/storage'
 import { sharedArchiveLink } from '../utils/sharedArchive'
 import { trackEvent, EVENTS } from '../utils/analytics'
+import { openPdf } from '../utils/openPdf'
 
 const ReportArchiveDialog = defineAsyncComponent(() => import('./ReportArchiveDialog.vue'))
-
-// The minimal build leaves the worker to us; serve the version-matched file ourselves
-GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 const DESKTOP_DEFAULT_OPEN_KEY = STORAGE_KEYS.local.DISCUSSION_DESKTOP_DEFAULT_OPEN
 
@@ -373,6 +391,18 @@ const metaTextItems = computed(() => {
   ].filter(Boolean)
 })
 
+useBackToClose(localVisible, () => (localVisible.value = false))
+useBackToClose(discussionModalVisible, () => (discussionModalVisible.value = false))
+useBackToClose(showReport, () => (showReport.value = false))
+
+// Closes only the preview itself, not together with something on top of it. In a text
+// field it must not throw away what was typed.
+function closeWithEscape(event) {
+  if (event.isComposing || event.target.closest('input, textarea')) return
+  if (showReport.value || discussionModalVisible.value || attachmentsPopover.value?.visible) return
+  localVisible.value = false
+}
+
 const attachmentsPopover = ref(null)
 const downloading = ref(false)
 const pdfLoading = ref(false)
@@ -387,6 +417,43 @@ let resizeDebounceTimer = null
 const pdfContainerRef = ref(null)
 const resizeKey = ref(0)
 
+// With the focus, the arrow and page keys scroll the exam right away
+const contentRef = ref(null)
+const focusExam = () => pdfContainerRef.value?.focus({ preventScroll: true })
+watch(pdfContainerRef, () => {
+  if (document.activeElement === contentRef.value) focusExam()
+})
+
+// Pages are drawn again when the width changes. Until then each keeps its shape, by
+// number, and the reader stays at the same place.
+const pageShapes = ref({})
+const pagesRef = ref(null)
+// The page at the top of the view and how much of it is above, from 0 to 1
+let place = { page: 0, above: 0 }
+let placeWidth = 0
+
+function rememberPlace() {
+  const container = pdfContainerRef.value
+  // The browser may scroll by itself right after the width has changed
+  if (!pagesRef.value || container.clientWidth !== placeWidth) return
+  const { top } = container.getBoundingClientRect()
+  const shown = [...pagesRef.value.children].map((page) => page.getBoundingClientRect())
+  const page = Math.max(
+    shown.findIndex(({ bottom }) => bottom > top),
+    0
+  )
+  place = { page, above: Math.max((top - shown[page].top) / shown[page].height || 0, 0) }
+}
+
+function returnToPlace() {
+  const container = pdfContainerRef.value
+  placeWidth = container.clientWidth
+  const page = pagesRef.value?.children[place.page]?.getBoundingClientRect()
+  if (!page) return
+  container.scrollTop +=
+    page.top + place.above * page.height - container.getBoundingClientRect().top
+}
+
 const currentPdf = computed(() => props.previewUrl || '')
 // The loaded document of `currentPdf` and its number of pages, null and 0 until then.
 // Loaded here instead of with usePDF, which keeps the previous document until the next
@@ -399,13 +466,14 @@ watch(
   (url, _previous, onCleanup) => {
     pdf.value = null
     pages.value = 0
+    pageShapes.value = {}
     pdfShown.value = false
     pdfError.value = false
     pdfLoading.value = !!url
     if (!url) return
 
     let current = true
-    const task = getDocument({ url })
+    const task = openPdf(url)
     onCleanup(() => {
       current = false
       task.destroy()
@@ -453,6 +521,7 @@ watch(
       resizeDebounceTimer = null
     }
     if (!el) return
+    place = { page: 0, above: 0 }
 
     const scheduleResizeKeyUpdate = (nextWidth) => {
       if (resizeDebounceTimer) clearTimeout(resizeDebounceTimer)
@@ -472,6 +541,7 @@ watch(
 
       const nextWidth = Math.round(entry.contentRect.width)
       if (!nextWidth) return
+      returnToPlace()
       scheduleResizeKeyUpdate(nextWidth)
     })
     resizeObserver.observe(el)
@@ -546,7 +616,8 @@ function handlePdfError(err) {
   emit('error')
 }
 
-function handlePdfLoaded() {
+function handlePdfLoaded(page, { width, height }) {
+  pageShapes.value[page] = width / height
   pdfShown.value = true
   pdfLoading.value = false
   pdfError.value = false
@@ -618,6 +689,7 @@ function handleDownload() {
 .pdf-page {
   width: 100%;
   max-width: 100%;
+  overflow: hidden;
 }
 
 .discussion-wrapper {

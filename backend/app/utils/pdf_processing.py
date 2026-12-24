@@ -108,11 +108,33 @@ def _smaller_image(image) -> tuple[bytes, tuple[int, int]] | None:
     return output.getvalue(), picture.size
 
 
+def _remove_metadata(pdf) -> bool:
+    """Remove the author and the like from the file; whether there was any.
+
+    The upload page does this too, but not every file comes from there.
+    """
+    import pikepdf
+
+    found = bool(str(pdf.trailer.get("/Info", {}).get("/Author", "")).strip())
+    for item in pdf.objects:
+        if (
+            isinstance(item, pikepdf.Dictionary | pikepdf.Stream)
+            and "/Metadata" in item
+        ):
+            del item["/Metadata"]
+            found = True
+    if found and "/Info" in pdf.trailer:
+        del pdf.trailer["/Info"]
+    return found
+
+
 def compress(source: Path, target: Path) -> None:
-    """Write a smaller copy of the PDF, or nothing when it would hardly be smaller."""
+    """Write a smaller copy of the PDF without its metadata, or nothing when it has none
+    and would hardly be smaller."""
     import pikepdf
 
     with pikepdf.open(source) as pdf:
+        had_metadata = _remove_metadata(pdf)
         for item in pdf.objects:
             if not isinstance(item, pikepdf.Stream) or item.get("/Subtype") != "/Image":
                 continue
@@ -136,7 +158,8 @@ def compress(source: Path, target: Path) -> None:
             compress_streams=True,
             recompress_flate=True,
         )
-    if target.stat().st_size > source.stat().st_size * _MAX_FILE_RATIO:
+    too_large = target.stat().st_size > source.stat().st_size * _MAX_FILE_RATIO
+    if too_large and not had_metadata:
         target.unlink()
 
 

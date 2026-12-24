@@ -1751,6 +1751,18 @@ describe('ArchiveView', () => {
       wrapper.unmount()
     })
 
+    it('says so when a course has no exams, but not when its list failed to load', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      getCourseArchivesMock.mockReset().mockRejectedValue(new Error('offline'))
+      await wrapper.vm.filterBySubject({ label: 'Empty', id: 'c9' })
+      expect(wrapper.get('.archive-list').text()).not.toContain('考古題')
+
+      getCourseArchivesMock.mockResolvedValue({ data: [], receivedAt: Date.now() })
+      await wrapper.vm.filterBySubject({ label: 'Empty', id: 'c8' })
+      expect(wrapper.get('.archive-list').text()).toContain('這門課還沒有考古題')
+    })
+
     it('shows all favorites in place of the course until one is opened', async () => {
       const wrapper = mountView()
       await flushPromises()

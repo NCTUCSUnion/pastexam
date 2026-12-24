@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import uuid
@@ -5,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import uvicorn
 from fastapi import HTTPException, Request, UploadFile
 from httpx import AsyncClient
 from sqlalchemy import delete, select
@@ -141,10 +143,10 @@ def _save(client, archive, ids):
     return client.patch(archive.path, data={"attachment_ids": json.dumps(ids)})
 
 
-def _upload(client, course, ids):
+def _upload(client, course, ids, content=SAMPLE_PDF):
     return client.post(
         "/archives/upload",
-        files={"file": ("a.pdf", SAMPLE_PDF, "application/pdf")},
+        files={"file": ("a.pdf", content, "application/pdf")},
         data={
             "subject": course.name,
             "category": course.category.value,
@@ -223,6 +225,36 @@ async def test_attachment_from_upload_to_deletion(
 
 
 @pytest.mark.asyncio
+async def test_attachments_changed_meanwhile_are_kept(
+    client: AsyncClient, exam, storage, scan, log_in
+):
+    user, course, archive = exam
+    log_in(user, is_admin=True)
+    [first, second, third] = await _added(client, "a.c", "b.c", "c.c")
+    await _save(client, archive, [first])
+    await _save(client, archive, [first, second])
+
+    async def save(known):
+        return await client.patch(
+            archive.path,
+            data={
+                "name": "midterm",
+                "attachment_ids": json.dumps([first, third]),
+                "known_attachment_ids": json.dumps(known),
+            },
+        )
+
+    # Opened before the second one was added
+    assert (await save([first])).status_code == 409
+    listed = (await client.get(f"/courses/{course.id}/archives")).json()
+    assert listed[0]["name"] == "final"
+    assert await _names(client, course, archive.id) == ["a.c", "b.c"]
+
+    assert (await save([second, first])).status_code == 200
+    assert await _names(client, course, archive.id) == ["a.c", "c.c"]
+
+
+@pytest.mark.asyncio
 async def test_exam_is_uploaded_with_its_attachments(
     client: AsyncClient, exam, storage, scan, log_in, pdf_uploads
 ):
@@ -252,6 +284,43 @@ async def test_cancelled_upload_saves_nothing(
     assert [item["id"] for item in listed] == [archive.id]
     # The attachments are still there for another try
     assert (await _upload(client, course, ids)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_upload_cancelled_during_the_scan_saves_nothing(
+    client: AsyncClient, exam, storage, log_in, pdf_uploads, monkeypatch
+):
+    """With a real connection, as the server stops reading from it after a large file."""
+    user, course, archive = exam
+    log_in(user)
+    scanning, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def is_infected(_content):
+        scanning.set()
+        await cancelled.wait()
+        return False
+
+    monkeypatch.setattr("app.api.services.archives.is_infected", is_infected)
+    server = uvicorn.Server(
+        uvicorn.Config(app, port=0, lifespan="off", log_level="error")
+    )
+    serving = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    async with AsyncClient(base_url=f"http://127.0.0.1:{port}") as browser:
+        content = SAMPLE_PDF.ljust(1_000_000)
+        upload = asyncio.create_task(_upload(browser, course, [], content))
+        await scanning.wait()
+        upload.cancel()
+    await asyncio.sleep(0.1)
+    cancelled.set()
+    server.should_exit = True
+    await serving
+
+    assert storage.objects == {}
+    listed = (await client.get(f"/courses/{course.id}/archives")).json()
+    assert [item["id"] for item in listed] == [archive.id]
 
 
 @pytest.mark.asyncio

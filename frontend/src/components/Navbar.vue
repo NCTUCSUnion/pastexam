@@ -360,7 +360,8 @@ export default {
 
         trackEvent(EVENTS.LOGIN_LOCAL, { success: true })
 
-        await this.router.push('/archive')
+        // Back would only come here again, as the home page is for guests
+        await this.router.replace('/archive')
       } catch (error) {
         console.error('Login failed:', error)
         trackEvent(EVENTS.LOGIN_LOCAL, { success: false })

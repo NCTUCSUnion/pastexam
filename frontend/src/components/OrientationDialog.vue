@@ -117,13 +117,10 @@
 // every one of them was looked at.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useToast } from 'primevue/usetoast'
-import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist'
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { archiveService, reportService } from '../api'
 import { notifyError } from '../utils/notifyError'
+import { openPdf } from '../utils/openPdf'
 import { sharedArchiveLink } from '../utils/sharedArchive'
-
-GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 const visible = defineModel('visible', { type: Boolean, default: false })
 
@@ -205,7 +202,7 @@ watch(
     try {
       const { data } = await archiveService.getArchivePreviewUrl(courseId, archiveId)
       if (request !== drawSeq) return
-      loadingTask = getDocument({ url: data.url })
+      loadingTask = openPdf(data.url)
       await draw()
     } catch (error) {
       if (request !== drawSeq) return

@@ -5,7 +5,7 @@
 # Example: ./restore.sh 20241225-143022
 #
 # Restores backups made by backup.sh. Only backend and worker are stopped while restoring;
-# the database and RustFS stay up so the data can be loaded through them.
+# the database, Redis and RustFS stay up so the data can be loaded through them.
 #
 # The current data is backed up first (skip with SKIP_BACKUP=1), and the database is
 # replaced in a single transaction, so a failed restore leaves it exactly as it was.
@@ -68,7 +68,7 @@ echo "Restore date: $BACKUP_DATE"
 
 echo "Stopping backend and worker..."
 docker compose -f $COMPOSE_FILE stop backend worker
-docker compose -f $COMPOSE_FILE up -d --wait db rustfs
+docker compose -f $COMPOSE_FILE up -d --wait db rustfs redis
 
 if [ -f "$DB_DUMP" ]; then
     echo "Restoring PostgreSQL database..."
@@ -76,6 +76,28 @@ if [ -f "$DB_DUMP" ]; then
     # here and set -e stops before the database is touched. (Piping pg_restore straight
     # into psql would let psql commit the DROP SCHEMA alone and report success.)
     docker compose -f "$COMPOSE_FILE" exec -T db pg_restore --no-owner -f - < "$DB_DUMP" > "$RESTORE_SQL"
+
+    # Logins name a user by number, which may be someone else in the backup. End them all;
+    # the access tokens already given out stop working too (see backend/app/utils/sessions.py).
+    echo "Signing everyone out..."
+    docker compose -f "$COMPOSE_FILE" exec -T redis redis-cli -e EVAL "
+        local function each(pattern, action)
+            local cursor = '0'
+            repeat
+                local page = redis.call('SCAN', cursor, 'MATCH', pattern, 'COUNT', 1000)
+                cursor = page[1]
+                for _, key in ipairs(page[2]) do action(key) end
+            until cursor == '0'
+        end
+        each('session:*', function(key)
+            redis.call('SET', 'session_revoked:' .. key:sub(9), '1', 'EX', 86400)
+            redis.call('DEL', key)
+        end)
+        for _, pattern in ipairs({'refresh_token:*', 'user_sessions:*'}) do
+            each(pattern, function(key) redis.call('DEL', key) end)
+        end
+        return 'OK'
+    " 0
 
     # Recreate the schema instead of pg_restore --clean, which cannot drop tables added
     # after the backup was taken. Everything runs in one transaction: any error rolls the
