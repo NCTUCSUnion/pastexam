@@ -30,7 +30,7 @@ ENV VITE_APP_VERSION=${VITE_APP_VERSION}
 # only for local debugging; keep them out of the served image
 RUN pnpm build && find dist \( -name '*.map' -o -name '*.map.gz' \) -delete
 
-FROM nginx:1.30.9-alpine
+FROM nginx:1.31.0-alpine
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
