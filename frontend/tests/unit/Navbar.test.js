@@ -495,15 +495,19 @@ describe('Navbar methods', () => {
     expect(ctx.googleLoginEnabled).toBe(true)
 
     getLoginProvidersMock.mockRejectedValueOnce(new Error('offline'))
+    ctx.loginProvidersRequested = true
     await Navbar.methods.loadLoginProviders.call(ctx)
     expect(ctx.googleLoginEnabled).toBe(false)
+    // Opening the login dialog asks again
+    expect(ctx.loginProvidersRequested).toBe(false)
   })
 
-  it('asks for the login providers only when the login dialog first opens', () => {
+  it('asks for the login providers once, when the login dialog opens at the latest', () => {
     const ctx = {
       loginDialogMounted: false,
       loginProvidersRequested: false,
       loadLoginProviders: vi.fn(),
+      requestLoginProviders: Navbar.methods.requestLoginProviders,
     }
     Navbar.watch.loginVisible.handler.call(ctx, false)
     expect(ctx.loadLoginProviders).not.toHaveBeenCalled()
@@ -646,8 +650,8 @@ describe('Navbar methods', () => {
 
     expect(unauthWrapper.find('[data-icon="pi pi-sign-in"]').exists()).toBe(true)
     expect(unauthWrapper.find('[data-icon="pi pi-sign-out"]').exists()).toBe(false)
-    // Nothing asks for the providers until the login dialog is opened
-    expect(getLoginProvidersMock).not.toHaveBeenCalled()
+    // Known before the login dialog opens, so that its buttons appear together
+    expect(getLoginProvidersMock).toHaveBeenCalledTimes(1)
     expect(unauthWrapper.findComponent({ name: 'NotificationCenterModal' }).exists()).toBe(false)
 
     unauthWrapper.unmount()

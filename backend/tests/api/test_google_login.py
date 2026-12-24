@@ -180,7 +180,7 @@ async def test_google_creates_account_that_nycu_login_later_takes_over(
 
         monkeypatch.setattr("app.api.services.auth.oauth_callback", fake_oauth_callback)
         callback = await client.get(
-            "/auth/oauth/callback",
+            "/auth/nycu/callback",
             params={"code": "nycu-code", "state": state},
             follow_redirects=False,
         )

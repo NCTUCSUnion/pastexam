@@ -893,6 +893,62 @@ describe('ArchiveView', () => {
       wrapper.unmount()
     })
 
+    it('packs an exam together with its attachments', async () => {
+      const links = async (_course, ids) => ({
+        data: ids.map((id) => ({
+          id,
+          url: `https://files/${id}`,
+          attachments: [{ name: 'q1.c', url: 'https://files/q1' }],
+        })),
+      })
+      getArchiveDownloadLinksMock.mockImplementation(links)
+      getArchiveDownloadUrlMock.mockClear()
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.vm.filterBySubject({ label: 'Calculus I', id: 'c1' })
+      await flushPromises()
+      const archive = wrapper.vm.archives.find((item) => item.id === 'a1')
+      archive.attachments = [{ id: 1, name: 'q1.c', size: 10 }]
+      const count = archive.downloadCount
+
+      await wrapper.vm.downloadArchive(archive)
+      const name = '2023_Calculus I_Prof. Chen_Midterm'
+      expect(getArchiveDownloadLinksMock).toHaveBeenCalledWith('c1', ['a1'])
+      expect(downloadAsZipMock).toHaveBeenLastCalledWith(
+        [
+          { archiveId: 'a1', url: 'https://files/a1', name: `${name}.pdf` },
+          { archiveId: 'a1', url: 'https://files/q1', name: 'q1.c', folder: `${name}_附件` },
+        ],
+        `${name}.zip`
+      )
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ severity: 'success', detail: `已下載 ${name}.zip` })
+      )
+      const downloadCount = () => wrapper.vm.archives.find((item) => item.id === 'a1').downloadCount
+      expect(downloadCount()).toBe(count + 1)
+
+      // The preview holds only the PDF, so it packs them too
+      wrapper.vm.selectedArchive = { ...archive }
+      const getPdfBytes = vi.fn()
+      const onComplete = vi.fn()
+      downloadAsZipMock.mockImplementationOnce(async (files) => files.slice(1))
+      await wrapper.vm.handlePreviewDownload(onComplete, getPdfBytes)
+      expect(getPdfBytes).not.toHaveBeenCalled()
+      expect(onComplete).toHaveBeenCalled()
+      expect(downloadCount()).toBe(count + 2)
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ severity: 'warn', detail: '有 1 個檔案無法下載' })
+      )
+
+      downloadAsZipMock.mockImplementationOnce(async (files) => files)
+      await wrapper.vm.downloadArchive(archive)
+      expect(toastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ severity: 'error', summary: '下載失敗' })
+      )
+      expect(getArchiveDownloadUrlMock).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
     it('cancels a running download when another course is opened', async () => {
       const wrapper = mountView()
       await flushPromises()
