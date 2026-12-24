@@ -231,6 +231,10 @@ async def _save_archive(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="File is not a valid PDF"
         )
+    # The server stops reading from the browser after a large file, and would then not
+    # notice a cancelled upload below. Asking makes it read on.
+    if request:
+        await request.is_disconnected()
     # Give the connection back: slow checks holding one each would leave none for others
     await db.rollback()
     try:
