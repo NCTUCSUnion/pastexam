@@ -214,7 +214,9 @@ const handleDetailVisibility = (value) => {
   overflow-x: auto;
 }
 
-:deep(.notification-table .p-datatable-table) {
-  min-width: 640px;
+@media (min-width: 768px) {
+  :deep(.notification-table .p-datatable-table) {
+    min-width: 640px;
+  }
 }
 </style>

@@ -103,22 +103,22 @@ html.dark {
   transition: none !important;
 }
 
-/* The page numbers and the number of rows stay on one line on phones */
+/* The page numbers stay on one line on phones */
 @media (max-width: 767px) {
-  .p-paginator {
+  .p-paginator .p-paginator-content {
     gap: 0;
   }
 
-  .p-paginator-first,
-  .p-paginator-last {
+  .p-paginator .p-paginator-first,
+  .p-paginator .p-paginator-last {
     display: none;
   }
 
-  .p-paginator-page,
-  .p-paginator-prev,
-  .p-paginator-next {
-    min-width: 2rem !important;
-    height: 2rem !important;
+  .p-paginator .p-paginator-page,
+  .p-paginator .p-paginator-prev,
+  .p-paginator .p-paginator-next {
+    min-width: 2rem;
+    height: 2rem;
   }
 }
 
