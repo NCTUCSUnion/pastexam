@@ -67,16 +67,24 @@
           <Column field="title" header="標題">
             <template #body="{ data }">
               <span class="font-medium">{{ data.title }}</span>
+              <div v-if="isMobile" class="flex align-items-center gap-2 mt-1">
+                <Tag :severity="getNotificationTagSeverity(data.severity)" class="text-xs">
+                  {{ getNotificationSeverityLabel(data.severity) }}
+                </Tag>
+                <span class="text-sm text-500">
+                  {{ formatDate(data.updated_at || data.created_at) }}
+                </span>
+              </div>
             </template>
           </Column>
-          <Column field="severity" header="重要程度" style="width: 120px">
+          <Column v-if="!isMobile" field="severity" header="重要程度" style="width: 120px">
             <template #body="{ data }">
               <Tag :severity="getNotificationTagSeverity(data.severity)" class="text-xs">
                 {{ getNotificationSeverityLabel(data.severity) }}
               </Tag>
             </template>
           </Column>
-          <Column field="updated_at" header="最近更新" style="width: 140px">
+          <Column v-if="!isMobile" field="updated_at" header="最近更新" style="width: 140px">
             <template #body="{ data }">
               <span class="text-sm text-500">
                 {{ formatDate(data.updated_at || data.created_at) }}
@@ -130,6 +138,7 @@ import { ref, watch } from 'vue'
 import NotificationDetail from './NotificationDetail.vue'
 import NotificationSettingsDialog from './NotificationSettingsDialog.vue'
 import { formatDate } from '@/utils/time'
+import { useBreakpoint } from '@/utils/useBreakpoint'
 import { useMountOnce } from '@/utils/useMountOnce'
 import {
   getNotificationTagSeverity,
@@ -157,6 +166,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:visible', 'mark-seen', 'retry'])
+
+const { isMobile } = useBreakpoint()
 
 const detailVisible = ref(false)
 const selectedNotification = ref(null)
