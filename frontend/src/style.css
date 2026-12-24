@@ -104,7 +104,9 @@ html.dark {
 }
 
 /* The focus outline is for the keyboard, see utils/keyboardFocus.js */
-html:not(.keyboard-focus) .p-button:focus-visible {
+html:not(.keyboard-focus) .p-button:focus-visible,
+html:not(.keyboard-focus) .pdf-container:focus-visible,
+[tabindex='-1']:focus-visible {
   outline: none;
   box-shadow: none;
 }

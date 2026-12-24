@@ -67,6 +67,20 @@ endstream endobj
 trailer <</Root 1 0 R>>
 %%EOF`
 
+// Black pages, tall enough that each fills the view
+const longPdf = (pages: number) => {
+  const numbers = [...Array(pages).keys()].map((page) => page + 3)
+  return `%PDF-1.4
+1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj <</Type/Pages/Kids[${numbers.map((n) => `${n} 0 R`).join(' ')}]/Count ${pages}>> endobj
+${numbers.map((n) => `${n} 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 200 280]>> endobj`).join('\n')}
+trailer <</Root 1 0 R>>
+%%EOF`
+}
+
+const scrollTop = (page: Page, selector: string) =>
+  page.locator(selector).evaluate((element) => element.scrollTop)
+
 test.describe('User › Exam preview', () => {
   test('shows scans in the formats of scanners', async ({ page }) => {
     const dialog = await openPreview(page, SCANNED_PDF)
@@ -80,5 +94,48 @@ test.describe('User › Exam preview', () => {
           return [...pixel]
         })
     await expect.poll(middle).toEqual([0, 0, 0, 255])
+  })
+
+  test('is moved and closed with the keyboard', async ({ page }) => {
+    const dialog = await openPreview(page, longPdf(5))
+    await expect(dialog.getByRole('region', { name: '考古題內容' })).toBeFocused()
+    await page.keyboard.press('PageDown')
+    await expect.poll(() => scrollTop(page, '.pdf-container')).toBeGreaterThan(100)
+
+    // Never reaches the buttons behind the preview
+    for (let count = 0; count < 12; count++) {
+      await page.keyboard.press('Tab')
+      expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    }
+
+    // Escape first closes what is on top of the preview
+    await clickWhenVisible(dialog.getByRole('button', { name: '回報' }))
+    await expect(page.getByRole('dialog')).toHaveCount(2)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await expect(dialog).toContainText('期末考')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+
+  test('is closed by the back button, which then works as before', async ({ page }) => {
+    await page.goto('/terms')
+    const dialog = await openPreview(page, longPdf(2))
+    await page.goBack()
+    await expect(dialog).toBeHidden()
+    await expect(page).toHaveURL(/\/archive$/)
+
+    // Closed another way, it leaves nothing behind to go back over
+    const preview = page.getByRole('button', { name: '預覽' }).first()
+    await clickWhenVisible(preview)
+    await clickWhenVisible(dialog.getByRole('button', { name: 'Close' }))
+    await expect(dialog).toBeHidden()
+    await clickWhenVisible(preview)
+    await expect(dialog).toBeVisible()
+    await page.goBack()
+    await expect(dialog).toBeHidden()
+    await expect(page).toHaveURL(/\/archive$/)
+    await page.goBack()
+    await expect(page).toHaveURL(/\/terms$/)
   })
 })
