@@ -152,6 +152,9 @@ services:
     container_name: pastexam-clamav
     logging: *logging
     restart: always
+    # Update the signatures first: clamd keeps the old ones until the next release when
+    # they change while it starts
+    entrypoint: ["sh", "-c", "freshclam --stdout || true; exec /init"]
     environment:
       # The signatures take about 1 GB. By default every daily update loads them a
       # second and a third time next to the ones in use.
