@@ -810,7 +810,7 @@ const getCategorySeverity = (category) => {
   const severityMap = {
     freshman: 'info',
     sophomore: 'success',
-    junior: 'warning',
+    junior: 'warn',
     senior: 'danger',
     graduate: 'contrast',
     interdisciplinary: 'secondary',
