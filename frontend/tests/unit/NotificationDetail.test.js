@@ -32,19 +32,20 @@ describe('NotificationDetail', () => {
     expect(wrapper.find('.tag').attributes('data-severity')).toBe('danger')
     expect(wrapper.find('.tag').text()).toBe('重要')
     expect(wrapper.find('.markdown-content').html()).toContain('<p>今晚維護</p>')
-    expect(wrapper.find('.notification-body').classes()).not.toContain('scrollable')
     expect(wrapper.find('.extra').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  it('treats other severities as normal and can scroll long notices', () => {
+  it('treats other severities as normal and can leave out the title', async () => {
     const wrapper = mount(NotificationDetail, {
-      props: { notification: { title: 'x', severity: 'info' }, scrollable: true },
+      props: { notification: { title: 'x', severity: 'info' } },
       global: { stubs: { Tag: TagStub } },
     })
     expect(wrapper.find('.tag').text()).toBe('一般')
-    expect(wrapper.find('.notification-body').classes()).toContain('scrollable')
     expect(wrapper.text()).toContain('更新於 —')
+    await wrapper.setProps({ bodyOnly: true })
+    expect(wrapper.find('.tag').exists()).toBe(false)
+    expect(wrapper.find('.notification-body').exists()).toBe(true)
     wrapper.unmount()
   })
 })
