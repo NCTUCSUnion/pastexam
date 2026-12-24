@@ -112,17 +112,23 @@
             tabindex="0"
             role="region"
             aria-label="考古題內容"
+            @scroll.passive="rememberPlace"
           >
-            <div class="pdf-pages">
-              <VuePDF
+            <div ref="pagesRef" class="pdf-pages">
+              <div
                 v-for="page in pages"
-                :key="`${page}-${resizeKey}`"
-                :pdf="pdf"
-                :page="page"
-                :fitParent="true"
+                :key="page"
                 class="pdf-page"
-                @loaded="handlePdfLoaded"
-              />
+                :style="{ aspectRatio: pageShapes[page] }"
+              >
+                <VuePDF
+                  :key="resizeKey"
+                  :pdf="pdf"
+                  :page="page"
+                  :fitParent="true"
+                  @loaded="handlePdfLoaded(page, $event)"
+                />
+              </div>
             </div>
           </div>
 
@@ -418,6 +424,36 @@ watch(pdfContainerRef, () => {
   if (document.activeElement === contentRef.value) focusExam()
 })
 
+// Pages are drawn again when the width changes. Until then each keeps its shape, by
+// number, and the reader stays at the same place.
+const pageShapes = ref({})
+const pagesRef = ref(null)
+// The page at the top of the view and how much of it is above, from 0 to 1
+let place = { page: 0, above: 0 }
+let placeWidth = 0
+
+function rememberPlace() {
+  const container = pdfContainerRef.value
+  // The browser may scroll by itself right after the width has changed
+  if (!pagesRef.value || container.clientWidth !== placeWidth) return
+  const { top } = container.getBoundingClientRect()
+  const shown = [...pagesRef.value.children].map((page) => page.getBoundingClientRect())
+  const page = Math.max(
+    shown.findIndex(({ bottom }) => bottom > top),
+    0
+  )
+  place = { page, above: Math.max((top - shown[page].top) / shown[page].height || 0, 0) }
+}
+
+function returnToPlace() {
+  const container = pdfContainerRef.value
+  placeWidth = container.clientWidth
+  const page = pagesRef.value?.children[place.page]?.getBoundingClientRect()
+  if (!page) return
+  container.scrollTop +=
+    page.top + place.above * page.height - container.getBoundingClientRect().top
+}
+
 const currentPdf = computed(() => props.previewUrl || '')
 // The loaded document of `currentPdf` and its number of pages, null and 0 until then.
 // Loaded here instead of with usePDF, which keeps the previous document until the next
@@ -430,6 +466,7 @@ watch(
   (url, _previous, onCleanup) => {
     pdf.value = null
     pages.value = 0
+    pageShapes.value = {}
     pdfShown.value = false
     pdfError.value = false
     pdfLoading.value = !!url
@@ -484,6 +521,7 @@ watch(
       resizeDebounceTimer = null
     }
     if (!el) return
+    place = { page: 0, above: 0 }
 
     const scheduleResizeKeyUpdate = (nextWidth) => {
       if (resizeDebounceTimer) clearTimeout(resizeDebounceTimer)
@@ -503,6 +541,7 @@ watch(
 
       const nextWidth = Math.round(entry.contentRect.width)
       if (!nextWidth) return
+      returnToPlace()
       scheduleResizeKeyUpdate(nextWidth)
     })
     resizeObserver.observe(el)
@@ -577,7 +616,8 @@ function handlePdfError(err) {
   emit('error')
 }
 
-function handlePdfLoaded() {
+function handlePdfLoaded(page, { width, height }) {
+  pageShapes.value[page] = width / height
   pdfShown.value = true
   pdfLoading.value = false
   pdfError.value = false
@@ -649,6 +689,7 @@ function handleDownload() {
 .pdf-page {
   width: 100%;
   max-width: 100%;
+  overflow: hidden;
 }
 
 .discussion-wrapper {

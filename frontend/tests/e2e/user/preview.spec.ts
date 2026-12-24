@@ -138,4 +138,40 @@ test.describe('User › Exam preview', () => {
     await page.goBack()
     await expect(page).toHaveURL(/\/terms$/)
   })
+
+  test('stays at the same page when its width changes', async ({ page }) => {
+    const dialog = await openPreview(page, longPdf(12))
+    // Every page is drawn: all have the same height
+    const heights = () =>
+      dialog
+        .locator('.pdf-page canvas')
+        .evaluateAll((all) => new Set(all.map((canvas) => canvas.clientHeight)).size)
+    await expect.poll(heights).toBe(1)
+    await page
+      .locator('.pdf-page')
+      .nth(7)
+      .evaluate((element) => element.scrollIntoView())
+
+    const pageAtTop = () =>
+      page.locator('.pdf-container').evaluate((container) => {
+        const top = container.getBoundingClientRect().top + 1
+        const pages = [...container.querySelectorAll('.pdf-page')]
+        return pages.findIndex((element) => element.getBoundingClientRect().bottom > top)
+      })
+    const width = () => page.locator('.pdf-container').evaluate((element) => element.clientWidth)
+    expect(await pageAtTop()).toBe(7)
+
+    for (const name of ['關閉討論區', '最大化', '開啟討論區', '還原']) {
+      const before = await width()
+      await clickWhenVisible(dialog.getByRole('button', { name }))
+      await expect.poll(width).not.toBe(before)
+      // The discussion slides, and the pages are drawn again after that
+      await page.waitForTimeout(600)
+      await expect.poll(heights).toBe(1)
+      expect(await pageAtTop(), name).toBe(7)
+    }
+    await page.setViewportSize({ width: 500, height: 900 })
+    await page.waitForTimeout(600)
+    expect(await pageAtTop()).toBe(7)
+  })
 })

@@ -111,7 +111,7 @@ describe('PdfPreviewModal', () => {
     expect(vm.pdfError).toBe(true)
     expect(wrapper.emitted('error')).toBeTruthy()
 
-    vm.handlePdfLoaded()
+    vm.handlePdfLoaded(1, { width: 210, height: 297 })
     expect(vm.pdfError).toBe(false)
 
     vm.onHide()
@@ -331,7 +331,7 @@ describe('PdfPreviewModal', () => {
     pdfTasks[0].load()
     await flushPromises()
     expect(enabled()).toBe(false)
-    wrapper.vm.handlePdfLoaded()
+    wrapper.vm.handlePdfLoaded(1, { width: 210, height: 297 })
     await nextTick()
     expect(enabled()).toBe(true)
 
