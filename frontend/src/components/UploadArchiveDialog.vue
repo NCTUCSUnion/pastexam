@@ -355,6 +355,7 @@ import {
 import { ref, computed, watch, nextTick, defineAsyncComponent, onBeforeUnmount } from 'vue'
 import { useToast } from 'primevue/usetoast'
 import { courseService, archiveService } from '../api'
+import { removePdfMetadata } from '../utils/pdfMetadata'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
 import { useMountOnce } from '../utils/useMountOnce'
@@ -416,12 +417,11 @@ watch(
   { immediate: true }
 )
 
-// Strip author and other metadata so uploads stay anonymous
 const prepareAnonymousPdf = async (file) => {
-  const { PDFDocument } = await loadPdfLib()
+  const pdfLib = await loadPdfLib()
   let pdfDoc
   try {
-    pdfDoc = await PDFDocument.load(await file.arrayBuffer())
+    pdfDoc = await pdfLib.PDFDocument.load(await file.arrayBuffer())
   } catch (error) {
     console.error('PDF load error:', error)
     throw new PdfPrepareError(
@@ -430,14 +430,7 @@ const prepareAnonymousPdf = async (file) => {
         : '無法讀取這個 PDF，請確認檔案沒有損毀。'
     )
   }
-  pdfDoc.setTitle('')
-  pdfDoc.setAuthor('')
-  pdfDoc.setSubject('')
-  pdfDoc.setKeywords([])
-  pdfDoc.setProducer('')
-  pdfDoc.setCreator('')
-  pdfDoc.setCreationDate(new Date())
-  pdfDoc.setModificationDate(new Date())
+  removePdfMetadata(pdfDoc, pdfLib)
   const pdfBytes = await pdfDoc.save()
   return new File([new Blob([pdfBytes], { type: 'application/pdf' })], file.name, {
     type: 'application/pdf',

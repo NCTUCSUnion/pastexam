@@ -51,6 +51,35 @@ async def test_compress_leaves_small_files_alone(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("place", ["fields", "document", "image", "nowhere"])
+async def test_compress_removes_the_author(tmp_path, place):
+    source, target = tmp_path / "in.pdf", tmp_path / "out.pdf"
+    with pikepdf.open(_photo_pdf(tmp_path / "photo.pdf", (300, 400), 60)) as pdf:
+        del pdf.trailer["/Info"]
+        # As the upload page leaves them
+        pdf.docinfo["/Author"] = "Known Author" if place == "fields" else ""
+        xmp = pdf.make_stream(b"<dc:creator>Known Author</dc:creator>")
+        if place == "document":
+            pdf.Root.Metadata = xmp
+        if place == "image":
+            next(iter(pdf.pages[0].images.values())).Metadata = xmp
+        pdf.save(source)
+
+    assert await run_step("compress", source, target) is (place != "nowhere")
+
+    if place != "nowhere":
+        with pikepdf.open(target) as pdf:
+            stored = [
+                item.read_bytes()
+                for item in pdf.objects
+                if isinstance(item, pikepdf.Stream) and "/Subtype" not in item
+            ]
+            assert not any(b"Known Author" in content for content in stored)
+            assert "/Info" not in pdf.trailer
+            assert len(pdf.pages) == 1
+
+
+@pytest.mark.asyncio
 async def test_compress_leaves_images_with_other_colours_alone(tmp_path):
     # The PDF says how to read the colours, which the decoder of the images ignores
     source = _photo_pdf(tmp_path / "in.pdf")
