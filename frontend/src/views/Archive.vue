@@ -256,7 +256,7 @@
                 >
                   <AccordionHeader>{{ group.year }} 年</AccordionHeader>
                   <AccordionContent>
-                    <div v-if="isMobile" class="flex flex-column gap-2">
+                    <div v-if="showCards" class="flex flex-column gap-2">
                       <div
                         v-for="data in group.list"
                         :key="data.id"
@@ -414,7 +414,7 @@
                 <i class="pi pi-inbox text-4xl"></i>
                 <span class="text-sm mt-2">沒有符合條件的考古題</span>
               </div>
-              <Menu v-if="isMobile" ref="cardMenu" :model="cardMenuItems" popup />
+              <Menu v-if="showCards" ref="cardMenu" :model="cardMenuItems" popup />
             </div>
             <div
               v-else
@@ -473,7 +473,6 @@
             @hide="closePreview"
             @error="handlePreviewError"
             @download="handlePreviewDownload"
-            @download-attachment="downloadAttachment"
             @toggle-favorite="togglePreviewFavorite"
           />
 
@@ -504,7 +503,7 @@
 import { useToast } from 'primevue/usetoast'
 import CourseSearchResults from '../components/CourseSearchResults.vue'
 import MyArchivesMenu from '../components/MyArchivesMenu.vue'
-import { useBreakpoint } from '../utils/useBreakpoint'
+import { CARDS_MEDIA_QUERY, useBreakpoint } from '../utils/useBreakpoint'
 import { COURSE_CATEGORIES, CATEGORY_OPTIONS, ARCHIVE_TYPES } from '../constants/archive'
 defineOptions({
   name: 'ArchiveView',
@@ -539,6 +538,8 @@ const confirm = inject('confirm')
 const sidebarVisible = inject('sidebarVisible')
 
 const { isMobile } = useBreakpoint()
+// The table does not fit next to the course menu on narrow screens such as tablets
+const { isMobile: showCards } = useBreakpoint(CARDS_MEDIA_QUERY)
 
 onBeforeUnmount(() => {
   if (searchDebounceTimer) {
@@ -837,6 +838,15 @@ function toggleAllPicked() {
   pickedIds.value = next
 }
 
+// The PDF, and its attachments in a folder of their own
+function filesOf({ id, url, attachments = [] }, name) {
+  const folder = name.replace(/\.pdf$/, '_附件')
+  return [
+    { archiveId: id, url, name },
+    ...attachments.map((file) => ({ archiveId: id, ...file, folder })),
+  ]
+}
+
 async function downloadPicked() {
   const courseId = selectedCourse.value
   const courseName = selectedSubject.value
@@ -857,13 +867,7 @@ async function downloadPicked() {
     found.forEach((archive) => incrementDownloadCount(archive.id))
 
     const files = found.flatMap((archive) => {
-      const { url, attachments = [] } = linksById.get(archive.id)
-      const name = archiveFileName({ ...archive, courseName })
-      const folder = name.replace(/\.pdf$/, '_附件')
-      return [
-        { archiveId: archive.id, url, name },
-        ...attachments.map((file) => ({ archiveId: archive.id, ...file, folder })),
-      ]
+      return filesOf(linksById.get(archive.id), archiveFileName({ ...archive, courseName }))
     })
     zipTotal.value = files.length
     const failed = await downloadAsZip(files, `${courseName}_考古題.zip`, {
@@ -1227,6 +1231,10 @@ async function downloadArchiveFile(
   { id: courseId, name: courseName } = { id: selectedCourse.value, name: selectedSubject.value }
 ) {
   const fileName = archiveFileName({ ...archive, courseName })
+  if (archive.attachments?.length) {
+    await downloadWithAttachments(archive, source, { courseId, courseName, fileName })
+    return
+  }
   // The link counts the download and makes the browser save the file itself, with
   // its own progress, instead of the page holding the whole PDF first
   const { data } = await archiveService.getArchiveDownloadUrl(courseId, archive.id)
@@ -1243,6 +1251,26 @@ async function downloadArchiveFile(
   if (selectedCourse.value === courseId) {
     incrementDownloadCount(archive.id)
   }
+}
+
+// Exam and attachments belong together, so they come as one ZIP
+async function downloadWithAttachments(archive, source, { courseId, courseName, fileName }) {
+  const { data } = await archiveService.getArchiveDownloadLinks(courseId, [archive.id])
+  if (!data.length) throw new Error('The archive is gone')
+  if (selectedCourse.value === courseId) incrementDownloadCount(archive.id)
+
+  const files = filesOf(data[0], fileName)
+  const zipName = fileName.replace(/\.pdf$/, '.zip')
+  const failed = await downloadAsZip(files, zipName)
+  if (failed.length === files.length) throw new Error('None of the files could be downloaded')
+
+  trackArchiveDownload(archive, courseName, source)
+  toast.add({
+    severity: failed.length ? 'warn' : 'success',
+    summary: failed.length ? '部分下載失敗' : '下載成功',
+    detail: failed.length ? `有 ${failed.length} 個檔案無法下載` : `已下載 ${zipName}`,
+    life: failed.length ? 5000 : 3000,
+  })
 }
 
 // The preview already holds the PDF: save those bytes instead of downloading it again
@@ -1294,12 +1322,22 @@ async function downloadArchive(archive, source = 'archive-list', course = undefi
   }
 }
 
-function downloadFavorite(favorite) {
-  downloadArchive(
-    { ...favorite, year: favorite.academic_year, type: favorite.archive_type },
-    'favorites',
-    { id: favorite.course_id, name: favorite.course_name }
-  )
+async function downloadFavorite(favorite) {
+  const course = { id: favorite.course_id, name: favorite.course_name }
+  const archive = { ...favorite, year: favorite.academic_year, type: favorite.archive_type }
+  downloadingId.value = favorite.id
+  try {
+    // Favorites do not say which attachments they have; the list of the course does
+    const { data } =
+      courseService.peekCourseArchives(course.id) ??
+      (await courseService.getCourseArchives(course.id))
+    archive.attachments = data.find(({ id }) => id === favorite.id)?.attachments
+  } catch (error) {
+    downloadingId.value = null
+    showDownloadError(error)
+    return
+  }
+  await downloadArchive(archive, 'favorites', course)
 }
 
 const previewLoading = ref(false)
@@ -1653,19 +1691,6 @@ function handleUploadSuccess(result) {
   }
 }
 
-async function downloadAttachment(attachment) {
-  try {
-    const { data } = await archiveService.getAttachmentDownloadUrl(
-      selectedCourse.value,
-      selectedArchive.value.id,
-      attachment.id
-    )
-    startDownload(data.url)
-  } catch (error) {
-    showDownloadError(error)
-  }
-}
-
 async function handlePreviewDownload(onComplete, getPdfBytes) {
   const archive = selectedArchive.value
   if (!archive) {
@@ -1674,7 +1699,10 @@ async function handlePreviewDownload(onComplete, getPdfBytes) {
   }
 
   try {
-    const saved = getPdfBytes ? await saveArchiveFromPreview({ ...archive }, getPdfBytes) : false
+    const saved =
+      getPdfBytes && !archive.attachments?.length
+        ? await saveArchiveFromPreview({ ...archive }, getPdfBytes)
+        : false
     // Without a loaded PDF (e.g. the preview failed) let the browser download it
     if (!saved) await downloadArchiveFile({ ...archive }, 'preview-modal')
   } catch (error) {

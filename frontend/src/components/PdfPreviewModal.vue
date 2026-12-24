@@ -152,19 +152,7 @@
           @click="attachmentsPopover.toggle($event)"
         />
         <Popover ref="attachmentsPopover" class="w-80 max-w-[90vw]" aria-label="附件">
-          <AttachmentList :files="attachments" class="max-h-[50vh] overflow-y-auto">
-            <template #action="{ file }">
-              <Button
-                icon="pi pi-download"
-                severity="secondary"
-                size="small"
-                text
-                rounded
-                :aria-label="`下載 ${file.name}`"
-                @click="emit('download-attachment', file)"
-              />
-            </template>
-          </AttachmentList>
+          <AttachmentList :files="attachments" class="max-h-[50vh] overflow-y-auto" />
         </Popover>
       </div>
       <Button
@@ -332,14 +320,7 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits([
-  'update:visible',
-  'hide',
-  'error',
-  'download',
-  'download-attachment',
-  'toggle-favorite',
-])
+const emit = defineEmits(['update:visible', 'hide', 'error', 'download', 'toggle-favorite'])
 
 useUnauthorizedEvent(() => {
   emit('update:visible', false)

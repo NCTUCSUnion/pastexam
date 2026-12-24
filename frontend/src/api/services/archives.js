@@ -42,7 +42,7 @@ export const archiveService = {
     return api.get(`/courses/${courseId}/archives/${archiveId}/download`)
   },
 
-  // Counts a download of each; answers with [{ id, url }] of those that still exist
+  // Counts a download of each; answers with [{ id, url, attachments }] of those that still exist
   getArchiveDownloadLinks(courseId, archiveIds) {
     return api.post(`/courses/${courseId}/archives/download-links`, { archive_ids: archiveIds })
   },
@@ -58,12 +58,6 @@ export const archiveService = {
       onUploadProgress: ({ progress }) => onProgress?.(Math.round((progress ?? 0) * 100)),
       signal,
     })
-  },
-
-  getAttachmentDownloadUrl(courseId, archiveId, attachmentId) {
-    return api.get(
-      `/courses/${courseId}/archives/${archiveId}/attachments/${attachmentId}/download`
-    )
   },
 
   async deleteArchive(courseId, archiveId) {
