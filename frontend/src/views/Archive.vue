@@ -546,6 +546,20 @@ const { isMobile } = useBreakpoint()
 // The table does not fit next to the course menu on narrow screens such as tablets
 const { isMobile: showCards } = useBreakpoint(CARDS_MEDIA_QUERY)
 
+// On a screen that becomes narrow the menu would slide over the page, e.g. an open exam.
+// It is back once the screen is wide again or the user returns to this page.
+let closedAsNarrow = false
+function reopenSidebar() {
+  if (closedAsNarrow) sidebarVisible.value = true
+  closedAsNarrow = false
+}
+watch(isMobile, (narrow) => {
+  if (!narrow) return reopenSidebar()
+  closedAsNarrow = sidebarVisible.value
+  sidebarVisible.value = false
+})
+onBeforeUnmount(reopenSidebar)
+
 onBeforeUnmount(() => {
   if (searchDebounceTimer) {
     clearTimeout(searchDebounceTimer)
