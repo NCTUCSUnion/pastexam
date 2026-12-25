@@ -1,4 +1,4 @@
-import { createServer, request, type RequestListener } from 'node:http'
+import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { userTest as test, expect } from '../support/userTest'
 import { JSON_HEADERS } from '../support/constants'
@@ -324,6 +324,21 @@ trailer <</Root 1 0 R>>
       download_count: 0,
       is_mine: false,
     }
+    // The storage is under the address of the site, as in production. Playwright cannot
+    // answer the request of a download in Chromium, so a server does. The rest of its
+    // address shows the site.
+    let storage: RequestListener
+    const server = createServer((req, res) => storage(req, res))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    await page.route(
+      ({ origin, pathname }) => origin === site && !pathname.startsWith('/rustfs/'),
+      async (route) => {
+        const { pathname, search } = new URL(route.request().url())
+        const response = await route.fetch({ url: new URL(pathname + search, baseURL).href })
+        await route.fulfill({ response })
+      }
+    )
     await page.route('**/api/notifications/active', (route) => route.fulfill(json([])))
     await page.route('**/api/courses', (route) =>
       route.fulfill(json({ freshman: [{ id: 101, name: '資料結構' }] }))
@@ -332,21 +347,6 @@ trailer <</Root 1 0 R>>
     await page.route('**/api/courses/archives/search?*', (route) =>
       route.fulfill(json({ items: [], has_more: false }))
     )
-    // The storage is under the address of the site, as in production. Playwright cannot
-    // answer the request of a download in Chromium, so a server in front of the site does.
-    let storage: RequestListener
-    const server = createServer((req, res) => {
-      if (req.url.startsWith('/rustfs/')) return storage(req, res)
-      const { method, headers } = req
-      req.pipe(
-        request(new URL(req.url, baseURL), { method, headers }, (answer) => {
-          res.writeHead(answer.statusCode, answer.headers)
-          answer.pipe(res)
-        })
-      )
-    })
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     await page.route('**/api/courses/101/archives/201/download', (route) =>
       route.fulfill(json({ url: `${site}/rustfs/exam.pdf` }))
     )
