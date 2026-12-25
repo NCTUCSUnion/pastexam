@@ -207,8 +207,9 @@ const toast = useToast()
 const confirm = inject('confirm')
 
 let socket = null
-// Text of the last sent message, restored into the input if the server rejects it.
-let pendingContent = null
+// Sent messages that the server has not answered yet, as { content, after, ws }: `after`
+// is the last message shown when it was sent, `ws` the socket it went through
+let unanswered = []
 let reconnectTimer = null
 let connectSeq = 0
 
@@ -280,6 +281,18 @@ function scrollToBottom() {
   const el = messagesRef.value
   if (!el) return
   el.scrollTop = el.scrollHeight
+}
+
+// Hands back what was sent before the connection was lost and is not in the new history
+function restoreUndelivered(ws) {
+  const own = messages.value.filter((m) => m.user_id === currentUser.value?.id)
+  const missing = unanswered.filter(
+    (sent) => !own.some((m) => m.id > sent.after && m.content === sent.content.trim())
+  )
+  unanswered = missing.filter((sent) => sent.ws === ws)
+  const lost = missing.filter((sent) => sent.ws !== ws)
+  if (!lost.length) return
+  draft.value = [...lost.map((sent) => sent.content), draft.value].filter(Boolean).join('\n')
 }
 
 function closeSocket() {
@@ -388,6 +401,7 @@ async function connect({ renew = false } = {}) {
         messages.value = [...data.messages, ...early.filter((m) => !known.has(m.id))]
           .filter((m) => !deletedIds.has(m.id))
           .sort((a, b) => a.id - b.id)
+        restoreUndelivered(ws)
         historyReceived = true
         historyLoaded.value = true
         // Not when the socket opens: the server accepts it before it may refuse it
@@ -398,10 +412,8 @@ async function connect({ renew = false } = {}) {
         return
       }
       if (data.type === 'error') {
-        if (pendingContent !== null && !draft.value) {
-          draft.value = pendingContent
-        }
-        pendingContent = null
+        const rejected = unanswered.pop()
+        if (rejected && !draft.value) draft.value = rejected.content
         toast.add({
           severity: 'error',
           summary: '送出失敗',
@@ -420,7 +432,10 @@ async function connect({ renew = false } = {}) {
           user && preferredName && incoming.user_id === user.id
             ? { ...incoming, user_name: preferredName }
             : incoming
-        if (user && incoming.user_id === user.id) pendingContent = null
+        if (user && incoming.user_id === user.id) {
+          const index = unanswered.findIndex((sent) => sent.content.trim() === incoming.content)
+          if (index !== -1) unanswered.splice(index, 1)
+        }
 
         // Broadcasts from different backend workers can arrive out of order.
         messages.value = [...messages.value, normalized].sort((a, b) => a.id - b.id)
@@ -453,9 +468,6 @@ async function connect({ renew = false } = {}) {
     // The access token ran out: the next ticket comes with a new one, or the API
     // client logs the user out
     if (event?.code === 4401 && historyReceived) {
-      // Not sent in time; hand the text back
-      if (pendingContent !== null && !draft.value) draft.value = pendingContent
-      pendingContent = null
       socket = null
       connect({ renew: true })
       return
@@ -485,7 +497,7 @@ async function send() {
       archiveId: normalizeId(props.archiveId),
       length: rawContent.length,
     })
-    pendingContent = rawContent
+    unanswered.push({ content: rawContent, after: messages.value.at(-1)?.id ?? 0, ws: socket })
     draft.value = ''
   } catch {
     // ignore
@@ -536,7 +548,8 @@ function confirmDelete(msg) {
 
 watch(
   () => [props.courseId, props.archiveId, props.enabled],
-  () => {
+  ([, archiveId], [, previousArchiveId]) => {
+    if (archiveId !== previousArchiveId) unanswered = []
     connect()
   }
 )
