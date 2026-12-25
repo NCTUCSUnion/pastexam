@@ -155,6 +155,7 @@ async def test_upload_archive_creates_course_and_archive(
             assert archive.course_id == course.id
             assert archive.uploader_id == user_id
             assert body["course"]["id"] == course.id
+        queued_jobs.assert_any_await("process_archive_task")
         queued_jobs.assert_any_await("push_exam_task", archive_data["id"])
     finally:
         app.dependency_overrides.pop(get_current_user, None)
