@@ -236,6 +236,27 @@ describe('ArchiveDiscussionPanel', () => {
     expect(wrapper.text()).toContain('Nick')
   })
 
+  it('says why a message cannot be deleted when the exam was moved or deleted', async () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const wrapper = mountPanel()
+    await flushPromises()
+    await receive(lastSocket(), { type: 'history', messages: [message(1, 1)] })
+
+    for (const [reason, detail] of [
+      ['Archive not found', '這份考古題可能已被移動或刪除'],
+      ['Message not found', '無法刪除訊息，請稍後再試'],
+    ]) {
+      discussionService.deleteArchiveMessage.mockRejectedValueOnce({
+        response: { status: 404, data: { detail: reason } },
+      })
+      await wrapper.vm.deleteMessage(message(1, 1))
+      expect(discussionToastAddMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ summary: '刪除失敗', detail })
+      )
+    }
+    consoleSpy.mockRestore()
+  })
+
   it('retries when the ticket cannot be fetched', async () => {
     vi.useFakeTimers()
     discussionService.openArchiveDiscussionWebSocket.mockRejectedValueOnce(new Error('network'))

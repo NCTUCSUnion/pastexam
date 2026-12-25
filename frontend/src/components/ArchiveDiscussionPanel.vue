@@ -164,6 +164,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { discussionService, userService } from '../api'
 import { getCurrentUser } from '../utils/auth'
 import { notifyError } from '../utils/notifyError'
+import { ARCHIVE_GONE, isArchiveGone } from '../utils/archiveGone'
 import { formatRelativeTime } from '../utils/time'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { getBooleanPreference, setBooleanPreference } from '../utils/usePreferences'
@@ -516,7 +517,7 @@ async function deleteMessage(msg) {
     notifyError(toast, error, {
       log: 'Delete message error:',
       summary: '刪除失敗',
-      detail: '無法刪除訊息，請稍後再試',
+      detail: isArchiveGone(error) ? ARCHIVE_GONE : '無法刪除訊息，請稍後再試',
     })
   }
 }
