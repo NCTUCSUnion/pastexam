@@ -104,6 +104,29 @@ describe('OrientationDialog', () => {
     expect(turnPages).toHaveBeenCalledWith(5, { 3: 0, 4: 0, 8: 0 })
   })
 
+  it('changes pages only once the file is there', async () => {
+    let answer
+    getArchivePreviewUrl.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const { wrapper, find, press } = await open()
+    expect(find('下一頁').element.disabled).toBe(true)
+    await press('下一頁')
+    answer({ data: { url: '/file.pdf' } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('無法載入檔案')
+    expect(getPage).toHaveBeenLastCalledWith(3)
+    await press('下一頁')
+    expect(getPage).toHaveBeenLastCalledWith(4)
+  })
+
+  it('shows the other pages when one cannot be drawn', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    getPage.mockRejectedValueOnce(new Error('broken'))
+    const { wrapper, press } = await open()
+    expect(wrapper.text()).toContain('無法載入檔案')
+    await press('下一頁')
+    expect(wrapper.text()).not.toContain('無法載入檔案')
+  })
+
   it('stays open when saving fails, and says when the file cannot be shown', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     turnPages.mockRejectedValueOnce(new Error('offline'))

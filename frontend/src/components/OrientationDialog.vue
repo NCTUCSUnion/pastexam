@@ -30,7 +30,7 @@
         text
         rounded
         aria-label="上一頁"
-        :disabled="index === 0"
+        :disabled="!ready || index === 0"
         @click="show(index - 1)"
       />
       <span class="whitespace-nowrap">
@@ -46,7 +46,7 @@
         text
         rounded
         aria-label="下一頁"
-        :disabled="index === pages.length - 1"
+        :disabled="!ready || index === pages.length - 1"
         @click="show(index + 1)"
       />
     </div>
@@ -137,6 +137,8 @@ const index = ref(0)
 // Quarter turns clockwise by page number
 const turns = ref({})
 const seen = ref(new Set())
+// Whether the file can be asked for pages
+const ready = ref(false)
 const drawn = ref(false)
 const failed = ref(false)
 const saving = ref(false)
@@ -195,6 +197,7 @@ watch(
     index.value = 0
     turns.value = {}
     seen.value = new Set()
+    ready.value = false
     drawn.value = false
     failed.value = false
     const { course_id: courseId, archive_id: archiveId } = props.item
@@ -203,6 +206,7 @@ watch(
       const { data } = await archiveService.getArchivePreviewUrl(courseId, archiveId)
       if (request !== drawSeq) return
       loadingTask = openPdf(data.url)
+      ready.value = true
       await draw()
     } catch (error) {
       if (request !== drawSeq) return
@@ -216,6 +220,7 @@ watch(
 function show(next) {
   index.value = next
   drawn.value = false
+  failed.value = false
   draw()
 }
 
