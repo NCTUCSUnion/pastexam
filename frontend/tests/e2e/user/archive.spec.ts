@@ -1,3 +1,5 @@
+import { createServer, request, type RequestListener } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { userTest as test, expect } from '../support/userTest'
 import { JSON_HEADERS } from '../support/constants'
 import { clickWhenVisible } from '../support/ui'
@@ -274,5 +276,82 @@ trailer <</Root 1 0 R>>
     await expect(recentBlock).not.toHaveAttribute('aria-expanded', 'true')
     await clickWhenVisible(page.getByRole('treeitem', { name: '資料結構 2024 期末考 · 王教授' }))
     await expect(previewDialog).toContainText('期末考')
+  })
+
+  test('stays on the page when the storage does not hand out a file', async ({ page, baseURL }) => {
+    const json = (body: unknown) => ({
+      status: 200,
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    })
+    const exam = {
+      id: 201,
+      academic_year: 2024,
+      name: '期末考',
+      archive_type: 'final',
+      professor: '王教授',
+      has_answers: true,
+      download_count: 0,
+      is_mine: false,
+    }
+    await page.route('**/api/notifications/active', (route) => route.fulfill(json([])))
+    await page.route('**/api/courses', (route) =>
+      route.fulfill(json({ freshman: [{ id: 101, name: '資料結構' }] }))
+    )
+    await page.route('**/api/courses/101/archives', (route) => route.fulfill(json([exam])))
+    await page.route('**/api/courses/archives/search?*', (route) =>
+      route.fulfill(json({ items: [], has_more: false }))
+    )
+    // The storage is under the address of the site, as in production. Playwright cannot
+    // answer the request of a download in Chromium, so a server in front of the site does.
+    let storage: RequestListener
+    const server = createServer((req, res) => {
+      if (req.url.startsWith('/rustfs/')) return storage(req, res)
+      const { method, headers } = req
+      req.pipe(
+        request(new URL(req.url, baseURL), { method, headers }, (answer) => {
+          res.writeHead(answer.statusCode, answer.headers)
+          answer.pipe(res)
+        })
+      )
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    await page.route('**/api/courses/101/archives/201/download', (route) =>
+      route.fulfill(json({ url: `${site}/rustfs/exam.pdf` }))
+    )
+
+    await page.goto(`${site}/archive`)
+    await page.getByPlaceholder('搜尋課程或考古題').fill('資料')
+    await clickWhenVisible(page.getByRole('button', { name: '資料結構' }).first())
+    const row = page.getByRole('row', { name: /期末考/ })
+
+    let answered = false
+    storage = (_req, res) => {
+      res.writeHead(403, { 'content-type': 'application/xml' })
+      res.end('<Error><Code>AccessDenied</Code></Error>', () => (answered = true))
+    }
+    await clickWhenVisible(row.getByRole('button', { name: '下載' }))
+    await expect.poll(() => answered).toBe(true)
+    await page.waitForTimeout(500)
+    await expect(page).toHaveURL(/\/archive$/)
+    await expect(row).toBeVisible()
+
+    // A file that is there keeps the name the storage gives it
+    storage = (_req, res) => {
+      const name = encodeURIComponent('2024_資料結構.pdf')
+      res.writeHead(200, {
+        'content-type': 'application/pdf',
+        'content-disposition': `attachment; filename="archive.pdf"; filename*=UTF-8''${name}`,
+      })
+      res.end('%PDF-1.4')
+    }
+    const saved = page.waitForEvent('download', (download) =>
+      download.suggestedFilename().endsWith('.pdf')
+    )
+    await clickWhenVisible(row.getByRole('button', { name: '下載' }))
+    expect((await saved).suggestedFilename()).toBe('2024_資料結構.pdf')
+    await expect(page).toHaveURL(/\/archive$/)
+    server.close()
   })
 })

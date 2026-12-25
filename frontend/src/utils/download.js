@@ -29,6 +29,9 @@ export function saveBytes(bytes, fileName, type = 'application/pdf') {
 export function startDownload(url) {
   const link = document.createElement('a')
   link.href = url
+  // Also stays when the link fails, instead of showing the storage's error. Browsers only
+  // do this for files under the address of the site. The name still comes from the answer.
+  link.download = ''
   link.rel = 'noopener'
   clickLink(link)
 }
