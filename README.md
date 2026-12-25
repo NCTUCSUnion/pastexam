@@ -82,7 +82,7 @@ cp frontend/.env.example frontend/.env
 | :--- | :--- |
 | NYCU 登入 | `OAUTH_CLIENT_ID`、`OAUTH_CLIENT_SECRET` |
 | Google 登入 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` |
-| 上傳檔案掃毒 | `CLAMAV_HOST` |
+| 上傳檔案掃毒 | `CLAMAV_HOST`，啟動時需在 `up` 前加上 `--profile clamav` |
 | 推播通知 | `VAPID_PRIVATE_KEY` |
 
 ### 3. 啟動開發環境
