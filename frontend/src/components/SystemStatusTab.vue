@@ -15,8 +15,17 @@
     <div v-if="loading && !status" class="flex justify-content-center mt-4">
       <ProgressSpinner class="app-progress-spinner" :strokeWidth="8" aria-label="載入中" />
     </div>
+    <div
+      v-else-if="!status"
+      class="flex flex-column align-items-center gap-2 py-5 text-500"
+      role="alert"
+    >
+      <i class="pi pi-exclamation-circle text-4xl"></i>
+      <span class="text-sm mt-2">無法載入系統狀態，請稍後再試</span>
+      <Button label="重試" icon="pi pi-refresh" size="small" text @click="load" />
+    </div>
     <template v-else>
-      <DataTable :value="status?.items ?? []" scrollable>
+      <DataTable :value="status.items" scrollable>
         <Column header="項目">
           <template #body="{ data }">{{ ITEMS[data.item] ?? data.item }}</template>
         </Column>
@@ -46,7 +55,7 @@
       </DataTable>
 
       <div class="status-heading mt-5 mb-3">最近異常</div>
-      <DataTable :value="status?.incidents ?? []" scrollable>
+      <DataTable :value="status.incidents" scrollable>
         <template #empty>無</template>
         <Column header="開始時間">
           <template #body="{ data }">{{ formatFullMinute(data.started_at) }}</template>
