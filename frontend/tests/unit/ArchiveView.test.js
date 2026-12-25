@@ -763,6 +763,40 @@ describe('ArchiveView', () => {
       expect(sidebarVisible.value).toBe(true)
       wrapper.unmount()
     })
+
+    it('closes when the screen becomes narrow and is back when it is wide again', async () => {
+      const updates = []
+      const query = '(min-width: 768px)'
+      const { matchMedia } = window
+      window.matchMedia = vi.fn((asked) => ({
+        ...matchMedia(asked),
+        addEventListener: (_type, update) => asked === query && updates.push(update),
+      }))
+      const resize = async (width) => {
+        window.innerWidth = width
+        updates.forEach((update) => update())
+        await nextTick()
+      }
+      const sidebarVisible = ref(true)
+      const wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+      await resize(744)
+      expect(sidebarVisible.value).toBe(false)
+      await resize(1133)
+      expect(sidebarVisible.value).toBe(true)
+
+      // Closed by the user, it stays closed
+      sidebarVisible.value = false
+      await resize(744)
+      await resize(1133)
+      expect(sidebarVisible.value).toBe(false)
+
+      // The next visit starts as if nothing had been closed
+      sidebarVisible.value = true
+      await resize(744)
+      wrapper.unmount()
+      expect(sidebarVisible.value).toBe(true)
+    })
   })
 
   describe('batch download and shared links', () => {

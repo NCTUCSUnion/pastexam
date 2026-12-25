@@ -139,6 +139,28 @@ test.describe('User › Exam preview', () => {
     await expect(page).toHaveURL(/\/terms$/)
   })
 
+  test('is not covered by the course menu when the screen becomes narrow', async ({ page }) => {
+    await page.setViewportSize({ width: 1133, height: 744 })
+    const dialog = await openPreview(page, longPdf(2))
+    const sidebar = page.locator('.sidebar')
+    const drawer = page.locator('.p-drawer')
+
+    await page.setViewportSize({ width: 744, height: 1133 })
+    await expect(sidebar).toBeHidden()
+    await page.waitForTimeout(400)
+    await expect(drawer).toHaveCount(0)
+    await clickWhenVisible(dialog.getByRole('button', { name: 'Close' }))
+    await expect(dialog).toBeHidden()
+
+    // It can still be opened, and comes back beside the page on a wide screen
+    await clickWhenVisible(page.getByRole('button', { name: '切換課程列表' }))
+    await expect(drawer).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await page.setViewportSize({ width: 1133, height: 744 })
+    await expect(sidebar).toHaveCSS('width', '300px')
+  })
+
   test('stays at the same page when its width changes', async ({ page }) => {
     const dialog = await openPreview(page, longPdf(12))
     // Every page is drawn: all have the same height
