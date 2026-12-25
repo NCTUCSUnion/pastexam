@@ -187,6 +187,86 @@ describe('ArchiveDiscussionPanel', () => {
     expect(textarea.element.value).toBe('my long answer')
   })
 
+  describe('when the connection is lost right after sending', () => {
+    // Sends `texts`, loses the connection and connects again
+    const sendAndReconnect = async (texts, { code = 1006, history = [], typed = '' } = {}) => {
+      vi.useFakeTimers()
+      const wrapper = mountPanel()
+      await flushPromises()
+      const first = lastSocket()
+      first.onopen()
+      await receive(first, { type: 'history', messages: [message(1, 1, 'thanks')] })
+      const textarea = wrapper.find('textarea')
+      const button = wrapper.findAll('button').find((b) => b.text().includes('送出'))
+      for (const text of texts) {
+        await textarea.setValue(text)
+        await button.trigger('click')
+      }
+      expect(first.send).toHaveBeenCalledTimes(texts.length)
+      await textarea.setValue(typed)
+      first.onclose({ code })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(sockets.length).toBe(2)
+      const second = lastSocket()
+      second.onopen()
+      await receive(second, {
+        type: 'history',
+        messages: [message(1, 1, 'thanks'), ...history],
+      })
+      return { textarea, button, second }
+    }
+
+    it.each([1006, 4401])('hands back what did not arrive (code %i)', async (code) => {
+      // The same words were sent before, which is not this message
+      const { textarea } = await sendAndReconnect(['thanks'], { code })
+      expect(textarea.element.value).toBe('thanks')
+    })
+
+    it('hands back nothing that did arrive', async () => {
+      const { textarea } = await sendAndReconnect([' first ', 'second'], {
+        history: [message(2, 1, 'first'), message(3, 2, 'second')],
+      })
+      // The other one with these words is from another user
+      expect(textarea.element.value).toBe('second')
+    })
+
+    it('keeps what was typed since', async () => {
+      const { textarea } = await sendAndReconnect(['lost'], { typed: 'next' })
+      expect(textarea.element.value).toBe('lost\nnext')
+    })
+
+    it('hands it back once, and not while it is on its way again', async () => {
+      const { textarea, button, second } = await sendAndReconnect(['lost'])
+      await button.trigger('click')
+      expect(second.send).toHaveBeenCalledTimes(1)
+      await receive(second, { type: 'history', messages: [] })
+      expect(textarea.element.value).toBe('')
+      await receive(second, { type: 'message', message: message(2, 1, 'lost') })
+
+      second.onclose({ code: 1006 })
+      await vi.advanceTimersByTimeAsync(500)
+      await receive(lastSocket(), { type: 'history', messages: [] })
+      expect(textarea.element.value).toBe('')
+    })
+  })
+
+  it('does not hand a lost message to another exam', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+    lastSocket().onopen()
+    await receive(lastSocket(), { type: 'history', messages: [] })
+    await wrapper.find('textarea').setValue('about this exam')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('送出'))
+      .trigger('click')
+
+    await wrapper.setProps({ archiveId: 3 })
+    await flushPromises()
+    await receive(lastSocket(), { type: 'history', messages: [] })
+    expect(wrapper.find('textarea').element.value).toBe('')
+  })
+
   it('ignores duplicate messages and keeps them ordered by id', async () => {
     const wrapper = mountPanel()
     await flushPromises()
