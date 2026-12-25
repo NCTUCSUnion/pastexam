@@ -84,7 +84,7 @@ describe('HomeView', () => {
 
     const statCards = wrapper.findAll('.stat-card')
     expect(statCards.length).toBe(6)
-    expect(statCards[0].text()).toContain('總用戶數')
+    expect(statCards[0].text()).toContain('使用者總數')
     expect(statCards[0].text()).toContain(String(statisticsPayload.totalUsers))
   })
 

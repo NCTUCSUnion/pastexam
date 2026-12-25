@@ -143,7 +143,7 @@ const statsLoaded = ref(false)
 const statistics = [
   {
     key: 'totalUsers',
-    label: '總用戶數',
+    label: '使用者總數',
     icon: 'pi pi-users',
     color: '#4FC3F7',
   },
@@ -155,7 +155,7 @@ const statistics = [
   },
   {
     key: 'onlineUsers',
-    label: '在線用戶',
+    label: '線上人數',
     icon: 'pi pi-circle-fill',
     color: '#FFA726',
   },

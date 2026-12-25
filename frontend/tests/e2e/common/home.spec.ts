@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { clickWhenVisible } from '../support/ui'
 
-const STAT_LABELS = ['總用戶數', '總下載次數', '在線用戶', '考古題總數', '課程總數', '今日活躍']
+const STAT_LABELS = ['使用者總數', '總下載次數', '線上人數', '考古題總數', '課程總數', '今日活躍']
 
 test.describe('Home page', () => {
   test('login button opens the login dialog with NYCU OAuth', async ({ page }) => {
@@ -18,7 +18,7 @@ test.describe('Home page', () => {
 
     await page.goto('/')
 
-    const loginButton = page.getByRole('button', { name: 'Login' })
+    const loginButton = page.getByRole('button', { name: '登入' })
     await expect(loginButton).toBeVisible({ timeout: 15000 })
     await clickWhenVisible(loginButton)
 
@@ -47,7 +47,7 @@ test.describe('Home page', () => {
 
     await page.goto('/')
 
-    const loginButton = page.getByRole('button', { name: 'Login' })
+    const loginButton = page.getByRole('button', { name: '登入' })
     await expect(loginButton).toBeVisible({ timeout: 15000 })
     await clickWhenVisible(loginButton)
 
@@ -81,8 +81,8 @@ test.describe('Home page', () => {
 
     const navbar = page.locator('.navbar')
     await expect(navbar).toBeVisible()
-    await expect(page.locator('img[alt="favicon"]').first()).toBeVisible()
-    const loginButton = page.getByRole('button', { name: 'Login' })
+    await expect(navbar.locator('img')).toBeVisible()
+    const loginButton = page.getByRole('button', { name: '登入' })
     await expect(loginButton).toBeVisible({ timeout: 15000 })
 
     const themeToggle = navbar.locator('button:has(.pi.pi-sun), button:has(.pi.pi-moon)').first()

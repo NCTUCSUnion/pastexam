@@ -17,7 +17,7 @@ const ADMIN_PASSWORD = env.PLAYWRIGHT_ADMIN_PASSWORD ?? 'admin'
 setup('authenticate as admin', async ({ page }) => {
   await page.goto('/')
 
-  const loginButton = page.getByRole('button', { name: 'Login' })
+  const loginButton = page.getByRole('button', { name: '登入' })
   await expect(loginButton).toBeVisible({ timeout: 15000 })
   await clickWhenVisible(loginButton)
 
@@ -32,7 +32,7 @@ setup('authenticate as admin', async ({ page }) => {
   await usernameInput.fill(ADMIN_USERNAME)
   await passwordInput.fill(ADMIN_PASSWORD)
 
-  const submitButton = page.getByRole('button', { name: '登入' })
+  const submitButton = loginDialog.getByRole('button', { name: '登入' })
   await clickWhenVisible(submitButton)
 
   await page.waitForURL('**/archive', { timeout: 15000 })
