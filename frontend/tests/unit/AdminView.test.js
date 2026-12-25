@@ -617,6 +617,14 @@ describe('AdminView', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.vm.filteredCourses).toEqual([sampleCourses[0]])
 
+    // Typed with a Chinese input method, whose brackets, digits and letters are full-width
+    const calculus = { id: 3, name: '微積分(一)A2', category: 'freshman' }
+    wrapper.vm.courses = [...sampleCourses, calculus]
+    wrapper.vm.searchQuery = '微積分（一）ａ２'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.filteredCourses).toEqual([calculus])
+    wrapper.vm.courses = sampleCourses
+
     wrapper.vm.searchQuery = ''
     await wrapper.vm.$nextTick()
     wrapper.vm.filterCategory = 'freshman'

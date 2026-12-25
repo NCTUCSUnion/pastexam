@@ -1,3 +1,4 @@
+import unicodedata
 from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
@@ -20,6 +21,7 @@ from app.models.models import (
 )
 from app.utils.activity import TAIPEI
 from app.utils.auth import require_admin
+from app.utils.names import contains_text
 from app.utils.operation_log import taipei_day_start
 
 router = APIRouter()
@@ -93,12 +95,12 @@ async def list_operation_logs(
         filters.append(
             OperationLog.created_at < taipei_day_start(end) + timedelta(days=1)
         )
-    if target and target.strip():
-        filters.append(
-            OperationLog.target_name.icontains(target.strip(), autoescape=True)
-        )
-    if user and user.strip():
-        filters.append(OperationLog.user_name.icontains(user.strip(), autoescape=True))
+    for column, typed in (
+        (OperationLog.target_name, target),
+        (OperationLog.user_name, user),
+    ):
+        if text := unicodedata.normalize("NFKC", typed or "").strip():
+            filters.append(contains_text(column, text))
     if target_type is not None and target_id is not None:
         filters += [
             OperationLog.target_type == target_type.value,

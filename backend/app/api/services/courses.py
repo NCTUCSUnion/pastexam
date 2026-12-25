@@ -17,7 +17,7 @@ from fastapi import (
     status,
 )
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import String, cast, func, literal_column, or_, update
+from sqlalchemy import String, cast, or_, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -69,7 +69,7 @@ from app.utils.auth_ws import (
     seconds_to_next_ws_check,
 )
 from app.utils.discussion_hub import discussion_hub
-from app.utils.names import find_course, require_name
+from app.utils.names import contains_text, find_course, require_name
 from app.utils.operation_log import (
     archive_target,
     course_target,
@@ -141,12 +141,7 @@ def _matches_word(word: str):
     # Full-width letters and digits count as the normal ones, as in the course search
     texts = (Course.name, Archive.professor, Archive.name)
     return or_(
-        *(
-            func.normalize(text, literal_column("NFKC")).icontains(
-                word, autoescape=True
-            )
-            for text in texts
-        ),
+        *(contains_text(text, word) for text in texts),
         cast(Archive.academic_year, String).startswith(word, autoescape=True),
         Archive.archive_type.in_(
             [name for name, label in ARCHIVE_TYPE_LABELS.items() if word in label]
