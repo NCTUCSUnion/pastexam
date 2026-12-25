@@ -1,7 +1,8 @@
 import unicodedata
 
 from fastapi import HTTPException, status
-from sqlmodel import select
+from sqlalchemy import literal_column
+from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models.models import Course, CourseCategory
@@ -23,6 +24,14 @@ def require_name(value: str, field: str) -> str:
             status_code=status.HTTP_400_BAD_REQUEST, detail=f"{field} cannot be empty"
         )
     return normalized
+
+
+def contains_text(column, text: str):
+    """Whether the column contains the text, which has to be in NFKC form. Full-width
+    letters, digits and brackets in the column count as the normal ones."""
+    return func.normalize(column, literal_column("NFKC")).icontains(
+        text, autoescape=True
+    )
 
 
 async def find_course(

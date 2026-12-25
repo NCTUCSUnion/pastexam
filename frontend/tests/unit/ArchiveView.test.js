@@ -763,6 +763,40 @@ describe('ArchiveView', () => {
       expect(sidebarVisible.value).toBe(true)
       wrapper.unmount()
     })
+
+    it('closes when the screen becomes narrow and is back when it is wide again', async () => {
+      const updates = []
+      const query = '(min-width: 768px)'
+      const { matchMedia } = window
+      window.matchMedia = vi.fn((asked) => ({
+        ...matchMedia(asked),
+        addEventListener: (_type, update) => asked === query && updates.push(update),
+      }))
+      const resize = async (width) => {
+        window.innerWidth = width
+        updates.forEach((update) => update())
+        await nextTick()
+      }
+      const sidebarVisible = ref(true)
+      const wrapper = mountWithSidebar(sidebarVisible)
+      await flushPromises()
+      await resize(744)
+      expect(sidebarVisible.value).toBe(false)
+      await resize(1133)
+      expect(sidebarVisible.value).toBe(true)
+
+      // Closed by the user, it stays closed
+      sidebarVisible.value = false
+      await resize(744)
+      await resize(1133)
+      expect(sidebarVisible.value).toBe(false)
+
+      // The next visit starts as if nothing had been closed
+      sidebarVisible.value = true
+      await resize(744)
+      wrapper.unmount()
+      expect(sidebarVisible.value).toBe(true)
+    })
   })
 
   describe('batch download and shared links', () => {
@@ -1499,6 +1533,39 @@ describe('ArchiveView', () => {
       expect.objectContaining({ detail: '無法取得下載連結' })
     )
 
+    wrapper.unmount()
+  })
+
+  it('says so when the open exam was moved or deleted before it is downloaded', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const { vm } = wrapper
+    vm.selectedCourse = 'c1'
+    vm.selectedSubject = 'Calculus I'
+    const failed = { summary: '下載失敗', detail: '這份考古題可能已被移動或刪除' }
+
+    const attachments = [{ id: 1, name: 'data.zip', size: 1 }]
+    getArchiveDownloadLinksMock.mockResolvedValueOnce({ data: [] })
+    vm.selectedArchive = { ...baseArchives[0], attachments }
+    await vm.handlePreviewDownload(() => {}, vi.fn())
+    expect(toastAddMock).toHaveBeenLastCalledWith(expect.objectContaining(failed))
+
+    toastAddMock.mockClear()
+    getArchiveDownloadUrlMock.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Archive not found' } },
+    })
+    vm.selectedArchive = { ...baseArchives[0] }
+    await vm.handlePreviewDownload(() => {})
+    expect(toastAddMock).toHaveBeenLastCalledWith(expect.objectContaining(failed))
     wrapper.unmount()
   })
 

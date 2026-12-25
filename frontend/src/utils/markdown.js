@@ -6,10 +6,10 @@ marked.use({
   breaks: true,
   gfm: true,
   renderer: {
-    link({ href, title, text }) {
+    link({ href, title, tokens }) {
       const safeHref = href ?? ''
       const titleAttr = title ? ` title="${title}"` : ''
-      return `<a href="${safeHref}"${titleAttr} target="_blank" rel="noopener noreferrer">${text}</a>`
+      return `<a href="${safeHref}"${titleAttr} target="_blank" rel="noopener noreferrer">${this.parser.parseInline(tokens)}</a>`
     },
   },
 })

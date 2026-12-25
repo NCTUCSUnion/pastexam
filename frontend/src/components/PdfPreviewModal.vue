@@ -127,6 +127,7 @@
                   :page="page"
                   :fitParent="true"
                   @loaded="handlePdfLoaded(page, $event)"
+                  @vue:before-unmount="freeCanvas"
                 />
               </div>
             </div>
@@ -621,6 +622,15 @@ function handlePdfLoaded(page, { width, height }) {
   pdfShown.value = true
   pdfLoading.value = false
   pdfError.value = false
+}
+
+// Firefox keeps the picture of a canvas long after the page dropped it, which adds up to
+// gigabytes for long exams. Without a size there is none.
+function freeCanvas({ el }) {
+  el.querySelectorAll('canvas').forEach((canvas) => {
+    canvas.width = 0
+    canvas.height = 0
+  })
 }
 
 const toast = useToast()

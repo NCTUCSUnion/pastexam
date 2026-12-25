@@ -1,5 +1,5 @@
 <template>
-  <LegalPage title="隱私權政策" revisedOn="2026 年 12 月 24 日">
+  <LegalPage title="隱私權政策" revisedOn="2026 年 12 月 25 日">
     <p>
       歡迎使用由交大資工系學會維運之「交大資工考古題系統」（以下簡稱本網站）。為保障您的權益，請詳閱下列隱私權政策。
     </p>
@@ -55,10 +55,16 @@
     <h2>八、政策之修訂</h2>
     <p>本網站得視需要修訂本政策，修訂後之內容將公告於本網站。</p>
     <h2>九、聯絡方式</h2>
-    <p>若您對本政策有任何疑問，或欲行使前述權利，請透過本網站「問題回報」與我們聯絡。</p>
+    <p>
+      若您對本政策有任何疑問，或欲行使前述權利，請來信系學會信箱
+      <a :href="`mailto:${CONTACT_EMAIL}`">{{
+        CONTACT_EMAIL
+      }}</a>，或透過本網站「問題回報」與我們聯絡。
+    </p>
   </LegalPage>
 </template>
 
 <script setup>
 import LegalPage from '../components/LegalPage.vue'
+import { CONTACT_EMAIL } from '../constants/contact'
 </script>

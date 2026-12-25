@@ -139,6 +139,28 @@ test.describe('User › Exam preview', () => {
     await expect(page).toHaveURL(/\/terms$/)
   })
 
+  test('is not covered by the course menu when the screen becomes narrow', async ({ page }) => {
+    await page.setViewportSize({ width: 1133, height: 744 })
+    const dialog = await openPreview(page, longPdf(2))
+    const sidebar = page.locator('.sidebar')
+    const drawer = page.locator('.p-drawer')
+
+    await page.setViewportSize({ width: 744, height: 1133 })
+    await expect(sidebar).toBeHidden()
+    await page.waitForTimeout(400)
+    await expect(drawer).toHaveCount(0)
+    await clickWhenVisible(dialog.getByRole('button', { name: 'Close' }))
+    await expect(dialog).toBeHidden()
+
+    // It can still be opened, and comes back beside the page on a wide screen
+    await clickWhenVisible(page.getByRole('button', { name: '切換課程列表' }))
+    await expect(drawer).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await page.setViewportSize({ width: 1133, height: 744 })
+    await expect(sidebar).toHaveCSS('width', '300px')
+  })
+
   test('stays at the same page when its width changes', async ({ page }) => {
     const dialog = await openPreview(page, longPdf(12))
     // Every page is drawn: all have the same height
@@ -173,5 +195,42 @@ test.describe('User › Exam preview', () => {
     await page.setViewportSize({ width: 500, height: 900 })
     await page.waitForTimeout(600)
     expect(await pageAtTop()).toBe(7)
+  })
+
+  // Firefox keeps what is drawn on a canvas for a while after the page dropped it
+  test('frees the pages it no longer shows', async ({ page }) => {
+    const dialog = await openPreview(page, longPdf(5))
+    const drawn = () =>
+      dialog
+        .locator('.pdf-page canvas')
+        .evaluateAll((all: HTMLCanvasElement[]) => all.filter((canvas) => canvas.width).length)
+    // Keeps the canvases of now, and tells how many of the kept ones still hold a picture
+    const keep = () =>
+      page.evaluate(() => {
+        const all = document.querySelectorAll<HTMLCanvasElement>('.pdf-page canvas')
+        Object.assign(window, { kept: [...all] })
+      })
+    const held = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { kept: HTMLCanvasElement[] }).kept.filter(
+            ({ width, height }) => width || height
+          ).length
+      )
+    await page.waitForTimeout(600)
+    await expect.poll(drawn).toBe(5)
+
+    // Drawn again for another width
+    await keep()
+    await clickWhenVisible(dialog.getByRole('button', { name: '關閉討論區' }))
+    await expect.poll(held).toBe(0)
+    await page.waitForTimeout(600)
+    await expect.poll(drawn).toBe(5)
+
+    await keep()
+    expect(await held()).toBe(5)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    expect(await held()).toBe(0)
   })
 })

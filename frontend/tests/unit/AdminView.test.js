@@ -602,6 +602,41 @@ describe('AdminView', () => {
     wrapper.unmount()
   })
 
+  it('says why saving failed when a name or email is taken', async () => {
+    const wrapper = createWrapper()
+    const { vm } = wrapper
+    await flushPromises()
+    const refuse = (detail) => ({ response: { status: 400, data: { detail } } })
+    const lastToast = () => toastAddMock.mock.lastCall[0]
+
+    vm.openCreateDialog()
+    vm.courseForm = { name: 'Calculus', category: 'freshman' }
+    createCourseMock.mockRejectedValueOnce(
+      refuse('Course with this name and category already exists')
+    )
+    await vm.saveCourse()
+    expect(lastToast()).toMatchObject({ severity: 'error', detail: '這個分類已有同名課程' })
+    // The form stays open, to change the name
+    expect(vm.showCourseDialog).toBe(true)
+
+    vm.openCreateUserDialog()
+    vm.userForm = { name: 'Bob', email: 'bob@example.com', password: 'secret', is_admin: false }
+    createUserMock.mockRejectedValueOnce(refuse('User with this name already exists'))
+    await vm.saveUser()
+    expect(lastToast()).toMatchObject({ severity: 'error', detail: '這個名稱已被使用' })
+    expect(vm.showUserDialog).toBe(true)
+
+    vm.openEditUserDialog(sampleUsers[0])
+    updateUserMock.mockRejectedValueOnce(refuse('User with this email already exists'))
+    await vm.saveUser()
+    expect(lastToast()).toMatchObject({ severity: 'error', detail: '這個電子郵件已被使用' })
+
+    updateUserMock.mockRejectedValueOnce(refuse('Something else'))
+    await vm.saveUser()
+    expect(lastToast()).toMatchObject({ detail: '使用者更新失敗' })
+    wrapper.unmount()
+  })
+
   it('covers filtering utilities and helper branches', async () => {
     const wrapper = createWrapper()
 
@@ -616,6 +651,14 @@ describe('AdminView', () => {
     wrapper.vm.searchQuery = 'alg'
     await wrapper.vm.$nextTick()
     expect(wrapper.vm.filteredCourses).toEqual([sampleCourses[0]])
+
+    // Typed with a Chinese input method, whose brackets, digits and letters are full-width
+    const calculus = { id: 3, name: '微積分(一)A2', category: 'freshman' }
+    wrapper.vm.courses = [...sampleCourses, calculus]
+    wrapper.vm.searchQuery = '微積分（一）ａ２'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.filteredCourses).toEqual([calculus])
+    wrapper.vm.courses = sampleCourses
 
     wrapper.vm.searchQuery = ''
     await wrapper.vm.$nextTick()
@@ -691,6 +734,36 @@ describe('AdminView', () => {
     expect(wrapper.vm.showUserDialog).toBe(false)
     expect(wrapper.vm.showNotificationDialog).toBe(false)
 
+    wrapper.unmount()
+  })
+
+  it('does not offer admins to change their own admin rights', async () => {
+    const wrapper = createWrapper({
+      global: { stubs: { Dialog: { template: '<div><slot /></div>' } } },
+    })
+    const { vm } = wrapper
+    await flushPromises()
+    const isDisabled = () =>
+      wrapper.findComponent('[inputid="user-form-is-admin"]').attributes('disabled') === 'true'
+
+    // 99 is who is logged in
+    vm.openEditUserDialog({ ...sampleUsers[0], id: 99 })
+    await flushPromises()
+    expect(isDisabled()).toBe(true)
+    // The other fields can still be saved
+    vm.userForm.name = 'Alice Updated'
+    await vm.saveUser()
+    expect(updateUserMock).toHaveBeenLastCalledWith(
+      99,
+      expect.objectContaining({ name: 'Alice Updated', is_admin: true })
+    )
+
+    vm.openEditUserDialog(sampleUsers[0])
+    await flushPromises()
+    expect(isDisabled()).toBe(false)
+    vm.openCreateUserDialog()
+    await flushPromises()
+    expect(isDisabled()).toBe(false)
     wrapper.unmount()
   })
 

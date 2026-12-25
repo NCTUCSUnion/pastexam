@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import PrimeVue from 'primevue/config'
 import ReviewItems from '@/components/ReviewItems.vue'
 
 const getReviewItems = vi.hoisted(() => vi.fn())
@@ -53,6 +54,20 @@ describe('ReviewItems', () => {
       page_size: 10,
     })
     expect(wrapper.emitted('pending-count')).toEqual([[1]])
+  })
+
+  it('says that loading failed instead of that nothing waits', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    getReviewItems.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mount(ReviewItems, { global: { plugins: [PrimeVue] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('無法載入待處理事項')
+    expect(wrapper.text()).not.toContain('目前沒有待處理事項')
+
+    getReviewItems.mockResolvedValueOnce({ data: { items: [], total: 0 } })
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('目前沒有待處理事項')
   })
 
   it('starts at the first page when a filter changes', async () => {
@@ -143,6 +158,8 @@ describe('ReviewItems', () => {
       professors: [{ name: '王小明', code: '王小明' }],
     })
     expect(wrapper.vm.editVisible).toBe(true)
+    // Escape would take the typed result with it, behind the edit dialog
+    expect(wrapper.findComponent({ name: 'Dialog' }).props('closeOnEscape')).toBe(false)
 
     // Another item was opened before the exam arrived
     wrapper.vm.editVisible = false

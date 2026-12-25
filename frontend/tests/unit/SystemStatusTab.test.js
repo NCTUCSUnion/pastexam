@@ -105,6 +105,17 @@ describe('SystemStatusTab', () => {
     ])
   })
 
+  it('says that loading failed instead of showing no trouble', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    getSystemStatus.mockRejectedValueOnce(new Error('offline'))
+    await mountTab()
+    expect(wrapper.text()).toContain('無法載入系統狀態')
+    expect(wrapper.text()).not.toContain('最近異常')
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('最近異常')
+  })
+
   it('checks again on request', async () => {
     await mountTab()
     checkSystem.mockResolvedValue({ data: { items: [], incidents: [] } })

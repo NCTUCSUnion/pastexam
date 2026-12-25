@@ -514,7 +514,16 @@ defineOptions({
   name: 'ArchiveView',
 })
 
-import { ref, computed, onMounted, watch, inject, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import {
+  ref,
+  computed,
+  onMounted,
+  watch,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  defineAsyncComponent,
+} from 'vue'
 import { courseService, archiveService } from '../api'
 import { professorsOf } from '../utils/professors'
 import { useMountOnce } from '../utils/useMountOnce'
@@ -522,6 +531,7 @@ import { useMyArchives } from '../utils/useMyArchives'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
+import { ARCHIVE_GONE, isArchiveGone } from '../utils/archiveGone'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { setIssueContextProvider } from '../utils/issueContext'
 import { archiveFileName, saveBytes, startDownload } from '../utils/download'
@@ -545,6 +555,20 @@ const sidebarVisible = inject('sidebarVisible')
 const { isMobile } = useBreakpoint()
 // The table does not fit next to the course menu on narrow screens such as tablets
 const { isMobile: showCards } = useBreakpoint(CARDS_MEDIA_QUERY)
+
+// On a screen that becomes narrow the menu would slide over the page, e.g. an open exam.
+// It is back once the screen is wide again or the user returns to this page.
+let closedAsNarrow = false
+function reopenSidebar() {
+  if (closedAsNarrow) sidebarVisible.value = true
+  closedAsNarrow = false
+}
+watch(isMobile, (narrow) => {
+  if (!narrow) return reopenSidebar()
+  closedAsNarrow = sidebarVisible.value
+  sidebarVisible.value = false
+})
+onBeforeUnmount(reopenSidebar)
 
 onBeforeUnmount(() => {
   if (searchDebounceTimer) {
@@ -1265,7 +1289,10 @@ async function downloadArchiveFile(
 // Exam and attachments belong together, so they come as one ZIP
 async function downloadWithAttachments(archive, source, { courseId, courseName, fileName }) {
   const { data } = await archiveService.getArchiveDownloadLinks(courseId, [archive.id])
-  if (!data.length) throw new Error('The archive is gone')
+  if (!data.length) {
+    showDownloadError(new Error('The archive is gone'), ARCHIVE_GONE)
+    return
+  }
   if (selectedCourse.value === courseId) incrementDownloadCount(archive.id)
 
   const files = filesOf(data[0], fileName)
@@ -1310,11 +1337,14 @@ async function saveArchiveFromPreview(archive, getPdfBytes) {
   return true
 }
 
-function showDownloadError(error) {
+function showDownloadError(
+  error,
+  detail = isArchiveGone(error) ? ARCHIVE_GONE : '無法取得下載連結'
+) {
   notifyError(toast, error, {
     log: 'Download error:',
     summary: '下載失敗',
-    detail: '無法取得下載連結',
+    detail,
   })
 }
 
@@ -1662,7 +1692,11 @@ async function openSharedArchive({ courseId, archiveId }, archivesRequest) {
     previewListedArchive(courseId, archiveId)
     return
   }
-  if (isMobile.value) sidebarVisible.value = true
+  if (isMobile.value) {
+    sidebarVisible.value = true
+    // What opens later is on top, and the message must not be under the menu
+    await nextTick()
+  }
   notifyArchiveMissing()
 }
 
@@ -1682,7 +1716,7 @@ function notifyArchiveMissing() {
   toast.add({
     severity: 'warn',
     summary: '找不到考古題',
-    detail: '這份考古題可能已被移動或刪除',
+    detail: ARCHIVE_GONE,
     life: 5000,
   })
 }

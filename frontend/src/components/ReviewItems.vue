@@ -34,7 +34,18 @@
       scrollHeight="65vh"
       @page="onPage"
     >
-      <template #empty>{{ state === 'pending' ? '目前沒有待處理事項' : '沒有資料' }}</template>
+      <template #empty>
+        <div
+          v-if="failed"
+          class="flex flex-column align-items-center gap-2 py-5 text-500"
+          role="alert"
+        >
+          <i class="pi pi-exclamation-circle text-4xl"></i>
+          <span class="text-sm mt-2">無法載入待處理事項，請稍後再試</span>
+          <Button label="重試" icon="pi pi-refresh" size="small" text @click="load" />
+        </div>
+        <template v-else>{{ state === 'pending' ? '目前沒有待處理事項' : '沒有資料' }}</template>
+      </template>
       <Column header="類型" style="width: 12%">
         <template #body="{ data }">
           <Tag :severity="getReviewItemType(data.type).severity" class="text-sm">
@@ -143,6 +154,7 @@
       :header="dialogTitle"
       :style="{ width: '36rem', maxWidth: '90vw' }"
       :autoFocus="false"
+      :closeOnEscape="!editVisible"
     >
       <template v-if="opened">
         <dl class="item-details">
@@ -257,6 +269,7 @@ const toast = useToast()
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
+const failed = ref(false)
 const type = ref(null)
 const state = ref('pending')
 const first = ref(0)
@@ -299,11 +312,15 @@ async function load() {
       await load()
       return
     }
+    failed.value = false
     items.value = data.items
     total.value = data.total
     if (state.value === 'pending' && !type.value) emit('pending-count', data.total)
   } catch (error) {
     if (request !== requestSeq) return
+    failed.value = true
+    // Not those of another filter or page
+    items.value = []
     notifyError(toast, error, {
       log: '載入待處理事項失敗:',
       summary: '錯誤',

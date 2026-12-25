@@ -64,7 +64,13 @@
                 removableSort
               >
                 <Column field="name" header="課程名稱" sortable style="width: 35%"></Column>
-                <Column field="category" header="分類" sortable style="width: 25%">
+                <Column
+                  field="category"
+                  :sortField="categoryOrder"
+                  header="分類"
+                  sortable
+                  style="width: 25%"
+                >
                   <template #body="{ data }">
                     <Tag :severity="getCategorySeverity(data.category)" class="text-sm">
                       {{ getCategoryName(data.category) }}
@@ -481,7 +487,12 @@
           </div>
 
           <div class="flex align-items-center gap-2">
-            <Checkbox v-model="userForm.is_admin" :binary="true" inputId="user-form-is-admin" />
+            <Checkbox
+              v-model="userForm.is_admin"
+              :binary="true"
+              inputId="user-form-is-admin"
+              :disabled="!!editingUser && editingUser.id === currentUserId"
+            />
             <label for="user-form-is-admin">管理員權限</label>
           </div>
         </div>
@@ -514,6 +525,7 @@
             <InputText
               v-model="notificationForm.title"
               placeholder="輸入公告標題"
+              maxlength="150"
               class="w-full"
               :invalid="!!notificationFormErrors.title"
             />
@@ -675,8 +687,12 @@ const coursesLoading = ref(false)
 const searchQuery = ref('')
 const filterCategory = ref(null)
 
+// As in the course menu, not by the English key
+const categoryOrder = ({ category }) =>
+  CATEGORY_OPTIONS.findIndex(({ value }) => value === category)
+
 const courseSortMeta = ref([
-  { field: 'category', order: 1 },
+  { field: categoryOrder, order: 1 },
   { field: 'name', order: 1 },
 ])
 
@@ -863,12 +879,14 @@ const toDate = (value) => {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+const normalizeSearch = (text) => text.normalize('NFKC').toLowerCase()
+
 const filteredCourses = computed(() => {
   let filtered = courses.value
 
   if (searchQuery.value) {
-    const query = searchQuery.value.toLowerCase()
-    filtered = filtered.filter((course) => course.name.toLowerCase().includes(query))
+    const query = normalizeSearch(searchQuery.value)
+    filtered = filtered.filter((course) => normalizeSearch(course.name).includes(query))
   }
 
   if (filterCategory.value) {
@@ -1072,6 +1090,14 @@ const validateCourseForm = () => {
   return Object.keys(errors).length === 0
 }
 
+// What the server answers when something with the same name or email exists
+const REFUSALS = {
+  'Course with this name and category already exists': '這個分類已有同名課程',
+  'User with this name already exists': '這個名稱已被使用',
+  'User with this email already exists': '這個電子郵件已被使用',
+}
+const refusal = (error) => REFUSALS[error?.response?.data?.detail]
+
 const saveCourse = async () => {
   if (!validateCourseForm()) return
 
@@ -1111,7 +1137,7 @@ const saveCourse = async () => {
     notifyError(toast, error, {
       log: '儲存課程失敗:',
       summary: '錯誤',
-      detail: editingCourse.value ? '課程更新失敗' : '課程新增失敗',
+      detail: refusal(error) ?? (editingCourse.value ? '課程更新失敗' : '課程新增失敗'),
     })
   } finally {
     saveLoading.value = false
@@ -1254,7 +1280,7 @@ const saveUser = async () => {
     notifyError(toast, error, {
       log: '儲存使用者失敗:',
       summary: '錯誤',
-      detail: editingUser.value ? '使用者更新失敗' : '使用者新增失敗',
+      detail: refusal(error) ?? (editingUser.value ? '使用者更新失敗' : '使用者新增失敗'),
     })
   } finally {
     userSaveLoading.value = false

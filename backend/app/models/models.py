@@ -595,15 +595,19 @@ class UserPage(BaseModel):
     total: int
 
 
+# Logging in compares names exactly, and a space at the end cannot be seen
+UserName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class UserCreate(BaseModel):
-    name: str
+    name: UserName
     email: str
     password: str
     is_admin: bool = False
 
 
 class UserUpdate(BaseModel):
-    name: str | None = None
+    name: UserName | None = None
     email: str | None = None
     password: str | None = None
     is_admin: bool | None = None
@@ -628,8 +632,12 @@ class MemeRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+# As long as the column
+NotificationTitle = Annotated[str, StringConstraints(max_length=150)]
+
+
 class NotificationBase(BaseModel):
-    title: str
+    title: NotificationTitle
     body: str
     severity: NotificationSeverity = NotificationSeverity.INFO
     is_active: bool = True
@@ -642,7 +650,7 @@ class NotificationCreate(NotificationBase):
 
 
 class NotificationUpdate(BaseModel):
-    title: str | None = None
+    title: NotificationTitle | None = None
     body: str | None = None
     severity: NotificationSeverity | None = None
     is_active: bool | None = None

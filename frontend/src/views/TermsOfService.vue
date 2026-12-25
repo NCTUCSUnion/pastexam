@@ -1,5 +1,5 @@
 <template>
-  <LegalPage title="服務條款" revisedOn="2026 年 12 月 24 日">
+  <LegalPage title="服務條款" revisedOn="2026 年 12 月 25 日">
     <p>
       歡迎使用由交大資工系學會維運之「交大資工考古題系統」（以下簡稱本網站）。請於使用前詳閱下列條款。
     </p>
@@ -42,10 +42,16 @@
     <h2>九、準據法</h2>
     <p>本條款之解釋與適用，以中華民國法律為準據法。</p>
     <h2>十、聯絡方式</h2>
-    <p>若您對本條款有任何疑問，請透過本網站「問題回報」與我們聯絡。</p>
+    <p>
+      若您對本條款有任何疑問，請來信系學會信箱
+      <a :href="`mailto:${CONTACT_EMAIL}`">{{
+        CONTACT_EMAIL
+      }}</a>，或透過本網站「問題回報」與我們聯絡。
+    </p>
   </LegalPage>
 </template>
 
 <script setup>
 import LegalPage from '../components/LegalPage.vue'
+import { CONTACT_EMAIL } from '../constants/contact'
 </script>

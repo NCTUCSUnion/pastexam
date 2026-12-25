@@ -198,7 +198,11 @@ async def update_my_nickname(
     nickname = (payload.nickname or "").strip()
     if not nickname:
         nickname = user.name
-    if len(nickname) > NICKNAME_MAX_LENGTH:
+    # Account names can be longer; they and the nickname kept as it is are allowed
+    if len(nickname) > NICKNAME_MAX_LENGTH and nickname not in (
+        user.name,
+        user.nickname,
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"暱稱超出 {NICKNAME_MAX_LENGTH} 字",
@@ -243,6 +247,16 @@ async def update_user(
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
+        )
+
+    if (
+        current_user.user_id == user_id
+        and user_data.is_admin is not None
+        and user_data.is_admin != user.is_admin
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot change your own admin rights",
         )
 
     before = _user_fields(user)

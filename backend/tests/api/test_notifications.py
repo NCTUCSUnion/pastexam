@@ -268,3 +268,29 @@ async def test_create_notification_rejects_an_end_before_the_start(
         assert response.status_code == 422
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
+async def test_notification_title_is_limited_to_what_fits(
+    client: AsyncClient, make_user
+):
+    admin = await make_user(is_admin=True)
+    app.dependency_overrides[get_current_user] = _override_user(
+        {"id": admin.id, "is_admin": True}
+    )
+    path = "/notifications/admin/notifications"
+
+    try:
+        longest = {"title": "公" * 150, "body": "Hello"}
+        too_long = {"title": "公" * 151, "body": "Hello"}
+        created = await client.post(path, json=longest)
+        assert created.status_code == 201
+        path_of_it = f"{path}/{created.json()['id']}"
+
+        assert (await client.put(path_of_it, json=longest)).status_code == 200
+        assert (await client.put(path_of_it, json=too_long)).status_code == 422
+        assert (await client.post(path, json=too_long)).status_code == 422
+
+        assert (await client.delete(path_of_it)).status_code == 204
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

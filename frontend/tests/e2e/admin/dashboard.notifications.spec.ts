@@ -32,7 +32,10 @@ test.describe('Admin Dashboard › Notifications', () => {
     const createDialog = page.getByRole('dialog', { name: '新增公告' })
     await expect(createDialog).toBeVisible()
 
-    await createDialog.getByPlaceholder('輸入公告標題').fill('版本更新公告')
+    const titleInput = createDialog.getByPlaceholder('輸入公告標題')
+    // The database takes no more
+    await expect(titleInput).toHaveAttribute('maxlength', '150')
+    await titleInput.fill('版本更新公告')
     await createDialog.getByPlaceholder('輸入公告內容').fill('新版功能已上線，歡迎使用。')
 
     const severitySelect = createDialog

@@ -23,7 +23,7 @@
                 ? '/favicon-dark/android-chrome-192x192.png'
                 : '/favicon-bright/android-chrome-192x192.png'
             "
-            alt="favicon"
+            alt=""
             class="mr-2 inline-block align-middle w-[20px] h-[20px] md:w-[24px] md:h-[24px]"
           />
           交大資工考古題系統
@@ -36,7 +36,7 @@
               v-if="isAuthenticated"
               class="user-name flex align-items-center mr-2"
               :style="{ color: 'var(--text-secondary)' }"
-              >{{ userData?.name || 'User' }}</span
+              >{{ userData?.name || '使用者' }}</span
             >
             <Button
               v-if="moreActions.length"
@@ -46,7 +46,7 @@
               size="small"
               outlined
               @click="toggleMoreActions($event)"
-              aria-label="More actions"
+              aria-label="功能列表"
             />
             <Button
               v-if="isAuthenticated"
@@ -56,7 +56,7 @@
               severity="secondary"
               size="small"
               outlined
-              aria-label="Logout"
+              aria-label="登出"
             />
             <Button
               v-else
@@ -66,7 +66,7 @@
               severity="secondary"
               size="small"
               outlined
-              aria-label="Login"
+              aria-label="登入"
             />
           </div>
 
@@ -78,7 +78,7 @@
               severity="secondary"
               size="small"
               outlined
-              aria-label="More actions"
+              aria-label="功能列表"
             />
             <Button
               v-else
@@ -87,7 +87,7 @@
               severity="secondary"
               size="small"
               outlined
-              aria-label="Login"
+              aria-label="登入"
             />
           </div>
 
@@ -572,13 +572,5 @@ export default {
   display: flex;
   align-items: center;
   height: 100%;
-}
-
-/* Kept from the Menubar styles: focused header buttons show no background or focus ring.
-   The title is left out: its text is drawn with its background. */
-.app-header :deep(*:focus:not(.title-text)) {
-  background: transparent !important;
-  outline: none !important;
-  box-shadow: none !important;
 }
 </style>
