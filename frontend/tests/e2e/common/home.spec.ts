@@ -125,4 +125,22 @@ test.describe('Home page', () => {
       await expect(value).toHaveText(/^[0-9]+$/, { timeout: 15000 })
     }
   })
+
+  test('keeps the statistics below the code on a phone held sideways', async ({ page }) => {
+    await page.setViewportSize({ width: 740, height: 360 })
+    await page.route('**/api/meme', (route) =>
+      route.fulfill({ json: { content: 'a = 1\n'.repeat(12), language: 'python' } })
+    )
+    await page.goto('/')
+    await expect(page.locator('.code-container code')).toHaveText(/(a = 1\s*){12}/, {
+      timeout: 15000,
+    })
+    await expect(page.locator('.stat-card')).toHaveCount(STAT_LABELS.length)
+
+    const code = await page.locator('.code-container pre').boundingBox()
+    const cards = await page.locator('.statistics-panel').boundingBox()
+    expect(cards!.y).toBeGreaterThanOrEqual(code!.y + code!.height)
+    await page.locator('.stat-card').last().scrollIntoViewIfNeeded()
+    await expect(page.locator('.stat-card').last()).toBeInViewport()
+  })
 })

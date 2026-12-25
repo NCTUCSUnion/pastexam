@@ -1,12 +1,11 @@
 <template>
   <div
-    class="h-full flex flex-column align-items-center justify-content-center code-background relative"
+    class="home h-full flex flex-column align-items-center justify-content-center code-background relative"
     :class="{ 'text-gray-100': isDarkTheme, 'text-gray-900': !isDarkTheme }"
   >
     <CodeBackground />
     <div
-      class="text-left px-4 w-full max-w-2xl relative z-1 flex-1 flex align-items-center justify-content-center"
-      style="margin-top: -10vh"
+      class="hero text-left px-4 w-full max-w-2xl relative z-1 flex-1 flex align-items-center justify-content-center"
     >
       <div class="w-full">
         <div class="title-container mb-4 w-full overflow-x-auto overflow-y-hidden text-center">
@@ -302,6 +301,10 @@ function formatNumber(num) {
 </script>
 
 <style scoped>
+.hero {
+  margin-top: -10vh;
+}
+
 .code-container {
   height: 180px;
 }
@@ -541,6 +544,37 @@ function formatNumber(num) {
   }
   100% {
     opacity: 1;
+  }
+}
+
+/* Too low for the cards to fit below the code, as on a phone held sideways: the page
+   scrolls instead. The layout classes are important as well. */
+@media (max-height: 500px) {
+  .home {
+    height: auto !important;
+    min-height: 100%;
+  }
+
+  .hero {
+    margin-top: 0;
+    padding-top: 1.5rem;
+    padding-bottom: 1.5rem;
+  }
+
+  .code-container {
+    height: auto;
+    min-height: 180px;
+  }
+
+  .statistics-panel {
+    position: static !important;
+    padding: 0 1rem 1.5rem;
+  }
+
+  /* As large as the screen: it would be stretched while the typed code makes the page
+     longer */
+  .home :deep(.code-background-layer) {
+    position: fixed;
   }
 }
 
