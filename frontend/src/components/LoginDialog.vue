@@ -47,7 +47,7 @@
 
       <div class="field mt-3">
         <Divider align="center">
-          <span class="text-sm text-600">OR</span>
+          <span class="text-sm text-600">或</span>
         </Divider>
       </div>
 
