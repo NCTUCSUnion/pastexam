@@ -44,7 +44,9 @@ services:
   worker:
     image: pastexam-backend-dev:latest
     container_name: pastexam-dev-worker
-    command: arq app.worker.WorkerSettings
+    # Waits for the migrations that the backend may be running, and restarts when the code
+    # changes (`arq --watch` keeps the old code)
+    command: sh -c "python -m app.db.init_db && exec watchfiles --filter python 'arq app.worker.WorkerSettings' app"
     depends_on:
       db:
         condition: service_healthy
@@ -52,6 +54,9 @@ services:
         condition: service_started
       rustfs:
         condition: service_started
+    volumes:
+      - /app/.venv
+      - ../backend:/app
     env_file:
       - ../backend/.env
     networks:
