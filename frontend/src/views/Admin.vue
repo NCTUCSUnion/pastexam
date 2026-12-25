@@ -864,12 +864,14 @@ const toDate = (value) => {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+const normalizeSearch = (text) => text.normalize('NFKC').toLowerCase()
+
 const filteredCourses = computed(() => {
   let filtered = courses.value
 
   if (searchQuery.value) {
-    const query = searchQuery.value.toLowerCase()
-    filtered = filtered.filter((course) => course.name.toLowerCase().includes(query))
+    const query = normalizeSearch(searchQuery.value)
+    filtered = filtered.filter((course) => normalizeSearch(course.name).includes(query))
   }
 
   if (filterCategory.value) {

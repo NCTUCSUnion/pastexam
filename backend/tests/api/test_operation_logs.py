@@ -660,6 +660,28 @@ async def test_filters_and_pages(client, session_maker, site):
         assert response.status_code == 422
 
 
+async def test_search_ignores_the_width_of_characters(client, session_maker, site):
+    # Course names are stored half-width, announcement titles as they were typed
+    rows = [
+        {"target_name": "微積分(一) 2024 final", "user_name": "ann2"},
+        {"target_name": "期中考公告（二）ＡＢＣ", "user_name": "王（助教）"},
+    ]
+    ids = [(await _add(session_maker, action="login", **row)).id for row in rows]
+
+    async def listed(**params):
+        page = (await client.get("/operation-logs", params=params)).json()
+        return [item["id"] for item in page["items"]]
+
+    for text in ("微積分（一）", "微積分(一)", "２０２４\u3000Ｆｉｎａｌ"):
+        assert await listed(target=text) == ids[:1], text
+    for text in ("公告（二）", "公告(二)abc"):
+        assert await listed(target=text) == ids[1:], text
+    assert await listed(user="ａｎｎ２") == ids[:1]
+    assert await listed(user="王(助教)") == ids[1:]
+    # Still a character to look for, not a wildcard
+    assert await listed(target="％") == []
+
+
 async def test_days_are_taiwan_days(client, session_maker, site):
     # 23:59 and 00:00 in Taiwan
     late = await _add(session_maker, created_at=datetime(2026, 3, 1, 15, 59, tzinfo=UTC))
