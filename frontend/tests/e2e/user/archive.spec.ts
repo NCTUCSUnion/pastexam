@@ -3,6 +3,36 @@ import { JSON_HEADERS } from '../support/constants'
 import { clickWhenVisible } from '../support/ui'
 
 test.describe('User › Archive browsing', () => {
+  test('says on a phone that the exam of a link is gone, above the course menu', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const json = (body: unknown) => ({
+      status: 200,
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    })
+    await page.route('**/api/notifications/active', (route) => route.fulfill(json([])))
+    await page.route('**/api/courses', (route) =>
+      route.fulfill(json({ freshman: [{ id: 101, name: '資料結構' }] }))
+    )
+    await page.route('**/api/courses/999/archives', (route) =>
+      route.fulfill({ ...json({ detail: 'Course not found' }), status: 404 })
+    )
+    await page.goto('/archive?course=999&archive=1')
+
+    await expect(page.getByRole('dialog').getByPlaceholder('搜尋課程或考古題')).toBeVisible()
+    const text = page.getByText('這份考古題可能已被移動或刪除')
+    await expect(text).toBeVisible()
+    const isOnTop = () =>
+      text.evaluate((element) => {
+        const { left, right, top, bottom } = element.getBoundingClientRect()
+        const y = (top + bottom) / 2
+        return [left + 1, right - 1].every((x) => document.elementFromPoint(x, y) === element)
+      })
+    await expect.poll(isOnTop).toBe(true)
+  })
+
   test('restricts admin area and supports archive browsing', async ({ page }) => {
     const coursesResponse = {
       freshman: [

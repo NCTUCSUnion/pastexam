@@ -514,7 +514,16 @@ defineOptions({
   name: 'ArchiveView',
 })
 
-import { ref, computed, onMounted, watch, inject, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import {
+  ref,
+  computed,
+  onMounted,
+  watch,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  defineAsyncComponent,
+} from 'vue'
 import { courseService, archiveService } from '../api'
 import { professorsOf } from '../utils/professors'
 import { useMountOnce } from '../utils/useMountOnce'
@@ -1662,7 +1671,11 @@ async function openSharedArchive({ courseId, archiveId }, archivesRequest) {
     previewListedArchive(courseId, archiveId)
     return
   }
-  if (isMobile.value) sidebarVisible.value = true
+  if (isMobile.value) {
+    sidebarVisible.value = true
+    // What opens later is on top, and the message must not be under the menu
+    await nextTick()
+  }
   notifyArchiveMissing()
 }
 
