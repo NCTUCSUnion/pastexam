@@ -60,6 +60,22 @@ test.describe('Home page', () => {
     await expect(page).toHaveURL(/\/api\/auth\/google\/login$/)
   })
 
+  test('shows which header button the keyboard is on', async ({ page }) => {
+    await page.goto('/')
+    const themeToggle = page.locator(
+      '.navbar button:has(.pi.pi-sun), .navbar button:has(.pi.pi-moon)'
+    )
+    await expect(themeToggle).toBeVisible()
+    const outline = () => themeToggle.evaluate((button) => getComputedStyle(button).outlineStyle)
+
+    await themeToggle.click()
+    expect(await outline()).toBe('none')
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(themeToggle).toBeFocused()
+    expect(await outline()).toBe('solid')
+  })
+
   test('renders hero section with backend data and interactive navbar', async ({ page }) => {
     await page.goto('/')
 
