@@ -15,6 +15,16 @@ describe('markdown utility', () => {
     expect(result).toContain('>GitHub</a>')
   })
 
+  it('renders the formatting and images inside links', () => {
+    const link = (text) => renderMarkdown(`[${text}](https://example.com)`)
+    expect(link('**重要** 說明')).toContain('><strong>重要</strong> 說明</a>')
+    expect(link('`code`')).toContain('><code>code</code></a>')
+    expect(link('![圖](https://example.com/a.png)')).toMatch(
+      /<a [^>]*><img [^>]*src="https:\/\/example\.com\/a\.png"[^>]*><\/a>/
+    )
+    expect(link('<img src=x onerror=alert(1)>')).not.toContain('onerror')
+  })
+
   it('renders markdown with line breaks (GFM)', () => {
     const result = renderMarkdown('Line 1\nLine 2')
     expect(result).toContain('<br>')
