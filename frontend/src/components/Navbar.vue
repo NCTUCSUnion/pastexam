@@ -573,12 +573,4 @@ export default {
   align-items: center;
   height: 100%;
 }
-
-/* Kept from the Menubar styles: focused header buttons show no background or focus ring.
-   The title is left out: its text is drawn with its background. */
-.app-header :deep(*:focus:not(.title-text)) {
-  background: transparent !important;
-  outline: none !important;
-  box-shadow: none !important;
-}
 </style>
