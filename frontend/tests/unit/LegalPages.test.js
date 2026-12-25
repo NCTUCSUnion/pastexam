@@ -31,6 +31,8 @@ describe('terms of service and privacy policy', () => {
     expect(wrapper.find('h1').text()).toBe(title)
     expect(wrapper.text()).toContain('最後修訂日期')
     expect(wrapper.findAll('h2').at(-1).text()).toBe(lastHeading)
+    // Reachable without a login
+    expect(wrapper.get('a[href^="mailto:"]').text()).toBe('csunion.nctu@gmail.com')
   })
 
   it('links the terms to the privacy policy', () => {
