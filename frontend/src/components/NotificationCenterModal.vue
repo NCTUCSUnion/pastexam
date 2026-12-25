@@ -7,6 +7,7 @@
       :style="{ width: '700px', maxWidth: '95vw' }"
       :draggable="false"
       :blockScroll="true"
+      :closeOnEscape="!settingsVisible"
       :pt="{ root: { 'aria-label': '公告中心', 'aria-labelledby': null } }"
     >
       <template #header>

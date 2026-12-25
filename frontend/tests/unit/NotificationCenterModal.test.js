@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import Accordion from 'primevue/accordion'
 import AccordionPanel from 'primevue/accordionpanel'
 import AccordionHeader from 'primevue/accordionheader'
 import AccordionContent from 'primevue/accordioncontent'
 import NotificationCenterModal from '@/components/NotificationCenterModal.vue'
+import NotificationSettingsDialog from '@/components/NotificationSettingsDialog.vue'
 
 const notifications = [
   {
@@ -60,6 +61,32 @@ describe('NotificationCenterModal', () => {
     await rows[0].trigger('click')
     await wrapper.setProps({ visible: false })
     expect(rows[0].attributes('aria-expanded')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('stays open when escape closes the settings on top of it', async () => {
+    const wrapper = mount(NotificationCenterModal, {
+      props: { visible: true, notifications: [] },
+      global: {
+        plugins: [PrimeVue],
+        stubs: { NotificationSettingsDialog: true, transition: false },
+      },
+      attachTo: document.body,
+    })
+    const pressEscape = async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }))
+      await flushPromises()
+    }
+    await flushPromises()
+    document.querySelector('[aria-label="通知設定"]').click()
+    await flushPromises()
+    await pressEscape()
+    expect(wrapper.emitted('update:visible')).toBeUndefined()
+
+    wrapper.findComponent(NotificationSettingsDialog).vm.$emit('update:visible', false)
+    await flushPromises()
+    await pressEscape()
+    expect(wrapper.emitted('update:visible')).toEqual([[false]])
     wrapper.unmount()
   })
 
