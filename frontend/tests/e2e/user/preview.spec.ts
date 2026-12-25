@@ -174,4 +174,41 @@ test.describe('User › Exam preview', () => {
     await page.waitForTimeout(600)
     expect(await pageAtTop()).toBe(7)
   })
+
+  // Firefox keeps what is drawn on a canvas for a while after the page dropped it
+  test('frees the pages it no longer shows', async ({ page }) => {
+    const dialog = await openPreview(page, longPdf(5))
+    const drawn = () =>
+      dialog
+        .locator('.pdf-page canvas')
+        .evaluateAll((all: HTMLCanvasElement[]) => all.filter((canvas) => canvas.width).length)
+    // Keeps the canvases of now, and tells how many of the kept ones still hold a picture
+    const keep = () =>
+      page.evaluate(() => {
+        const all = document.querySelectorAll<HTMLCanvasElement>('.pdf-page canvas')
+        Object.assign(window, { kept: [...all] })
+      })
+    const held = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { kept: HTMLCanvasElement[] }).kept.filter(
+            ({ width, height }) => width || height
+          ).length
+      )
+    await page.waitForTimeout(600)
+    await expect.poll(drawn).toBe(5)
+
+    // Drawn again for another width
+    await keep()
+    await clickWhenVisible(dialog.getByRole('button', { name: '關閉討論區' }))
+    await expect.poll(held).toBe(0)
+    await page.waitForTimeout(600)
+    await expect.poll(drawn).toBe(5)
+
+    await keep()
+    expect(await held()).toBe(5)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    expect(await held()).toBe(0)
+  })
 })
