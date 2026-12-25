@@ -92,6 +92,29 @@ async def test_update_my_nickname_rejects_too_long(client, make_user):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("typed", ["", "  ", "xiaoming.wang.cs12", "former.long.name"])
+async def test_update_my_nickname_keeps_an_account_name_over_the_limit(
+    client, make_user, typed
+):
+    name = "xiaoming.wang.cs12"
+    # The nickname is still the name from before an administrator changed it
+    user = await make_user(name=name, nickname="former.long.name")
+    app.dependency_overrides[get_current_user] = _override_user(user.id)
+
+    try:
+        response = await client.patch("/users/me/nickname", json={"nickname": typed})
+        assert response.status_code == 200
+        assert response.json()["nickname"] == (typed.strip() or name)
+
+        response = await client.patch(
+            "/users/me/nickname", json={"nickname": f"{name}3"}
+        )
+        assert response.status_code == 400
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
 async def test_update_my_nickname_404_when_user_missing(
     client, make_user, session_maker
 ):
