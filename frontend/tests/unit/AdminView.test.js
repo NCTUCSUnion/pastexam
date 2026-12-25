@@ -694,6 +694,36 @@ describe('AdminView', () => {
     wrapper.unmount()
   })
 
+  it('does not offer admins to change their own admin rights', async () => {
+    const wrapper = createWrapper({
+      global: { stubs: { Dialog: { template: '<div><slot /></div>' } } },
+    })
+    const { vm } = wrapper
+    await flushPromises()
+    const isDisabled = () =>
+      wrapper.findComponent('[inputid="user-form-is-admin"]').attributes('disabled') === 'true'
+
+    // 99 is who is logged in
+    vm.openEditUserDialog({ ...sampleUsers[0], id: 99 })
+    await flushPromises()
+    expect(isDisabled()).toBe(true)
+    // The other fields can still be saved
+    vm.userForm.name = 'Alice Updated'
+    await vm.saveUser()
+    expect(updateUserMock).toHaveBeenLastCalledWith(
+      99,
+      expect.objectContaining({ name: 'Alice Updated', is_admin: true })
+    )
+
+    vm.openEditUserDialog(sampleUsers[0])
+    await flushPromises()
+    expect(isDisabled()).toBe(false)
+    vm.openCreateUserDialog()
+    await flushPromises()
+    expect(isDisabled()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows what the operation log links to in its own tab', async () => {
     const wrapper = createWrapper()
     const { vm } = wrapper

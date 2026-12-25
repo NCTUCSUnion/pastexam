@@ -481,7 +481,12 @@
           </div>
 
           <div class="flex align-items-center gap-2">
-            <Checkbox v-model="userForm.is_admin" :binary="true" inputId="user-form-is-admin" />
+            <Checkbox
+              v-model="userForm.is_admin"
+              :binary="true"
+              inputId="user-form-is-admin"
+              :disabled="!!editingUser && editingUser.id === currentUserId"
+            />
             <label for="user-form-is-admin">管理員權限</label>
           </div>
         </div>
