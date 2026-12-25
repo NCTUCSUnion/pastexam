@@ -211,6 +211,38 @@ async def test_update_user_prevents_duplicate_email(client, session_maker):
 
 
 @pytest.mark.asyncio
+async def test_admins_cannot_change_their_own_admin_rights(
+    client, make_user, session_maker
+):
+    admin = await make_user(is_admin=True)
+    path = f"{ADMIN_PATH}/{admin.id}"
+    app.dependency_overrides[get_current_user] = lambda: UserRoles(
+        user_id=admin.id,
+        is_admin=True,
+    )
+
+    try:
+        refused = await client.put(
+            path, json={"name": f"{admin.name}-x", "is_admin": False}
+        )
+        assert refused.status_code == 400
+        assert refused.json()["detail"] == "Cannot change your own admin rights"
+        async with session_maker() as session:
+            stored = await session.get(User, admin.id)
+            assert (stored.name, stored.is_admin) == (admin.name, True)
+
+        # The form sends every field, also those that stay the same
+        renamed = await client.put(
+            path, json={"name": f"{admin.name}-x", "is_admin": True}
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["name"] == f"{admin.name}-x"
+        assert renamed.json()["is_admin"] is True
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.mark.asyncio
 async def test_delete_user_cannot_delete_self(client):
     app.dependency_overrides[get_current_user] = lambda: UserRoles(
         user_id=5,
