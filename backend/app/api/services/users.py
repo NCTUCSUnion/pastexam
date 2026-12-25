@@ -198,7 +198,11 @@ async def update_my_nickname(
     nickname = (payload.nickname or "").strip()
     if not nickname:
         nickname = user.name
-    if len(nickname) > NICKNAME_MAX_LENGTH:
+    # Account names can be longer; they and the nickname kept as it is are allowed
+    if len(nickname) > NICKNAME_MAX_LENGTH and nickname not in (
+        user.name,
+        user.nickname,
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"暱稱超出 {NICKNAME_MAX_LENGTH} 字",
