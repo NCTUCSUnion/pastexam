@@ -92,6 +92,8 @@ docker compose -f docker/docker-compose.dev.yml up -d
 ```
 
 > 開發網站連結：`http://localhost:8080`，預設管理員帳號與密碼皆為 `admin`。
+>
+> 右下角的「Invalid PrimeUI License」標籤屬正常現象，不影響開發。
 
 ## 參與貢獻
 我們歡迎任何形式的貢獻與回饋，包含錯誤回報與功能建議：
