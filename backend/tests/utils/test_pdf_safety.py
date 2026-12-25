@@ -94,6 +94,37 @@ def test_active_content_is_unsafe(change, object_streams):
     assert inspect_pdf(content) == UNSAFE
 
 
+def _with_catalog_in_trailer(entries: bytes) -> bytes:
+    content = b"%PDF-1.7\n"
+    offsets = []
+    for item in (
+        b"1 0 obj<</Type/Pages/Kids[2 0 R]/Count 1>>endobj\n",
+        b"2 0 obj<</Type/Page/Parent 1 0 R/MediaBox[0 0 9 9]>>endobj\n",
+        b"3 0 obj<</Length 4>>stream\ndata\nendstream endobj\n",
+    ):
+        offsets.append(len(content))
+        content += item
+    start = len(content)
+    content += b"xref\n0 4\n0000000000 65535 f \n"
+    content += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    content += b"trailer<</Size 4/Root<</Type/Catalog/Pages 1 0 R" + entries
+    return content + b">>>>\nstartxref\n%d\n%%%%EOF" % start
+
+
+@pytest.mark.parametrize(
+    ("entries", "verdict"),
+    [
+        (b"", SAFE),
+        (b"/OpenAction<</S/JavaScript/JS(app.alert\\(1\\))>>", UNSAFE),
+        (b"/OpenAction<</S/Launch/F(calc.exe)>>", UNSAFE),
+        (b"/AF[<</Type/Filespec/UF(data.xml)/EF<</F 3 0 R>>>>]", SAFE),
+        (b"/AF[<</Type/Filespec/UF(invoice.exe)/EF<</F 3 0 R>>>>]", UNSAFE),
+    ],
+)
+def test_catalog_written_in_the_trailer_is_checked(entries, verdict):
+    assert inspect_pdf(_with_catalog_in_trailer(entries)) == verdict
+
+
 def test_empty_script_entry_is_safe():
     # One existing archive has this
     content = _pdf(

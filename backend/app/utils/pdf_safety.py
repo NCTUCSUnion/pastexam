@@ -7,6 +7,7 @@ readers, which may run what a PDF contains.
 import asyncio
 import fcntl
 import io
+import itertools
 import logging
 import re
 import resource
@@ -105,7 +106,8 @@ def inspect_pdf(content: bytes) -> str:
 
     try:
         with pikepdf.open(io.BytesIO(content)) as pdf:
-            for item in pdf.objects:
+            # The catalog can be written directly in the trailer, which is not an object
+            for item in itertools.chain(pdf.objects, [pdf.trailer]):
                 if not isinstance(item, pikepdf.Object):
                     continue  # plain numbers and booleans
                 # Written out by the parser, so names cannot hide behind #xx escapes
