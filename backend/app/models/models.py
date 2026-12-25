@@ -632,8 +632,12 @@ class MemeRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+# As long as the column
+NotificationTitle = Annotated[str, StringConstraints(max_length=150)]
+
+
 class NotificationBase(BaseModel):
-    title: str
+    title: NotificationTitle
     body: str
     severity: NotificationSeverity = NotificationSeverity.INFO
     is_active: bool = True
@@ -646,7 +650,7 @@ class NotificationCreate(NotificationBase):
 
 
 class NotificationUpdate(BaseModel):
-    title: str | None = None
+    title: NotificationTitle | None = None
     body: str | None = None
     severity: NotificationSeverity | None = None
     is_active: bool | None = None

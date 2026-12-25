@@ -602,6 +602,41 @@ describe('AdminView', () => {
     wrapper.unmount()
   })
 
+  it('says why saving failed when a name or email is taken', async () => {
+    const wrapper = createWrapper()
+    const { vm } = wrapper
+    await flushPromises()
+    const refuse = (detail) => ({ response: { status: 400, data: { detail } } })
+    const lastToast = () => toastAddMock.mock.lastCall[0]
+
+    vm.openCreateDialog()
+    vm.courseForm = { name: 'Calculus', category: 'freshman' }
+    createCourseMock.mockRejectedValueOnce(
+      refuse('Course with this name and category already exists')
+    )
+    await vm.saveCourse()
+    expect(lastToast()).toMatchObject({ severity: 'error', detail: '這個分類已有同名課程' })
+    // The form stays open, to change the name
+    expect(vm.showCourseDialog).toBe(true)
+
+    vm.openCreateUserDialog()
+    vm.userForm = { name: 'Bob', email: 'bob@example.com', password: 'secret', is_admin: false }
+    createUserMock.mockRejectedValueOnce(refuse('User with this name already exists'))
+    await vm.saveUser()
+    expect(lastToast()).toMatchObject({ severity: 'error', detail: '這個名稱已被使用' })
+    expect(vm.showUserDialog).toBe(true)
+
+    vm.openEditUserDialog(sampleUsers[0])
+    updateUserMock.mockRejectedValueOnce(refuse('User with this email already exists'))
+    await vm.saveUser()
+    expect(lastToast()).toMatchObject({ severity: 'error', detail: '這個電子郵件已被使用' })
+
+    updateUserMock.mockRejectedValueOnce(refuse('Something else'))
+    await vm.saveUser()
+    expect(lastToast()).toMatchObject({ detail: '使用者更新失敗' })
+    wrapper.unmount()
+  })
+
   it('covers filtering utilities and helper branches', async () => {
     const wrapper = createWrapper()
 
