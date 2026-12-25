@@ -143,6 +143,7 @@
       :header="dialogTitle"
       :style="{ width: '36rem', maxWidth: '90vw' }"
       :autoFocus="false"
+      :closeOnEscape="!editVisible"
     >
       <template v-if="opened">
         <dl class="item-details">

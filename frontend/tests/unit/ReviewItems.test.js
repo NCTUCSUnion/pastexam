@@ -143,6 +143,8 @@ describe('ReviewItems', () => {
       professors: [{ name: '王小明', code: '王小明' }],
     })
     expect(wrapper.vm.editVisible).toBe(true)
+    // Escape would take the typed result with it, behind the edit dialog
+    expect(wrapper.findComponent({ name: 'Dialog' }).props('closeOnEscape')).toBe(false)
 
     // Another item was opened before the exam arrived
     wrapper.vm.editVisible = false
