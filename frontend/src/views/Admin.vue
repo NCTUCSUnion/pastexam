@@ -514,6 +514,7 @@
             <InputText
               v-model="notificationForm.title"
               placeholder="輸入公告標題"
+              maxlength="150"
               class="w-full"
               :invalid="!!notificationFormErrors.title"
             />
@@ -1072,6 +1073,14 @@ const validateCourseForm = () => {
   return Object.keys(errors).length === 0
 }
 
+// What the server answers when something with the same name or email exists
+const REFUSALS = {
+  'Course with this name and category already exists': '這個分類已有同名課程',
+  'User with this name already exists': '這個名稱已被使用',
+  'User with this email already exists': '這個電子郵件已被使用',
+}
+const refusal = (error) => REFUSALS[error?.response?.data?.detail]
+
 const saveCourse = async () => {
   if (!validateCourseForm()) return
 
@@ -1111,7 +1120,7 @@ const saveCourse = async () => {
     notifyError(toast, error, {
       log: '儲存課程失敗:',
       summary: '錯誤',
-      detail: editingCourse.value ? '課程更新失敗' : '課程新增失敗',
+      detail: refusal(error) ?? (editingCourse.value ? '課程更新失敗' : '課程新增失敗'),
     })
   } finally {
     saveLoading.value = false
@@ -1254,7 +1263,7 @@ const saveUser = async () => {
     notifyError(toast, error, {
       log: '儲存使用者失敗:',
       summary: '錯誤',
-      detail: editingUser.value ? '使用者更新失敗' : '使用者新增失敗',
+      detail: refusal(error) ?? (editingUser.value ? '使用者更新失敗' : '使用者新增失敗'),
     })
   } finally {
     userSaveLoading.value = false
