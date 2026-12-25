@@ -1502,6 +1502,39 @@ describe('ArchiveView', () => {
     wrapper.unmount()
   })
 
+  it('says so when the open exam was moved or deleted before it is downloaded', async () => {
+    const wrapper = mount(ArchiveView, {
+      global: {
+        provide: {
+          toast: { add: toastAddMock },
+          confirm: { require: confirmRequireMock },
+          sidebarVisible: ref(true),
+        },
+        stubs: componentStubs,
+      },
+    })
+    await flushPromises()
+    const { vm } = wrapper
+    vm.selectedCourse = 'c1'
+    vm.selectedSubject = 'Calculus I'
+    const failed = { summary: '下載失敗', detail: '這份考古題可能已被移動或刪除' }
+
+    const attachments = [{ id: 1, name: 'data.zip', size: 1 }]
+    getArchiveDownloadLinksMock.mockResolvedValueOnce({ data: [] })
+    vm.selectedArchive = { ...baseArchives[0], attachments }
+    await vm.handlePreviewDownload(() => {}, vi.fn())
+    expect(toastAddMock).toHaveBeenLastCalledWith(expect.objectContaining(failed))
+
+    toastAddMock.mockClear()
+    getArchiveDownloadUrlMock.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Archive not found' } },
+    })
+    vm.selectedArchive = { ...baseArchives[0] }
+    await vm.handlePreviewDownload(() => {})
+    expect(toastAddMock).toHaveBeenLastCalledWith(expect.objectContaining(failed))
+    wrapper.unmount()
+  })
+
   it('builds the menu of the phone drawer', async () => {
     const sidebarInjected = ref(true)
 

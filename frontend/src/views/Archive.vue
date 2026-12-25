@@ -522,6 +522,7 @@ import { useMyArchives } from '../utils/useMyArchives'
 import { getCurrentUser, isAuthenticated } from '../utils/auth'
 import { trackEvent, EVENTS } from '../utils/analytics'
 import { notifyError } from '../utils/notifyError'
+import { ARCHIVE_GONE, isArchiveGone } from '../utils/archiveGone'
 import { STORAGE_KEYS, getLocalJson, setLocalJson, removeLocalItem } from '../utils/storage'
 import { setIssueContextProvider } from '../utils/issueContext'
 import { archiveFileName, saveBytes, startDownload } from '../utils/download'
@@ -1265,7 +1266,10 @@ async function downloadArchiveFile(
 // Exam and attachments belong together, so they come as one ZIP
 async function downloadWithAttachments(archive, source, { courseId, courseName, fileName }) {
   const { data } = await archiveService.getArchiveDownloadLinks(courseId, [archive.id])
-  if (!data.length) throw new Error('The archive is gone')
+  if (!data.length) {
+    showDownloadError(new Error('The archive is gone'), ARCHIVE_GONE)
+    return
+  }
   if (selectedCourse.value === courseId) incrementDownloadCount(archive.id)
 
   const files = filesOf(data[0], fileName)
@@ -1310,11 +1314,14 @@ async function saveArchiveFromPreview(archive, getPdfBytes) {
   return true
 }
 
-function showDownloadError(error) {
+function showDownloadError(
+  error,
+  detail = isArchiveGone(error) ? ARCHIVE_GONE : '無法取得下載連結'
+) {
   notifyError(toast, error, {
     log: 'Download error:',
     summary: '下載失敗',
-    detail: '無法取得下載連結',
+    detail,
   })
 }
 
@@ -1682,7 +1689,7 @@ function notifyArchiveMissing() {
   toast.add({
     severity: 'warn',
     summary: '找不到考古題',
-    detail: '這份考古題可能已被移動或刪除',
+    detail: ARCHIVE_GONE,
     life: 5000,
   })
 }
