@@ -64,7 +64,13 @@
                 removableSort
               >
                 <Column field="name" header="課程名稱" sortable style="width: 35%"></Column>
-                <Column field="category" header="分類" sortable style="width: 25%">
+                <Column
+                  field="category"
+                  :sortField="categoryOrder"
+                  header="分類"
+                  sortable
+                  style="width: 25%"
+                >
                   <template #body="{ data }">
                     <Tag :severity="getCategorySeverity(data.category)" class="text-sm">
                       {{ getCategoryName(data.category) }}
@@ -676,8 +682,12 @@ const coursesLoading = ref(false)
 const searchQuery = ref('')
 const filterCategory = ref(null)
 
+// As in the course menu, not by the English key
+const categoryOrder = ({ category }) =>
+  CATEGORY_OPTIONS.findIndex(({ value }) => value === category)
+
 const courseSortMeta = ref([
-  { field: 'category', order: 1 },
+  { field: categoryOrder, order: 1 },
   { field: 'name', order: 1 },
 ])
 

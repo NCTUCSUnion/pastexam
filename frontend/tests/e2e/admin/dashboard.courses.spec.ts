@@ -106,4 +106,27 @@ test.describe('Admin Dashboard › Courses', () => {
     await expect(page.getByRole('row', { name: /線性代數/ })).toHaveCount(0)
     expect(courseListRequests).toBe(1)
   })
+
+  test('lists courses by grade like the course menu', async ({ page }) => {
+    await mockAdminCourseEndpoints(page, [
+      { id: 1, name: '通識 A', category: 'general' },
+      { id: 2, name: '大二 B', category: 'sophomore' },
+      { id: 3, name: '大三 A', category: 'junior' },
+      { id: 4, name: '大二 A', category: 'sophomore' },
+      { id: 5, name: '大一 A', category: 'freshman' },
+    ])
+    await page.goto('/admin', { waitUntil: 'networkidle' })
+
+    const table = page.getByRole('tabpanel', { name: '課程管理' })
+    const names = table.locator('tbody > tr > td:first-child')
+    // Courses of one category are sorted by name
+    await expect(names).toHaveText(['大一 A', '大二 A', '大二 B', '大三 A', '通識 A'])
+
+    const header = table.getByRole('columnheader', { name: '分類' })
+    await expect(header).toHaveAttribute('aria-sort', 'ascending')
+    await clickWhenVisible(header)
+    await expect(header).toHaveAttribute('aria-sort', 'descending')
+    await expect(names.first()).toHaveText('通識 A')
+    await expect(names.last()).toHaveText('大一 A')
+  })
 })
