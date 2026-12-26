@@ -49,7 +49,8 @@ fi
 
 if [ "$SKIP_BACKUP" != "1" ]; then
     echo "Backing up the current data first..."
-    if ! ./backup.sh; then
+    # Without KEEP_BACKUPS, which could remove the backup that is about to be restored
+    if ! KEEP_BACKUPS= ./backup.sh; then
         echo "Backup of the current data failed; nothing was restored."
         echo "Run with SKIP_BACKUP=1 to restore anyway."
         exit 1
