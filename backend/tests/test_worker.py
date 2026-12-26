@@ -1,12 +1,16 @@
 import asyncio
 import hashlib
+import io
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pikepdf
+import pypdfium2
 import pytest
 from minio.error import S3Error
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import delete, select, update
 
 from app import worker
@@ -145,6 +149,67 @@ async def test_processing_replaces_the_file(uploaded, session_maker, monkeypatch
     assert redis.enqueue_job.await_args_list[1].args == ("process_archive_task",)
 
 
+def _photographed_exam(*turned: int) -> bytes:
+    """Large photos of a page of text, each turned clockwise by that many degrees."""
+    size = (2480, 3508)
+    page = Image.effect_noise(size, 20).point(lambda value: 200 + value // 5)
+    for line in range(24):
+        ImageDraw.Draw(page).text(
+            (240, 240 + line * 124),
+            f"{line + 1}. Explain the time complexity of merge sort.",
+            font=ImageFont.load_default(80),
+            fill=0,
+        )
+    first, *others = [
+        page.convert("RGB").rotate(-angle, expand=True) for angle in turned
+    ]
+    output = io.BytesIO()
+    first.save(
+        output, "PDF", save_all=True, append_images=others, resolution=300, quality=95
+    )
+    return output.getvalue()
+
+
+def _pages(content: bytes) -> list[tuple[int, bool]]:
+    """Per page how far it is turned, and whether its text can be found."""
+    with pikepdf.open(io.BytesIO(content)) as pdf:
+        turns = [int(page.get("/Rotate", 0)) for page in pdf.pages]
+    with pypdfium2.PdfDocument(content) as pdf:
+        texts = [page.get_textpage().get_text_range() for page in pdf]
+    return [
+        (turn, "complexity of merge sort" in text)
+        for turn, text in zip(turns, texts, strict=True)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_upload_gets_smaller_upright_and_searchable(uploaded, session_maker):
+    original = _photographed_exam(90)
+    uploaded.storage.objects[uploaded.name] = original
+
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    archive = await _stored(session_maker, uploaded.id)
+    stored = uploaded.storage.objects[archive.object_name]
+    assert _pages(stored) == [(270, True)]
+    assert len(stored) < len(original) * 0.8
+    assert await _items(session_maker, uploaded.id) == []
+
+
+@pytest.mark.asyncio
+async def test_every_step_that_fails_is_reported(uploaded, session_maker):
+    # What is stored here is no PDF
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    assert (await _stored(session_maker, uploaded.id)).object_name == uploaded.name
+    assert await _items(session_maker, uploaded.id) == [
+        (
+            "processing_failed",
+            {"failed": ["compress", "turn", "ocr"], "kept_original": True},
+        )
+    ]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("verdict", ["unsafe", "unreadable"])
 async def test_a_worse_result_is_not_used(
@@ -269,6 +334,22 @@ async def test_corrected_pages_are_turned_once(uploaded, session_maker, monkeypa
     assert archive.file_sha256 == hashlib.sha256(b"turned").hexdigest()
     jobs = [call.args[0] for call in redis.enqueue_job.await_args_list]
     assert jobs == ["remove_object_task", "process_archive_task"]
+
+
+@pytest.mark.asyncio
+async def test_a_corrected_page_is_upright_and_read_again(uploaded, session_maker):
+    uploaded.storage.objects[uploaded.name] = _photographed_exam(0, 0, 270)
+    await _corrected(session_maker, uploaded.id)
+
+    await worker.process_archive_task({"redis": AsyncMock()})
+
+    archive = await _stored(session_maker, uploaded.id)
+    # Only the page that was turned is read
+    assert _pages(uploaded.storage.objects[archive.object_name]) == [
+        (0, False),
+        (0, False),
+        (90, True),
+    ]
 
 
 @pytest.mark.asyncio

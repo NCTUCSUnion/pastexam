@@ -35,6 +35,15 @@ if config.config_file_name is not None:
 # for 'autogenerate' support
 target_metadata = models_module.SQLModel.metadata
 
+# Columns that no model has any more. They stay so that older releases can still run.
+UNUSED_COLUMNS = {("users", "gemini_api_key")}
+
+
+def include_object(item, name, type_, _reflected, _compare_to) -> bool:
+    """Keep new migrations from dropping the unused columns."""
+    return type_ != "column" or (item.table.name, name) not in UNUSED_COLUMNS
+
+
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
 # my_important_option = config.get_main_option("my_important_option")
@@ -57,6 +66,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -80,7 +90,9 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection,
+            target_metadata=target_metadata,
+            include_object=include_object,
         )
 
         with context.begin_transaction():

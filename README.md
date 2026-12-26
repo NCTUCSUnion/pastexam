@@ -82,16 +82,20 @@ cp frontend/.env.example frontend/.env
 | :--- | :--- |
 | NYCU 登入 | `OAUTH_CLIENT_ID`、`OAUTH_CLIENT_SECRET` |
 | Google 登入 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` |
-| 上傳檔案掃毒 | `CLAMAV_HOST` |
+| 上傳檔案掃毒 | `CLAMAV_HOST`，啟動時需在 `up` 前加上 `--profile clamav` |
 | 推播通知 | `VAPID_PRIVATE_KEY` |
 
 ### 3. 啟動開發環境
 ```bash
 docker compose -f docker/docker-compose.dev.yml build
-docker compose -f docker/docker-compose.dev.yml up -d
+docker compose -f docker/docker-compose.dev.yml up -d -V
 ```
 
+更新專案後，請重新執行這兩個指令。
+
 > 開發網站連結：`http://localhost:8080`，預設管理員帳號與密碼皆為 `admin`。
+>
+> 右下角的「Invalid PrimeUI License」標籤屬正常現象，不影響開發。
 
 ## 參與貢獻
 我們歡迎任何形式的貢獻與回饋，包含錯誤回報與功能建議：
